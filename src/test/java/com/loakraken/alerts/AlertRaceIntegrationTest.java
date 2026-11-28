@@ -221,7 +221,8 @@ class AlertRaceIntegrationTest {
             .count();
     long priceSends = transport.endpoints.size() - confirms;
     // 한 분 안: 전체 10건 이하, 확인 알림은 그 절반(5건) 이하.
-    assertThat(transport.endpoints.size()).isLessThanOrEqualTo(10);
+    // 요구(가격 20 + 확인 8)가 상한보다 커서 한 분은 정확히 상한만큼 찬다 — 동시 경쟁이 실제로 상한까지 갔음을 보인다(헛통과 아님).
+    assertThat(transport.endpoints).hasSize(10);
     assertThat(confirms).isLessThanOrEqualTo(5);
     // 보내지 못한 가격 알림은 대기로 남는다(잃지 않음).
     assertThat(pendingCount()).isEqualTo(20 - priceSends);

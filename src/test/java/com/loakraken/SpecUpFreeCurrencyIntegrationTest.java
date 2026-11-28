@@ -125,9 +125,80 @@ class SpecUpFreeCurrencyIntegrationTest {
   @Test
   void 모르는_값과_같은_값_두_번은_400이다() throws Exception {
     setUp();
-    for (var value : List.of("SILVER", "GOLD", "shard", "SHARD,SHARD", "SHARD,", ",SHARD", ""))
-      assertThat(get(list(value)).statusCode()).as(value).isEqualTo(400);
-    assertThat(get(detail("EQUIPMENT_REFINE:0:20", "SHARD,SHARD")).statusCode()).isEqualTo(400);
+    var name = URLEncoder.encode(NAME, StandardCharsets.UTF_8);
+    for (var value : List.of("SILVER", "GOLD", "shard", "SHARD,SHARD", "SHARD,", ",SHARD", "")) {
+      var encoded = URLEncoder.encode(value, StandardCharsets.UTF_8);
+      // 네 API 같은 규칙(보안 #1162). 400 본문은 고정 문구 — 보낸 값을 되돌려 보이지 않는다.
+      for (var path :
+          List.of(
+              list(value),
+              detail("EQUIPMENT_REFINE:0:20", value),
+              "/api/v1/characters/spec-up/path?characterName="
+                  + name
+                  + "&freeCurrencies="
+                  + encoded,
+              "/api/v1/characters/spec-up/goal?characterName="
+                  + name
+                  + "&targetCombatPower=5000&freeCurrencies="
+                  + encoded)) {
+        var response = get(path);
+        assertThat(response.statusCode()).as(path).isEqualTo(400);
+        assertThat(mapper.readTree(response.body()).path("code").asText())
+            .isEqualTo("INVALID_REQUEST");
+        if (!value.isEmpty() && !value.equals("SHARD,") && !value.equals(",SHARD"))
+          assertThat(response.body()).as(path).doesNotContain(value);
+      }
+    }
+  }
+
+  @Autowired com.loakraken.refining.domain.AdvancedRefineRules advancedRules;
+
+  /**
+   * 코드 리뷰 #1162 P1: BOOK은 상급 재련 책('장인의 야금술·재봉술 : n단계')도 0으로 센다 — 시세가 없던 이름도 0으로 넣는다. 상급 재련 비용(스위치를
+   * 켰을 때 스펙업이 쓰는 계산)이 책 값을 손으로 0으로 둔 것과 같고, 책 값이 있을 때보다 크지 않다.
+   */
+  @Test
+  void BOOK은_상급_재련_책도_0으로_세고_상급_재련_비용이_책_0과_같다() {
+    var prices = new java.util.HashMap<String, BigDecimal>();
+    prices.put("운명의 수호석", new BigDecimal("0.6"));
+    prices.put("운명의 파괴석", new BigDecimal("1.52"));
+    prices.put("운명의 돌파석", new BigDecimal("4"));
+    prices.put("아비도스 융화 재료", new BigDecimal("210"));
+    prices.put("운명의 파편", new BigDecimal("0.5"));
+    prices.put("빙하의 숨결", new BigDecimal("180"));
+    prices.put("용암의 숨결", new BigDecimal("459"));
+    var books = new ArrayList<String>();
+    for (int step = 1; step <= 4; step++) {
+      books.add("장인의 야금술 : " + step + "단계");
+      books.add("장인의 재봉술 : " + step + "단계");
+    }
+    // 시세가 없던 책도 0으로 들어간다.
+    var inserted =
+        com.loakraken.specup.domain.FreeCurrency.apply(
+            Map.copyOf(prices), java.util.Set.of(com.loakraken.specup.domain.FreeCurrency.BOOK));
+    for (var book : books) assertThat(inserted.get(book)).as(book).isEqualByComparingTo("0");
+    for (var book : books) prices.put(book, new BigDecimal("3000"));
+    var free =
+        com.loakraken.specup.domain.FreeCurrency.apply(
+            Map.copyOf(prices), java.util.Set.of(com.loakraken.specup.domain.FreeCurrency.BOOK));
+    var manual = new java.util.HashMap<>(prices);
+    for (var book : books) manual.put(book, BigDecimal.ZERO);
+    for (var type : List.of("WEAPON", "ARMOR")) {
+      var priced =
+          com.loakraken.refining.domain.AdvancedRefineCost.expected(
+              advancedRules, type, 0, 40, prices::get);
+      var withFree =
+          com.loakraken.refining.domain.AdvancedRefineCost.expected(
+              advancedRules, type, 0, 40, free::get);
+      var zero =
+          com.loakraken.refining.domain.AdvancedRefineCost.expected(
+              advancedRules, type, 0, 40, manual::get);
+      assertThat(withFree).as(type).isNotNull();
+      assertThat(withFree.expectedGold()).as(type).isEqualByComparingTo(zero.expectedGold());
+      assertThat(withFree.expectedGold()).as(type).isLessThanOrEqualTo(priced.expectedGold());
+    }
+    // 시장 품목·골드는 그대로(책만 0).
+    assertThat(free.get("운명의 파괴석")).isEqualByComparingTo("1.52");
   }
 
   /** EQUIPMENT_REFINE 줄의 비용(OK인 것만). */

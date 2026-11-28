@@ -28,7 +28,16 @@ public enum FreeCurrency {
           "재봉술 : 업화 [15-18]",
           "재봉술 : 업화 [19-20]",
           "재봉술 : 전율 [12-15]",
-          "재봉술 : 전율 [16-19]")),
+          "재봉술 : 전율 [16-19]",
+          // 상급 재련 책(코드 리뷰 #1162 P1 — 이름이 '장인의'로 시작).
+          "장인의 야금술 : 1단계",
+          "장인의 야금술 : 2단계",
+          "장인의 야금술 : 3단계",
+          "장인의 야금술 : 4단계",
+          "장인의 재봉술 : 1단계",
+          "장인의 재봉술 : 2단계",
+          "장인의 재봉술 : 3단계",
+          "장인의 재봉술 : 4단계")),
   FUSION(List.of("아비도스 융화 재료", "상급 아비도스 융화 재료")),
   DESTRUCTION(List.of("운명의 파괴석", "운명의 파괴석 결정")),
   GUARDIAN(List.of("운명의 수호석", "운명의 수호석 결정")),
@@ -46,7 +55,11 @@ public enum FreeCurrency {
 
   private boolean covers(String name) {
     if (names.contains(name)) return true;
-    return this == BOOK && (name.startsWith("야금술 :") || name.startsWith("재봉술 :"));
+    return this == BOOK
+        && (name.startsWith("야금술 :")
+            || name.startsWith("재봉술 :")
+            || name.startsWith("장인의 야금술 :")
+            || name.startsWith("장인의 재봉술 :"));
   }
 
   /** 캐시 키·응답에 쓰는 정렬한 이름(enum 순서). 비면 빈 글. */

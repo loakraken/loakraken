@@ -25,6 +25,11 @@ final class LostArkArkGridTooltip {
   private static final Pattern GEM_POINT = Pattern.compile("젬 포인트\\s*:\\s*(\\d+)");
   private static final Pattern GEM_OPTION = Pattern.compile("^\\[(.+?)\\]\\s*Lv\\.(\\d+)$");
 
+  /**
+   * 옵션 줄 모양('[이름] Lv…')인데 레벨을 읽지 못한 줄. 빼지 않고 레벨 없이 남긴다 — 빼면 옵션 하나가 조용히 사라진다(코드 리뷰 재실행 #1109 P2).
+   */
+  private static final Pattern GEM_OPTION_UNREADABLE = Pattern.compile("^\\[(.+?)\\]\\s*Lv\\b.*$");
+
   private LostArkArkGridTooltip() {}
 
   static CharacterLoadout.CoreDetail core(String tooltip) {
@@ -127,12 +132,19 @@ final class LostArkArkGridTooltip {
     var lines = body.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
     for (int i = 0; i < lines.size(); i++) {
       var header = GEM_OPTION.matcher(lines.get(i));
-      if (!header.find()) continue;
+      boolean readable = header.find();
+      if (!readable) {
+        header = GEM_OPTION_UNREADABLE.matcher(lines.get(i));
+        if (!header.find()) continue;
+      }
       String effect = i + 1 < lines.size() ? lines.get(i + 1) : null;
-      if (effect != null && GEM_OPTION.matcher(effect).find()) effect = null;
+      if (effect != null && GEM_OPTION_UNREADABLE.matcher(effect).find()) effect = null;
       result.add(
           new CharacterLoadout.GemOption(
-              header.group(1), Integer.parseInt(header.group(2)), effect, firstDecimal(effect)));
+              header.group(1),
+              readable ? Integer.valueOf(header.group(2)) : null,
+              effect,
+              firstDecimal(effect)));
     }
     return result;
   }

@@ -2391,6 +2391,9 @@ public class CombatPowerSimulationService {
     if (slot.point() == null || slot.core() == null || slot.core().supplyWillpower() == null)
       return GEM_UNREADABLE;
     if (grid.effects() == null || grid.effects().isEmpty()) return GEM_UNREADABLE;
+    // 옵션 합의 이름·레벨도 읽혀야 다시 더할 수 있다 — 레벨이 빈 효과 하나로 순위 전체가 500이었다(코드 리뷰 재실행 #1095 P2).
+    for (var effect : grid.effects())
+      if (effect == null || effect.name() == null || effect.level() == null) return GEM_UNREADABLE;
     for (var gem : slot.gems()) {
       if (gem == null || gem.active() == null) return GEM_UNREADABLE;
       if (!Boolean.TRUE.equals(gem.active())) continue;

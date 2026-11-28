@@ -328,6 +328,8 @@ class GemRankingIntegrationTest {
         List.of(
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"UNCOMMON\"}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"policies\":[\"A\",\"A\"]}",
+            // 코드 리뷰 재실행 #1095 P2: 빈 정책은 500이 아니라 400.
+            "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"policies\":[null]}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"limit\":0}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"limit\":201}",
             "{\"characterName\":\""
@@ -336,6 +338,30 @@ class GemRankingIntegrationTest {
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"reset\":[true,true]}",
             "{\"characterName\":\"" + DEALER + "\"}"))
       assertThat(rank(body).statusCode()).as(body).isEqualTo(400);
+  }
+
+  /**
+   * 코드 리뷰 재실행 #1095 P2: 캐시한 아크 그리드의 옵션 합(Effects) 하나가 레벨이 비어 있으면 그 칸은 읽지 못한 것으로 빠지고 순위는 500이 아니라
+   * 200이다(다른 칸이 없으면 줄 없음).
+   */
+  @Test
+  void 옵션_합_레벨이_빈_그리드는_500이_아니라_그_칸을_빼고_답한다() throws Exception {
+    var grid = gemSwapGrid();
+    var effects = new ArrayList<com.loakraken.character.domain.CharacterLoadout.GridEffect>();
+    for (var effect : grid.effects())
+      effects.add(
+          "보스 피해".equals(effect.name())
+              ? new com.loakraken.character.domain.CharacterLoadout.GridEffect(
+                  "보스 피해", null, null, null)
+              : effect);
+    search(
+        "l01",
+        "블레이드",
+        "4052.77",
+        new com.loakraken.character.domain.CharacterLoadout.ArkGrid(grid.slots(), effects));
+    var response = rank("{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\"}");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(data(response).path("rows").size()).isZero();
   }
 
   @Test

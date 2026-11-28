@@ -11,8 +11,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * 직업별 치명 효과 정답표(#189). 노드 문구는 2026-10-09 공식 armory 표본(정답표 표본 캐릭터)의 형식이다. 판정은 계산 검증 [[직업별 치명 효과
- * 정답표]]를 따른다.
+ * 직업별 치명 효과 정답표(#189). 노드 문구는 2026-10-09 공식 armory 표본(정답표 표본 캐릭터)의 형식이다. 판정은 계산 검증팀의 직업별 치명 효과 정답표를
+ * 따른다.
  */
 class CritEffectTableTest {
   private static final String MADNESS =

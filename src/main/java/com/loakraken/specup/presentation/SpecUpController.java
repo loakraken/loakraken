@@ -8,6 +8,7 @@ import com.loakraken.common.api.ResponseContracts;
 import com.loakraken.common.api.SuccessCode;
 import com.loakraken.specup.application.SpecUpGoalService;
 import com.loakraken.specup.application.SpecUpService;
+import com.loakraken.specup.domain.FreeCurrency;
 import com.loakraken.specup.domain.SpecUpCost;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -23,7 +24,9 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -104,14 +107,45 @@ public class SpecUpController {
           Integer limit,
       @Parameter(description = "작열(쿨) 보석 후보를 넣을지. 주지 않으면 KRAKEN은 빼고 다른 정렬은 넣음")
           @RequestParam(required = false)
-          Boolean includeCooldownGems) {
+          Boolean includeCooldownGems,
+      @Parameter(description = FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
+    var free = freeCurrencies(freeCurrencies);
     var guide =
         specUp.guide(
             characterName,
             sort == null ? SpecUpService.Sort.EFFICIENCY : SpecUpService.Sort.valueOf(sort),
             limit == null ? 20 : limit,
-            includeCooldownGems);
-    return ApiResponse.of(SpecUpSuccessCode.SPEC_UP_SUCCESS, SpecUpResponse.from(guide));
+            includeCooldownGems,
+            free);
+    return ApiResponse.of(
+        SpecUpSuccessCode.SPEC_UP_SUCCESS, SpecUpResponse.from(guide).withFreeCurrencies(free));
+  }
+
+  /** 0골드로 셀 재련 재료 묶음(#1157) 이름 하나. */
+  static final String FREE_CURRENCY =
+      "SHARD|LAVA_BREATH|GLACIER_BREATH|BOOK|FUSION|DESTRUCTION|GUARDIAN|LEAPSTONE";
+
+  /** 쉼표로 나눈 1~8개(빈칸 없음). 모르는 값·형식은 400. 같은 값 두 번은 {@link #freeCurrencies(String)}가 400. */
+  static final String FREE_CURRENCIES_PATTERN =
+      "(" + FREE_CURRENCY + ")(,(" + FREE_CURRENCY + ")){0,7}";
+
+  static final String FREE_CURRENCIES_DESCRIPTION =
+      "0골드로 셀 재련 재료 묶음(가진 재료, 쉼표로 나눔, 최대 8개, 같은 값 두 번·모르는 값은 400): SHARD(운명의 파편)·LAVA_BREATH(용암의 숨결)·GLACIER_BREATH(빙하의 숨결)·BOOK(재련 책 야금술·재봉술)·FUSION(아비도스 융화 재료·상급)·DESTRUCTION(운명의 파괴석·결정)·GUARDIAN(운명의 수호석·결정)·LEAPSTONE(운명의 돌파석·위대한). 일반 재련·상급 재련·팔 보호구 비용에서 그 재료 1개 값만 0으로 세고(시세가 없던 재료도 0), 골드와 보석·연마·각인서 시세는 그대로. 비용·효율·순서가 그 값으로 다시 계산된다. 주지 않으면 지금과 같다. 값은 나중에 늘 수 있다";
+
+  /** 같은 값이 두 번이면 400. 없으면 빈 집합. */
+  static Set<FreeCurrency> freeCurrencies(String value) {
+    if (value == null) return Set.of();
+    var names = value.split(",");
+    var free = EnumSet.noneOf(FreeCurrency.class);
+    for (var name : names) free.add(FreeCurrency.valueOf(name));
+    // 같은 값 두 번: 형식 검사와 같은 400 INVALID_REQUEST(입력을 되돌려 보이지 않음).
+    if (free.size() != names.length)
+      throw new jakarta.validation.ConstraintViolationException(
+          "freeCurrencies에 같은 값이 두 번 있습니다.", Set.of());
+    return Set.copyOf(free);
   }
 
   @GetMapping(
@@ -161,10 +195,15 @@ public class SpecUpController {
           @RequestParam
           @DecimalMin(value = "0", inclusive = false)
           @Digits(integer = 9, fraction = 2)
-          BigDecimal targetCombatPower) {
+          BigDecimal targetCombatPower,
+      @Parameter(description = FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
     return ApiResponse.of(
         SpecUpSuccessCode.SPEC_UP_GOAL_SUCCESS,
-        SpecUpGoalResponse.from(goals.goal(characterName, targetCombatPower)));
+        SpecUpGoalResponse.from(
+            goals.goal(characterName, targetCombatPower, freeCurrencies(freeCurrencies))));
   }
 
   @GetMapping(
@@ -219,12 +258,18 @@ public class SpecUpController {
           @RequestParam(required = false)
           @jakarta.validation.constraints.Min(1)
           @jakarta.validation.constraints.Max(30)
-          Integer limit) {
+          Integer limit,
+      @Parameter(description = FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
     var pick =
         sort == null ? SpecUpGoalService.Pick.EFFICIENCY : SpecUpGoalService.Pick.valueOf(sort);
     return ApiResponse.of(
         SpecUpSuccessCode.SPEC_UP_PATH_SUCCESS,
-        SpecUpPathResponse.from(goals.path(characterName, pick, limit == null ? 30 : limit)));
+        SpecUpPathResponse.from(
+            goals.path(
+                characterName, pick, limit == null ? 30 : limit, freeCurrencies(freeCurrencies))));
   }
 
   enum SpecUpSuccessCode implements SuccessCode {
@@ -583,7 +628,39 @@ public class SpecUpController {
                   "크라켄 점수에 쓴 점수식(문자열, 값이 늘 수 있음): DEALER(딜러 점수)·SUPPORT(서포터 점수식, 웹 표기 '서포터 점수'). 점수를 낼 수 없으면 null. 배포 순서 때문에 계약에서는 선택 필드")
           @NullableResponse
           @OptionalResponse
-          String krakenScoreRole) {
+          String krakenScoreRole,
+      @Schema(
+              description =
+                  "요청 freeCurrencies에 있던 값만 정렬해 되돌려 줌(0골드로 센 재련 재료 묶음, 문자열, 값이 늘 수 있음). 요청에 없으면 이 필드가 없다")
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          List<String> freeCurrencies) {
+    /** free가 비면 그대로(필드 없음 — 파라미터가 없으면 지금과 같은 응답). */
+    SpecUpResponse withFreeCurrencies(Set<FreeCurrency> free) {
+      if (free.isEmpty()) return this;
+      return new SpecUpResponse(
+          characterName,
+          serverName,
+          className,
+          combatPower,
+          ruleVersion,
+          simulatorRuleVersion,
+          fetchedAt,
+          pricesAt,
+          sort,
+          limit,
+          total,
+          candidates,
+          krakenScore,
+          krakenRuleVersion,
+          cooldownGemsIncluded,
+          krakenSortUnavailableReason,
+          supportOrderAvailable,
+          krakenScoreRole,
+          FreeCurrency.sorted(free).stream().map(Enum::name).toList());
+    }
+
     static SpecUpResponse from(SpecUpService.Guide guide) {
       return new SpecUpResponse(
           guide.characterName(),
@@ -603,7 +680,8 @@ public class SpecUpController {
           guide.cooldownGemsIncluded(),
           guide.krakenSortUnavailableReason(),
           guide.supportOrderAvailable(),
-          guide.krakenScoreRole());
+          guide.krakenScoreRole(),
+          null);
     }
   }
 

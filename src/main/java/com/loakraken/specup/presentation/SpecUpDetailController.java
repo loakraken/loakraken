@@ -92,10 +92,19 @@ public class SpecUpDetailController {
               description =
                   "목록과 같은 작열(쿨) 보석 포함 여부. false면 작열 후보는 404(목록 cooldownGemsIncluded가 false였다면 false로). 주지 않으면 모든 후보에서 찾음")
           @RequestParam(required = false)
-          Boolean includeCooldownGems) {
+          Boolean includeCooldownGems,
+      @Parameter(description = "목록과 같은 값을 준다. " + SpecUpController.FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = SpecUpController.FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
     return ApiResponse.of(
         SpecUpDetailSuccessCode.SPEC_UP_DETAIL_SUCCESS,
-        SpecUpDetailResponse.from(details.detail(characterName, candidateId, includeCooldownGems)));
+        SpecUpDetailResponse.from(
+            details.detail(
+                characterName,
+                candidateId,
+                includeCooldownGems,
+                SpecUpController.freeCurrencies(freeCurrencies))));
   }
 
   enum SpecUpDetailSuccessCode implements SuccessCode {

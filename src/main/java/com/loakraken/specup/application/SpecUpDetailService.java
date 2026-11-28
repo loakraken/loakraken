@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
@@ -109,13 +110,22 @@ public class SpecUpDetailService {
    * 찾는다.
    */
   public Detail detail(String characterName, String candidateId, Boolean includeCooldownGems) {
+    return detail(characterName, candidateId, includeCooldownGems, Set.of());
+  }
+
+  /** free: 0골드로 셀 재련 재료 묶음(#1157) — 목록과 같은 값을 줘야 목록 비용과 내역 금액이 맞는다(#554). */
+  public Detail detail(
+      String characterName,
+      String candidateId,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
     var snapshot = simulator.snapshot(characterName);
-    var built = build(snapshot, candidateId, includeCooldownGems);
+    var built = build(snapshot, candidateId, includeCooldownGems, free);
     // 목록을 만든 뒤 내역을 읽는 사이에 시세 캐시가 갱신되면 금액이 어긋난다. 한 번만 다시 만든다.
     if (!built.consistent()) {
       mismatch("retry");
-      built = build(snapshot, candidateId, includeCooldownGems);
+      built = build(snapshot, candidateId, includeCooldownGems, free);
       // 두 번째도 어긋나면 틀린 금액을 내보내지 않는다(#554). 시세가 바뀌어 목록의 그 후보도 바뀐 것이라 같은 404로 목록을 다시 부르게 한다.
       if (!built.consistent()) {
         mismatch("rejected");
@@ -132,14 +142,20 @@ public class SpecUpDetailService {
     meters.counter("loakraken.spec_up.detail_mismatch", "outcome", outcome).increment();
   }
 
-  private Built build(CharacterResult snapshot, String candidateId, Boolean includeCooldownGems) {
+  private Built build(
+      CharacterResult snapshot,
+      String candidateId,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     var guide =
         specUp.guide(
             snapshot,
             SpecUpService.Sort.DELTA,
             Integer.MAX_VALUE,
             includeCooldownGems == null ? Boolean.TRUE : includeCooldownGems,
-            true);
+            true,
+            free);
+    var refinePrices = SpecUpService.withFree(materials.cached(), free);
     var candidate =
         guide.candidates().stream()
             .filter(item -> item.id().equals(candidateId))
@@ -177,8 +193,8 @@ public class SpecUpDetailService {
         // 팔 보호구(완갑)는 완갑 단계표로 같은 회차별 최적 내역을 만든다(숨결 두 가지).
         var breakdown =
             "완갑".equals(item.type())
-                ? specUp.armGuardBreakdown(from, to, materials.cached())
-                : specUp.refineBreakdown(item, from, to, materials.cached());
+                ? specUp.armGuardBreakdown(from, to, refinePrices)
+                : specUp.refineBreakdown(item, from, to, refinePrices);
         var plan = breakdown.plan();
         if (plan != null) {
           materialRows = materialRows(plan, breakdown.prices());

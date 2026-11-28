@@ -77,6 +77,18 @@ class BlockedTermsGuardTest {
     assertThat(INTERNAL_DOC.matcher(" * <p>「치명 규칙 재대조」).").find()).isTrue();
     assertThat(INTERNAL_DOC.matcher("공식 아이템 사전 「재련 정보」").find()).isFalse();
     assertThat(INTERNAL_DOC.matcher("\"name\": \"라이트닝 볼트\"").find()).isFalse();
+    // 볼트 위키 링크·폴더 이름·경로(PM 총괄 11-29: 웹에서 10건). 셸 [[ … ]]·[[:space:]]·JSON 숫자 배열은 잡지 않는다.
+    assertThat(INTERNAL_DOC.matcher("요구([[장비 요약 테이블 필드 요구]])").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("기록은 30 PM/점검에").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("(70 계산 검증 참고)").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("80 배포·운영 문서").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("40 레퍼런스").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("Documents/LOAKraken/x.md").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("Documents\\LOAKraken").find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher("[[ -f stack.env ]] || fail").find()).isFalse();
+    assertThat(INTERNAL_DOC.matcher("sed '/^[[:space:]]*$/d'").find()).isFalse();
+    assertThat(INTERNAL_DOC.matcher("\"rates\": [[0.1, 0.2]]").find()).isFalse();
+    assertThat(INTERNAL_DOC.matcher("표본 30 미만이면").find()).isFalse();
   }
 
   @Test
@@ -87,9 +99,16 @@ class BlockedTermsGuardTest {
     assertThat(matches("{\"source\": \"비교 기준 A 대조\"}", patterns())).isEmpty();
   }
 
-  /** 내부 문서(볼트) 이름·경로를 가리키는 표현(#587). 스킬 이름 '라이트닝 볼트'나 공식 가이드 이름 같은 말은 잡지 않는다. */
+  /**
+   * 내부 문서(볼트) 이름·경로를 가리키는 표현(#587): 문서 이름, 위키 링크 [[…]](글자로 시작), 볼트 폴더 이름(번호 + 팀·분류), 볼트 경로. 스킬 이름
+   * '라이트닝 볼트'나 공식 가이드 이름 같은 말은 잡지 않는다.
+   */
   static final Pattern INTERNAL_DOC =
-      Pattern.compile("볼트 [「0-9]|볼트 검증|「[^」]*(재대조|설계|초안|검증 기록|검증 준비|교차 확인)[^」]*」");
+      Pattern.compile(
+          "볼트 [「0-9]|볼트 검증|「[^」]*(재대조|설계|초안|검증 기록|검증 준비|교차 확인)[^」]*」"
+              + "|\\[\\[[가-힣A-Za-z][^\\[\\]\\n]*\\]\\]"
+              + "|\\b[1-9]0 (PM|계산 검증|배포·운영|레퍼런스|점검|전달함)"
+              + "|Documents[/\\\\]LOAKraken|전달함/");
 
   /** 간접 표현·내부 문서 표현은 늘, 이름은 목록이 있을 때만. 번호는 실패 메시지용. */
   private static List<Pattern> patterns() {

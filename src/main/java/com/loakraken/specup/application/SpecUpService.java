@@ -746,10 +746,10 @@ public class SpecUpService {
               guideOutcome("computed");
               // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
               // 채운 연마 칸은 읽은 기록에 있어 다음 요청이 그대로 쓴다.
-              // 연마 시세를 아직 채우는 중(PENDING)인 목록도 두지 않는다 — 캐시에서 꺼내면 채우기가 다시 돌지 않아 60초 동안 PENDING에
-              // 머문다(계산
-              // 검증 #1146). 다음 요청이 새로 만들며 몫만큼 더 채운다.
-              if (!pendingPolish(fill)
+              // 시세를 아직 받지 못한 줄(비용 PENDING — 보석·재련 재료·각인서·연마, 어디서 왔든)이 있는 목록도 두지 않는다. 캐시에서 꺼내면
+              // 채우기가 다시 돌지 않고, 만드는 동안 한 번 비었던 재료 칸이 멀쩡한 키에 60초 남을 수 있어서다(계산 검증·코드 리뷰 #1146, PM 총괄
+              // 22:40). 다음 요청이 새로 만든다.
+              if (!pricePending(built)
                   && before.equals(guideSignature(snapshot, requested, includeCooldownGems)))
                 guideCache.save(key, built, fill.reads());
               else guideOutcome("not_cached");
@@ -758,12 +758,10 @@ public class SpecUpService {
     return full.withLimit(limit);
   }
 
-  /** 채우기가 켜져 있는데 비어 있던 연마 칸을 읽었는가(그 줄의 비용이 PENDING). */
-  private boolean pendingPolish(MarketAuctionService.PolishFill fill) {
-    if (!polishPriceFill) return false;
-    for (var read : fill.reads())
-      if (read.price() != null
-          && read.price().status() == MarketAuctionService.PolishStatus.MISSING) return true;
+  /** 비용이 PENDING(시세를 아직 받지 못함)인 줄이 하나라도 있는가. */
+  static boolean pricePending(Guide guide) {
+    for (var candidate : guide.candidates())
+      if (candidate.cost() != null && "PENDING".equals(candidate.cost().status())) return true;
     return false;
   }
 
@@ -980,8 +978,8 @@ public class SpecUpService {
   }
 
   /**
-   * 목록 입력 지문(캐시 키는 이 글의 SHA-256): 캐릭터 캐시(수집 시각) · 정렬 · 쿨 보석 포함 · 시세 칸(보석 칸 전체·재련 재료·각인서 관측 시각) ·
-   * 스위치 · 규칙 버전. limit은 넣지 않는다(전체를 두고 자름). 연마 칸은 여기 없고 캐시 항목의 읽은 기록으로 따로 확인한다.
+   * 목록 입력 지문(캐시 키는 이 글의 SHA-256): 캐릭터 캐시(수집 시각) · 정렬 · 쿨 보석 포함 · 시세 칸(보석 칸 전체 — 관측 시각·최저가, 재련
+   * 재료·각인서 관측 시각) · 스위치 · 규칙 버전. limit은 넣지 않는다(전체를 두고 자름). 연마 칸은 여기 없고 캐시 항목의 읽은 기록으로 따로 확인한다.
    */
   String guideSignature(CharacterResult snapshot, Sort requested, Boolean includeCooldownGems) {
     var profile = snapshot.details().profile();
@@ -991,6 +989,9 @@ public class SpecUpService {
           .append(cell.level())
           .append('@')
           .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().observedAt()))
+          // 최저가도 넣는다 — 같은 관측 시각에 값만 바뀌는 경우(PM 총괄 22:40, 싸다).
+          .append('=')
+          .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().minBuyPrice()))
           .append(cell.stale() ? 's' : '-')
           .append(';');
     return String.join(

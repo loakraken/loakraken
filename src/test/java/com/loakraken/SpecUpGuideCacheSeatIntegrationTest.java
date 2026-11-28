@@ -13,6 +13,7 @@ import com.loakraken.character.application.FetchedCharacter;
 import com.loakraken.character.domain.CharacterProfile;
 import com.loakraken.character.domain.KrakenScoreInputMapper;
 import com.loakraken.character.infrastructure.ArmoryRawFixtures;
+import com.loakraken.market.application.AuctionPort.AuctionCell;
 import com.loakraken.market.application.MarketAuctionService;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
@@ -70,7 +71,11 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Autowired MeterRegistry meters;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
+  @Autowired com.loakraken.market.application.MarketCache marketCache;
   private final JsonMapper mapper = new JsonMapper();
+
+  /** 시험 재련 재료 시세의 관측 시각(지우고 다시 넣어도 같은 지문이 되게 고정). */
+  private static final Instant MATERIALS_AT = Instant.parse("2026-11-28T12:00:00Z");
 
   @BeforeEach
   @AfterEach
@@ -78,6 +83,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("*목록자리*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    redis.delete("market:v1:refining-materials");
+    redis.delete("market:v1:relic-books");
   }
 
   private double outcome(String outcome) {
@@ -86,8 +93,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
 
   @Test
   void 같은_입력의_목록은_캐시하고_limit만_바꾸면_다시_만들지_않는다() throws Exception {
-    when(auctions.cachedGems()).thenReturn(List.of());
+    when(auctions.cachedGems()).thenReturn(gemCells());
     search();
+    seedMarket();
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
 
@@ -95,6 +103,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
     var fiveAgain = guide("EFFICIENCY", 5);
     var two = guide("EFFICIENCY", 2);
 
+    assertNoPending(five);
     assertThat(outcome("computed") - computed).isEqualTo(1);
     assertThat(outcome("cache_hit") - hits).isEqualTo(2);
     // 만든 시간은 분포(히스토그램)로 남긴다 — 운영에서 p95·p99로 자리 수를 조절한다.
@@ -156,7 +165,6 @@ class SpecUpGuideCacheSeatIntegrationTest {
 
   @Test
   void 목록이_읽은_연마_칸이_바뀌면_캐시를_쓰지_않고_다시_만든다() throws Exception {
-    when(auctions.cachedGems()).thenReturn(List.of());
     // 합성 연마 시세: 줄 수치 합에 비례 × 배수. 배수를 바꾸면 목표 − 지금 시세(비용)가 바뀐다.
     var scale = new AtomicLong(1);
     var observed = Instant.parse("2026-11-28T12:00:00Z");
@@ -172,11 +180,14 @@ class SpecUpGuideCacheSeatIntegrationTest {
         };
     when(auctions.polishPrice(anyString(), anyList(), any())).thenAnswer(cell);
     when(auctions.cachedPolishPrice(anyString(), anyList())).thenAnswer(cell);
+    when(auctions.cachedGems()).thenReturn(gemCells());
     search(true);
+    seedMarket();
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
 
     var before = guide("EFFICIENCY", 5);
+    assertNoPending(before);
     guide("EFFICIENCY", 5);
     // 연마 칸 값만 바뀜(보석·재료·각인서·캐릭터 그대로) — 옛 값으로 만든 목록을 주면 안 된다(코드 리뷰 #1146 P1-1).
     scale.set(2);
@@ -190,7 +201,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
 
   @Test
   void 연마_시세를_채우는_중인_목록은_캐시하지_않아_다음_요청이_다시_채운다() throws Exception {
-    when(auctions.cachedGems()).thenReturn(List.of());
+    when(auctions.cachedGems()).thenReturn(gemCells());
     var filled = new java.util.concurrent.atomic.AtomicBoolean(false);
     var observed = Instant.parse("2026-11-28T12:00:00Z");
     org.mockito.stubbing.Answer<MarketAuctionService.PolishPrice> cell =
@@ -203,6 +214,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
     when(auctions.polishPrice(anyString(), anyList(), any())).thenAnswer(cell);
     when(auctions.cachedPolishPrice(anyString(), anyList())).thenAnswer(cell);
     search(true);
+    seedMarket();
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
     double skipped = outcome("not_cached");
@@ -222,13 +234,24 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Test
   void 만드는_동안_입력이_바뀌면_그_목록은_캐시하지_않는다() throws Exception {
     var calls = new AtomicInteger();
-    var pending =
-        new MarketAuctionService.GemCell(
-            "겁화", 10, "10레벨 겁화의 보석", null, null, MarketAuctionService.Status.PENDING, false);
-    // 첫 읽기(만들기 전 지문)만 빈 보석 칸, 그 뒤(만들기 안·만든 뒤 지문)는 칸 하나 — 만드는 동안 시세 칸이 바뀐 것.
+    // 첫 읽기(만들기 전 지문)만 처음 보석 칸, 그 뒤(만들기 안·만든 뒤 지문)는 10레벨 겁화 칸이 새 관측 — 만드는 동안 시세 칸이 바뀐 것.
+    var later = new ArrayList<MarketAuctionService.GemCell>();
+    for (var cell : gemCells())
+      later.add(
+          cell.level() == 10 && cell.kind().equals("겁화")
+              ? new MarketAuctionService.GemCell(
+                  cell.kind(),
+                  cell.level(),
+                  cell.itemName(),
+                  new AuctionCell(3_100_000L, 5, Instant.parse("2026-11-28T12:03:00Z")),
+                  null,
+                  MarketAuctionService.Status.READY,
+                  false)
+              : cell);
     when(auctions.cachedGems())
-        .thenAnswer(invocation -> calls.incrementAndGet() == 1 ? List.of() : List.of(pending));
+        .thenAnswer(invocation -> calls.incrementAndGet() == 1 ? gemCells() : later);
     search();
+    seedMarket();
     calls.set(0);
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
@@ -239,6 +262,38 @@ class SpecUpGuideCacheSeatIntegrationTest {
     guide("EFFICIENCY", 5);
     guide("EFFICIENCY", 5);
 
+    assertThat(outcome("not_cached") - skipped).isEqualTo(1);
+    assertThat(outcome("computed") - computed).isEqualTo(2);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+  }
+
+  @Test
+  void 만드는_동안_재련_재료_칸이_잠깐_비면_그_목록은_캐시하지_않는다() throws Exception {
+    var calls = new AtomicInteger();
+    // 지문은 앞뒤 모두 재료 관측 시각이 같은데(멀쩡한 키), 만들기 안에서만 재료 칸 읽기가 비는 경우(코드 리뷰 #1146 delta P2). 보석 읽기 순서: 1 =
+    // 만들기 전 지문, 2 = 만들기 안(재료보다 먼저), 3 = 만든 뒤 지문(재료보다 먼저).
+    when(auctions.cachedGems())
+        .thenAnswer(
+            invocation -> {
+              int n = calls.incrementAndGet();
+              if (n == 2) redis.delete("market:v1:refining-materials");
+              if (n == 3) saveMaterials();
+              return gemCells();
+            });
+    search();
+    seedMarket();
+    calls.set(0);
+    double computed = outcome("computed");
+    double hits = outcome("cache_hit");
+    double skipped = outcome("not_cached");
+
+    // 재련 줄이 REFINE_PRICE_PENDING인 목록 — 두면 같은 키로 60초 동안 PENDING을 준다.
+    var first = guide("EFFICIENCY", 5);
+    var second = guide("EFFICIENCY", 5);
+    guide("EFFICIENCY", 5);
+
+    assertThat(pendingIds(first)).isNotEmpty();
+    assertNoPending(second);
     assertThat(outcome("not_cached") - skipped).isEqualTo(1);
     assertThat(outcome("computed") - computed).isEqualTo(2);
     assertThat(outcome("cache_hit") - hits).isEqualTo(1);
@@ -279,6 +334,94 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(outcome("busy") - busy).isEqualTo(1);
     assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
     pool.shutdown();
+  }
+
+  /** 보석 표 20칸(겁화·작열 1~10레벨) 모두 시세 있음. */
+  private static List<MarketAuctionService.GemCell> gemCells() {
+    var at = Instant.parse("2026-11-28T12:00:00Z");
+    var cells = new ArrayList<MarketAuctionService.GemCell>();
+    for (var kind : List.of("겁화", "작열"))
+      for (int level = 10; level >= 1; level--) {
+        long price =
+            level == 10
+                ? 3_000_000
+                : level == 9 ? 1_000_000 : level == 8 ? 400_000 : 10_000L * level;
+        cells.add(
+            new MarketAuctionService.GemCell(
+                kind,
+                level,
+                level + "레벨 " + kind + "의 보석",
+                new AuctionCell(price, 5, at),
+                null,
+                MarketAuctionService.Status.READY,
+                false));
+      }
+    return cells;
+  }
+
+  private void saveMaterials() {
+    marketCache.saveRefiningMaterials(
+        new com.loakraken.market.application.RefiningMaterialScan(
+            MATERIALS_AT,
+            List.of(
+                material(1, "운명의 파괴석", 100, "152"),
+                material(2, "운명의 수호석", 100, "60"),
+                material(3, "운명의 돌파석", 1, "4"),
+                material(4, "아비도스 융화 재료", 1, "210"),
+                material(5, "운명의 파편 주머니(소)", 1, "87"),
+                material(6, "운명의 파편 주머니(중)", 1, "150"),
+                material(7, "운명의 파편 주머니(대)", 1, "219"),
+                material(8, "용암의 숨결", 1, "459"),
+                material(9, "빙하의 숨결", 1, "180"),
+                // 높은 단계(전율 등) 재료.
+                material(10, "운명의 파괴석 결정", 100, "450"),
+                material(11, "운명의 수호석 결정", 100, "180"),
+                material(12, "위대한 운명의 돌파석", 1, "40"),
+                material(13, "상급 아비도스 융화 재료", 1, "520"))),
+        java.time.Duration.ofMinutes(5));
+  }
+
+  private static com.loakraken.market.domain.MarketPrice material(
+      long id, String name, int bundle, String currentMin) {
+    return new com.loakraken.market.domain.MarketPrice(
+        id, name, "영웅", null, bundle, null, null, null, new BigDecimal(currentMin));
+  }
+
+  /**
+   * 재련 재료·각인서 시세 캐시를 채운다(보석은 각 시험이 cachedGems로). 각인서 이름은 목록을 한 번 받아 각인 줄에서 읽는다 — 그 한 번은 PENDING이라
+   * 캐시되지 않는다. 시험은 이 뒤에 지표 기준값을 잡는다.
+   */
+  private void seedMarket() throws Exception {
+    saveMaterials();
+    var probe = guide("EFFICIENCY", 5);
+    var books = new ArrayList<com.loakraken.market.domain.MarketPrice>();
+    long id = 100;
+    for (var candidate : probe.path("candidates")) {
+      var candidateId = candidate.path("id").asText();
+      if (!candidateId.startsWith("ENGRAVING_LEVEL:")) continue;
+      var name = "유물 " + candidateId.split(":")[1] + " 각인서";
+      if (books.stream().anyMatch(book -> book.name().equals(name))) continue;
+      books.add(
+          new com.loakraken.market.domain.MarketPrice(
+              id++, name, "유물", null, 1, null, null, null, new BigDecimal("12000")));
+    }
+    marketCache.saveRelicBooks(
+        new com.loakraken.market.application.RelicBookScan(Instant.now(), 1, books),
+        java.time.Duration.ofMinutes(5));
+  }
+
+  /** 비용이 PENDING인 줄의 id(비용 코드). */
+  private static List<String> pendingIds(JsonNode guide) {
+    var ids = new ArrayList<String>();
+    for (var candidate : guide.path("candidates"))
+      if ("PENDING".equals(candidate.at("/cost/status").asText()))
+        ids.add(candidate.path("id").asText() + "(" + candidate.at("/cost/basis").asText() + ")");
+    return ids;
+  }
+
+  /** 시세를 다 채운 목록이어야 캐시 시험이 뜻이 있다(PENDING 줄이 있으면 두지 않으므로). */
+  private static void assertNoPending(JsonNode guide) {
+    assertThat(pendingIds(guide)).as("PENDING 줄").isEmpty();
   }
 
   private static List<String> ids(JsonNode guide) {

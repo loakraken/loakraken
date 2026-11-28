@@ -175,10 +175,10 @@ class OpenApiIntegrationTest {
         .contains("skills", "avatars", "collectibles");
     assertThat(document.at("/components/schemas/CharacterResponse/required").toString())
         .contains("tendencies", "decorations", "honorPoint", "townName", "avatars", "collectibles");
-    // 아바타별 성향(다음 릴리스): 응답은 늘 보내지만(없으면 빈 목록) api 배포 전까지 계약에서는 선택 필드다(배포 순서 규칙).
+    // 아바타별 성향(#833, v0.3.7부터 운영): 배포된 뒤의 릴리스라 필수 필드로 돌린다(#835). 덧입기 표시(overlay)는 아직 선택 필드.
     assertThat(document.at("/components/schemas/AvatarResponse/required").toString())
-        .contains("effects")
-        .doesNotContain("tendencies", "overlay");
+        .contains("effects", "tendencies")
+        .doesNotContain("overlay");
     // 덧입기 표시(다음 릴리스): true/false/null(모름). api 배포 전까지 선택 필드, enum 아님.
     var overlay = document.at("/components/schemas/AvatarResponse/properties/overlay");
     assertThat(overlay.at("/anyOf").valueStream().map(n -> n.at("/type").asText()).toList())

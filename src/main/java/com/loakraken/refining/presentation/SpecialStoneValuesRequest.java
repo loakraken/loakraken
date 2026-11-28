@@ -39,8 +39,11 @@ public record SpecialStoneValuesRequest(
   @JsonIgnore
   @Schema(hidden = true)
   public boolean isPriceNamesDistinct() {
-    return prices == null
-        || prices.stream().map(SpecialStonePriceRequest::name).distinct().count() == prices.size();
+    // 빈 항목(null)은 요소의 @NotNull이 400으로 막는다 — 여기서 이름을 읽으면 500이었다(코드 리뷰 재실행 #1099 P2).
+    if (prices == null) return true;
+    var present = prices.stream().filter(java.util.Objects::nonNull).toList();
+    return present.stream().map(SpecialStonePriceRequest::name).distinct().count()
+        == present.size();
   }
 
   @JsonIgnore

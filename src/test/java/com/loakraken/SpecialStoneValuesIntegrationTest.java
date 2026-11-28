@@ -304,8 +304,10 @@ class SpecialStoneValuesIntegrationTest {
                 + "],\"prices\":[{\"name\":\"운명의 파괴석 결정\",\"unitPriceGold\":-1}]}",
             "{\"targets\":["
                 + target("JEONYUL", "WEAPON", 20)
-                + "],\"prices\":[{\"name\":\"운명의 파괴석 결정\",\"unitPriceGold\":1.234}]}"))
-      assertThat(request(body).statusCode()).as(body).isEqualTo(400);
+                + "],\"prices\":[{\"name\":\"운명의 파괴석 결정\",\"unitPriceGold\":1.234}]}",
+            // 코드 리뷰 재실행 #1099 P2: 빈 가격 항목은 500이 아니라 400. 빈 대상 항목도.
+            "{\"targets\":[" + target("JEONYUL", "WEAPON", 20) + "],\"prices\":[null]}",
+            "{\"targets\":[null]}")) assertThat(request(body).statusCode()).as(body).isEqualTo(400);
   }
 
   @Test

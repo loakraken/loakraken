@@ -466,7 +466,25 @@ public class SpecUpGoalService {
    * 캐시, 같은 키는 한 번만 계산, 캐시에 없는 계산은 동시에 SOLVE_MAX_CONCURRENT개까지(넘으면 바로 429).
    */
   public Path path(String characterName, Pick requested, int limit) {
+    return path(characterName, requested, limit, java.util.Set.of());
+  }
+
+  /** 0골드 재료 묶음(#1157)은 있을 때만 키 끝에 붙는다 — 없으면 지금과 같은 키. */
+  private static String freeSignature(
+      java.util.Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    return free == null || free.isEmpty()
+        ? ""
+        : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free);
+  }
+
+  /** free: 0골드로 셀 재련 재료 묶음(#1157). 비면 지금과 같은 키·값. */
+  public Path path(
+      String characterName,
+      Pick requested,
+      int limit,
+      java.util.Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    SpecUpService.countFree(meters, "path", free);
     var snapshot = simulator.snapshot(characterName);
     // 2부 대비 막기(계약 2026-11-28): 결과 캐시보다 먼저 본다 — 스위치를 켜면 다음 요청부터 적용된다.
     if (specUpBlocked(snapshot)) return blockedPath(snapshot, requested, limit);
@@ -491,7 +509,7 @@ public class SpecUpGoalService {
             ? null
             : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
     var gems = gemPrices();
-    var refinePrices = materials.cached();
+    var refinePrices = SpecUpService.withFree(materials.cached(), free);
     var polish = specUp.polishSteps(snapshot);
     var key =
         String.join(
@@ -514,7 +532,8 @@ public class SpecUpGoalService {
             + karmaSignature()
             + (simulator.armorGateEnabled() ? ":acg" : "")
             + (pick == Pick.KRAKEN ? ":k" + SpecUpKrakenScore.RULE_VERSION : "")
-            + (krakenUnavailable == null ? "" : ":ku" + krakenUnavailable);
+            + (krakenUnavailable == null ? "" : ":ku" + krakenUnavailable)
+            + freeSignature(free);
     boolean polishConsidered = specUp.polishPathApplies(snapshot);
     boolean karmaConsidered = specUp.karmaPathApplies(snapshot, pick == Pick.KRAKEN);
     var cached = store.findPath(key);
@@ -892,7 +911,16 @@ public class SpecUpGoalService {
   }
 
   public Goal goal(String characterName, BigDecimal target) {
+    return goal(characterName, target, java.util.Set.of());
+  }
+
+  /** free: 0골드로 셀 재련 재료 묶음(#1157). 비면 지금과 같은 키·값. */
+  public Goal goal(
+      String characterName,
+      BigDecimal target,
+      java.util.Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    SpecUpService.countFree(meters, "goal", free);
     var snapshot = simulator.snapshot(characterName);
     var profile = snapshot.details().profile();
     var before =
@@ -910,7 +938,7 @@ public class SpecUpGoalService {
     if (before != null && goal.compareTo(before.multiply(BigDecimal.TWO)) > 0)
       throw new BusinessException(SpecUpErrorCode.SPEC_UP_GOAL_OUT_OF_RANGE);
     var gems = gemPrices();
-    var refinePrices = materials.cached();
+    var refinePrices = SpecUpService.withFree(materials.cached(), free);
     var polish = specUp.polishSteps(snapshot);
     var key =
         String.join(
@@ -934,7 +962,8 @@ public class SpecUpGoalService {
                 specUp.armGuardEnabled() ? "ag" : "-")
             + polishSignature(polish)
             + karmaSignature()
-            + (simulator.armorGateEnabled() ? ":acg" : "");
+            + (simulator.armorGateEnabled() ? ":acg" : "")
+            + freeSignature(free);
     // 목표 경로는 전투력으로 고르므로 카르마는 딜러만(KRAKEN 순서가 아님).
     boolean polishConsidered = specUp.polishPathApplies(snapshot);
     boolean karmaConsidered = specUp.karmaPathApplies(snapshot, false);

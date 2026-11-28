@@ -1357,6 +1357,64 @@ class CombatPowerSimulationIntegrationTest {
   }
 
   /**
+   * 코드 리뷰 재실행 #1083 P2: 미리 본 의지력·함께 계산은 그 코어의 교체 전부를 전제로 한다. 공식 보스 피해 합 1인 어긋난 상태에서 젬 3을 침식(효율 5,
+   * 추가 피해 3·낙인력 1)으로, 젬 0을 왜곡(효율 2, 보스 피해 4·공격력 3)으로 바꾸면 함께는 옵션 합(보스 피해 1 − 4 + 4)과 의지력(7 + 4 + 3 +
+   * 3 = 17)이 맞는다. 차례로 계산하면 첫 교체가 1 − 4라 빠지고, 둘째만 남으면 의지력 7 + 4 + 3 + 7 = 21 > 17인데 OK로 나왔다. 그 코어의
+   * 교체는 모두 계산하지 않아야 한다.
+   */
+  @Test
+  void 같은_코어의_젬_교체_하나가_빠지면_그_코어의_교체는_모두_계산하지_않는다() throws Exception {
+    when(detailsPort.fetch(anyString()))
+        .thenAnswer(
+            invocation -> {
+              var base = fetchedBracelet(invocation.getArgument(0));
+              var details = base.details();
+              var old = details.loadout();
+              var grid = gemSwapGrid();
+              var effects =
+                  grid.effects().stream()
+                      .map(
+                          effect ->
+                              "보스 피해".equals(effect.name())
+                                  ? new CharacterLoadout.GridEffect("보스 피해", 1, null, null)
+                                  : effect)
+                      .toList();
+              var loadout =
+                  new CharacterLoadout(
+                      old.equipment(),
+                      old.engravings(),
+                      old.gems(),
+                      old.cards(),
+                      old.arkPassive(),
+                      new CharacterLoadout.ArkGrid(grid.slots(), effects),
+                      old.skills());
+              return new FetchedCharacter(
+                  CharacterTestFixture.details(details.profile(), loadout, List.of()), "{}", "[]");
+            });
+    assertThat(get("/api/v1/characters/search?characterName=" + encode("시뮬젬부분")).statusCode())
+        .isEqualTo(200);
+    var gem3 =
+        """
+        {"kind": "ARK_GRID_GEM", "slotIndex": 5, "index": 3, "gemType": "침식", "willEfficiency": 5,
+         "point": 5, "effects": [{"name": "추가 피해", "level": 3}, {"name": "낙인력", "level": 1}]}
+        """;
+    var gem0 =
+        """
+        {"kind": "ARK_GRID_GEM", "slotIndex": 5, "index": 0, "gemType": "왜곡", "willEfficiency": 2,
+         "point": 4, "effects": [{"name": "보스 피해", "level": 4}, {"name": "공격력", "level": 3}]}
+        """;
+    var both = mapper.readTree(simulate("시뮬젬부분", "[" + gem3 + "," + gem0 + "]").body());
+    assertThat(both.at("/data/contributions/0/status").asText())
+        .as(both.toString())
+        .isEqualTo("UNSUPPORTED");
+    assertThat(both.at("/data/contributions/1/status").asText())
+        .as(both.toString())
+        .isEqualTo("UNSUPPORTED");
+    assertThat(both.at("/data/contributions/1/basis").asText()).contains("같은 코어의 젬 교체 가운데");
+    assertThat(both.at("/data/delta").decimalValue()).isEqualByComparingTo("0");
+  }
+
+  /**
    * #1079 대체 리뷰 P3-2: 교체로 의지력이 남으면 뒤 슬롯의 꺼진 젬이 켜진다(공식 가이드 '아크 그리드' 최근수정일 2026-06-24 — 코어에서 가까운 슬롯부터
    * 차례로 공급, 모자란 슬롯부터 그 뒤는 꺼짐). 공급 17, 젬 0·1·2가 3·4·3을 쓰고 젬 3(필요 8)은 7이 남아 꺼져 있다. 젬 1을 효율 5(필요 3)로
    * 바꾸면 8이 남아 젬 3이 켜지고(보스 피해 4·공격력 3·코어 포인트 5가 더해짐), 효율 4(필요 4)면 7이라 그대로 꺼져 있다.
@@ -1445,6 +1503,85 @@ class CombatPowerSimulationIntegrationTest {
     assertThat(a.at("/data/contributions/0/status").asText()).as(a.toString()).isEqualTo("OK");
     assertThat(a.at("/data/delta").decimalValue())
         .isEqualByComparingTo(b.at("/data/delta").decimalValue());
+  }
+
+  /**
+   * 코드 리뷰 재실행 #1109 P2(같은 뿌리): 공급 17, 젬 0·1·2·3 필요 3·4·3·8(젬 3은 꺼짐, 옵션 레벨을 읽지 못함). 젬 1 → 필요 3, 젬 3
+   * → 읽을 수 있는 젬(필요 8)으로 바꾸면 함께는 3 + 3 + 3 + 8 = 17이 맞는다. 차례로 계산하면 첫 교체가 옛 젬 3(읽지 못함)을 켜서 빠지고, 둘째만
+   * 남으면 3 + 4 + 3 + 8 = 18이라 새 젬 3은 꺼져 있어야 하는데 OK로 나왔다. 그 코어의 교체는 모두 계산하지 않아야 한다.
+   */
+  @Test
+  void 앞_교체가_못_읽는_젬을_켜서_빠지면_같은_코어의_뒤_교체도_계산하지_않는다() throws Exception {
+    when(detailsPort.fetch(anyString()))
+        .thenAnswer(
+            invocation -> {
+              var base = fetchedBracelet(invocation.getArgument(0));
+              var details = base.details();
+              var old = details.loadout();
+              var grid = sleepingGemGrid();
+              var core = grid.slots().getFirst();
+              var gems = new java.util.ArrayList<>(core.gems());
+              var sleeping = gems.get(3);
+              gems.set(
+                  3,
+                  new CharacterLoadout.GridGem(
+                      sleeping.index(),
+                      sleeping.icon(),
+                      sleeping.active(),
+                      sleeping.grade(),
+                      new CharacterLoadout.GemDetail(
+                          sleeping.detail().name(),
+                          sleeping.detail().gemType(),
+                          sleeping.detail().gemPoint(),
+                          sleeping.detail().requiredWillpower(),
+                          sleeping.detail().baseWillpower(),
+                          sleeping.detail().willpowerEfficiency(),
+                          sleeping.detail().corePoint(),
+                          List.of(
+                              new CharacterLoadout.GemOption("보스 피해", null, null, null),
+                              new CharacterLoadout.GemOption("공격력", 3, null, null)))));
+              var slot =
+                  new CharacterLoadout.GridSlot(
+                      core.index(),
+                      core.icon(),
+                      core.name(),
+                      core.point(),
+                      core.grade(),
+                      List.copyOf(gems),
+                      core.core(),
+                      core.lines());
+              var loadout =
+                  new CharacterLoadout(
+                      old.equipment(),
+                      old.engravings(),
+                      old.gems(),
+                      old.cards(),
+                      old.arkPassive(),
+                      new CharacterLoadout.ArkGrid(List.of(slot), grid.effects()),
+                      old.skills());
+              return new FetchedCharacter(
+                  CharacterTestFixture.details(details.profile(), loadout, List.of()), "{}", "[]");
+            });
+    assertThat(get("/api/v1/characters/search?characterName=" + encode("시뮬젬깨움빠짐")).statusCode())
+        .isEqualTo(200);
+    var both =
+        mapper.readTree(
+            simulate(
+                    "시뮬젬깨움빠짐",
+                    """
+                    [{"kind": "ARK_GRID_GEM", "slotIndex": 5, "index": 1, "gemType": "침식", "willEfficiency": 5,
+                      "point": 5, "effects": [{"name": "추가 피해", "level": 3}, {"name": "공격력", "level": 2}]},
+                     {"kind": "ARK_GRID_GEM", "slotIndex": 5, "index": 3, "gemType": "왜곡", "willEfficiency": 1,
+                      "point": 4, "effects": [{"name": "보스 피해", "level": 3}, {"name": "공격력", "level": 2}]}]
+                    """)
+                .body());
+    assertThat(both.at("/data/contributions/0/status").asText())
+        .as(both.toString())
+        .isEqualTo("UNSUPPORTED");
+    assertThat(both.at("/data/contributions/1/status").asText())
+        .as(both.toString())
+        .isEqualTo("UNSUPPORTED");
+    assertThat(both.at("/data/delta").decimalValue()).isEqualByComparingTo("0");
   }
 
   /**

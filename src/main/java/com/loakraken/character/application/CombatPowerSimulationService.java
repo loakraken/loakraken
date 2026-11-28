@@ -830,10 +830,63 @@ public class CombatPowerSimulationService {
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
       String forcedReason) {
-    var loadout = result.details().loadout();
     var official = result.details().profile().combatPower();
     // 반올림은 서버에서 끝낸다(PM-프론트 18:31 (g)): 전투력 소수 둘째 자리, deltaPercent 소수 셋째 자리.
     var before = official == null ? null : official.setScale(2, RoundingMode.HALF_UP);
+    var roleReason = forcedReason != null ? forcedReason : roleReason(result);
+    // 코어의 젬 교체는 함께 계산하거나 함께 빼거나 둘 중 하나다. 미리 본 의지력·함께 계산은 그 코어의 교체 전부를 전제로 하므로, 차례로 계산하다 한 교체가
+    // 빠지면(계산할 수 없음) 나머지만 남아 의지력이 모자란 상태가 OK로 나올 수 있다(코드 리뷰 재실행 #1083·#1109 P2). 빠진 교체가 있는 코어를 막고
+    // 처음부터 다시 계산한다 — 코어 수만큼만 돈다.
+    var gemBlocked = new LinkedHashMap<>(arkGemBlocked(merged));
+    while (true) {
+      var pass =
+          pass(
+              result, gemModel, refineModel, braceletModel, merged, before, roleReason, gemBlocked);
+      if (pass.failedGemCores().isEmpty()) {
+        var running = pass.running();
+        var delta = before == null ? null : running.subtract(before);
+        // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음).
+        // before는 공식 값이라 그대로.
+        boolean blocked = forcedReason != null;
+        return new Result(
+            result.details().profile().characterName(),
+            result.fetchedAt(),
+            before,
+            null,
+            blocked ? null : running,
+            blocked ? null : delta,
+            blocked || before == null || before.signum() == 0
+                ? null
+                : delta.multiply(BigDecimal.valueOf(100)).divide(before, 3, RoundingMode.HALF_UP),
+            pass.unsupported() > 0,
+            List.copyOf(pass.contributions()),
+            pass.unsupported(),
+            ASSUMPTIONS);
+      }
+      for (var core : pass.failedGemCores()) gemBlocked.put(core, ARK_GRID_GEM_CORE_PARTIAL);
+    }
+  }
+
+  private static final String ARK_GRID_GEM_CORE_PARTIAL =
+      "같은 코어의 젬 교체 가운데 계산할 수 없는 것이 있어 그 코어의 교체는 모두 계산하지 않았습니다(의지력은 코어의 교체 전부를 함께 봅니다).";
+
+  /** 차례로 한 번 계산한 결과. failedGemCores: 막히지 않았는데 계산 중 빠진 젬 교체가 있는 코어(index). */
+  private record Pass(
+      BigDecimal running,
+      List<Contribution> contributions,
+      int unsupported,
+      java.util.Set<Integer> failedGemCores) {}
+
+  private Pass pass(
+      CharacterResult result,
+      CombatPowerGemModel.Model gemModel,
+      CombatPowerRefineModel.Model refineModel,
+      CombatPowerBraceletModel.Model braceletModel,
+      java.util.Collection<Planned> merged,
+      BigDecimal before,
+      String roleReason,
+      Map<Integer, String> gemBlocked) {
+    var loadout = result.details().loadout();
     var engravings = currentEngravings(loadout);
     var weaponAddDamage = CombatPowerEquipmentModel.currentWeaponAddDamage(weaponDetail(loadout));
     var state =
@@ -843,8 +896,7 @@ public class CombatPowerSimulationService {
     var running = before;
     var contributions = new ArrayList<Contribution>();
     int unsupported = 0;
-    var roleReason = forcedReason != null ? forcedReason : roleReason(result);
-    var gemBlocked = arkGemBlocked(merged);
+    var failedGemCores = new java.util.LinkedHashSet<Integer>();
     for (var planned : merged) {
       String reason = roleReason != null ? roleReason : planned.reason();
       if (reason == null && planned.effect() instanceof ArkGridGemEffect gem)
@@ -878,29 +930,15 @@ public class CombatPowerSimulationService {
             running = value;
             continue;
           }
+          // 막히지 않은 젬 교체가 계산 중에 빠졌다 — 그 코어를 막고 다시 계산한다(compute).
+          if (planned.effect() instanceof ArkGridGemEffect gem)
+            failedGemCores.add(gem.core().index());
         }
       }
       unsupported++;
       contributions.add(planned.unsupported(reason == null ? UNSUPPORTED_BASIS : reason));
     }
-    var delta = before == null ? null : running.subtract(before);
-    // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음). before는
-    // 공식 값이라 그대로.
-    boolean blocked = forcedReason != null;
-    return new Result(
-        result.details().profile().characterName(),
-        result.fetchedAt(),
-        before,
-        null,
-        blocked ? null : running,
-        blocked ? null : delta,
-        blocked || before == null || before.signum() == 0
-            ? null
-            : delta.multiply(BigDecimal.valueOf(100)).divide(before, 3, RoundingMode.HALF_UP),
-        unsupported > 0,
-        List.copyOf(contributions),
-        unsupported,
-        ASSUMPTIONS);
+    return new Pass(running, contributions, unsupported, failedGemCores);
   }
 
   /** 계산할 수 있는 변경의 효과. 보석(칸 → 레벨), 무기 품질(새 추가 피해 %), 방어구 품질(배수 1), 각인(각인서·스톤 레벨, null은 그대로). */

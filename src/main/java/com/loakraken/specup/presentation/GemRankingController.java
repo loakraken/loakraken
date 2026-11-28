@@ -132,7 +132,7 @@ public class GemRankingController {
           String characterName,
       @NotNull @Schema(description = "HERO(영웅)·RARE(희귀). 고급은 나중", example = "HERO")
           GemRankingService.Grade grade,
-      @Size(max = 4) @Schema(description = "정책(생략하면 네 가지 모두). 같은 값을 두 번 쓰면 400")
+      @Size(max = 4) @Schema(description = "정책(생략하면 네 가지 모두). 같은 값을 두 번 쓰거나 빈 값(null)이 있으면 400")
           List<GemRankingService.Policy> policies,
       @Size(max = 2)
           @Schema(
@@ -141,10 +141,13 @@ public class GemRankingController {
           List<Boolean> reset,
       @Valid GemRankingPrices prices,
       @Min(1) @Max(200) @Schema(description = "돌려줄 줄 수(1~200, 생략하면 50)") Integer limit) {
-    @AssertTrue(message = "policies에 같은 값이 두 번 있습니다.")
+    // 빈 값(null)도 막는다 — 지나가면 정책 비교에서 500이었다(코드 리뷰 재실행 #1095 P2).
+    @AssertTrue(message = "policies에 같은 값이 두 번 있거나 빈 값이 있습니다.")
     @Schema(hidden = true)
     public boolean isPoliciesDistinct() {
-      return policies == null || policies.stream().distinct().count() == policies.size();
+      return policies == null
+          || (policies.stream().noneMatch(java.util.Objects::isNull)
+              && policies.stream().distinct().count() == policies.size());
     }
 
     @AssertTrue(message = "reset에 같은 값이 두 번 있거나 빈 값이 있습니다.")

@@ -79,9 +79,10 @@ class BlockedTermsGuardTest {
     assertThat(INTERNAL_DOC.matcher("\"name\": \"라이트닝 볼트\"").find()).isFalse();
     // 볼트 위키 링크·폴더 이름·경로(PM 총괄 11-29: 웹에서 10건). 표본은 조각을 이어 만든다 — 이 파일은 검사에서 빠지므로 실제 이름이 그대로 남지
     // 않게(코드 리뷰 #1152). 셸 [[ … ]]·[[:space:]]·JSON 숫자 배열·시각(10 PM)은 잡지 않는다.
-    assertThat(INTERNAL_DOC.matcher(j("요구(", "[", "[장비 요약 테이블 필드 요구]", "])")).find()).isTrue();
+    // 표본 제목은 지어낸 것(실제 내부 문서 제목을 남기지 않게, 보안 #1152).
+    assertThat(INTERNAL_DOC.matcher(j("요구(", "[", "[예시 문서 제목]", "])")).find()).isTrue();
     // 주석이 줄을 넘겨 닫는 링크(여는 쪽만 이 줄에 있음)도 잡는다.
-    assertThat(INTERNAL_DOC.matcher(j(" * 판정은 ", "[", "[직업별 치명 효과")).find()).isTrue();
+    assertThat(INTERNAL_DOC.matcher(j(" * 판정은 ", "[", "[예시 문서")).find()).isTrue();
     assertThat(INTERNAL_DOC.matcher(j("기록은 3", "0 P", "M/점검에")).find()).isTrue();
     assertThat(INTERNAL_DOC.matcher(j("(7", "0 계산 ", "검증 참고)")).find()).isTrue();
     assertThat(INTERNAL_DOC.matcher(j("8", "0 배포", "·운영 문서")).find()).isTrue();

@@ -342,7 +342,8 @@ class GemRankingIntegrationTest {
 
   /**
    * 코드 리뷰 재실행 #1095 P2: 캐시한 아크 그리드의 옵션 합(Effects) 하나가 레벨이 비어 있으면 그 칸은 읽지 못한 것으로 빠지고 순위는 500이 아니라
-   * 200이다(다른 칸이 없으면 줄 없음).
+   * 200이다(다른 칸이 없으면 줄 없음). 전투력 계수가 0인 옵션(아군 피해 강화 — 모델이 건너뜀)이어야 옵션 배수가 먼저 막지 않고 합을 다시 더하는 데까지 간다(코드
+   * 리뷰 #1161: 딜러 옵션이면 모델이 먼저 막아 고치기 전에도 200이었다).
    */
   @Test
   void 옵션_합_레벨이_빈_그리드는_500이_아니라_그_칸을_빼고_답한다() throws Exception {
@@ -350,9 +351,9 @@ class GemRankingIntegrationTest {
     var effects = new ArrayList<com.loakraken.character.domain.CharacterLoadout.GridEffect>();
     for (var effect : grid.effects())
       effects.add(
-          "보스 피해".equals(effect.name())
+          "아군 피해 강화".equals(effect.name())
               ? new com.loakraken.character.domain.CharacterLoadout.GridEffect(
-                  "보스 피해", null, null, null)
+                  "아군 피해 강화", null, null, null)
               : effect);
     search(
         "l01",

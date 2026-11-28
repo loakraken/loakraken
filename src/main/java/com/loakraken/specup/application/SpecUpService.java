@@ -680,7 +680,20 @@ public class SpecUpService {
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!enabled) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    countFree(meters, "list", free);
     return guide(simulator.snapshot(characterName), sort, limit, includeCooldownGems, false, free);
+  }
+
+  /**
+   * freeCurrencies를 쓴 요청 수(#1157). 태그는 endpoint 하나(list·detail·path·goal, 고정 4개) — 묶음 조합은 태그로 두지
+   * 않는다(최대 256가지). 목록 캐시가 조합으로 나뉘는지는 loakraken.spec_up.guide{outcome}의 cache_hit 비율로 본다.
+   */
+  static void countFree(
+      io.micrometer.core.instrument.MeterRegistry meters,
+      String endpoint,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    if (meters == null || free == null || free.isEmpty()) return;
+    meters.counter("loakraken.spec_up.free_currencies", "endpoint", endpoint).increment();
   }
 
   /**
@@ -1819,7 +1832,7 @@ public class SpecUpService {
       if (stagePrices == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
       var optimal =
-          optimalCache
+          stageCache(stagePrices)
               .get(
                   vambraceKey(rule, stagePrices),
                   () -> com.loakraken.refining.domain.RefiningOptimal.calculate(rule, stagePrices))
@@ -1874,6 +1887,47 @@ public class SpecUpService {
         breath,
         unitPrices,
         SpecUpCost.armGuardExpected(total.setScale(0, RoundingMode.CEILING).longValue()));
+  }
+
+  /** 0골드 재료 묶음(#1157)으로 만든 단계 풀이를 따로 두는 수. 공유 단계 캐시(영수증과 함께 쓰는 512개)를 밀어내지 않게. */
+  static final int FREE_STAGE_CACHE_MAX = 128;
+
+  private final java.util.Map<
+          String, java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+      freeStageEntries =
+          new java.util.LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                java.util.Map.Entry<
+                        String,
+                        java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+                    eldest) {
+              return size() > FREE_STAGE_CACHE_MAX;
+            }
+          };
+
+  private final com.loakraken.refining.domain.OptimalStageCache freeStageCache =
+      (key, compute) -> {
+        synchronized (freeStageEntries) {
+          var cached = freeStageEntries.get(key);
+          if (cached != null) return cached;
+        }
+        var result = java.util.Optional.ofNullable(compute.get());
+        synchronized (freeStageEntries) {
+          freeStageEntries.put(key, result);
+        }
+        return result;
+      };
+
+  /**
+   * 단계 풀이 캐시 고르기. 시장 시세는 0이 아니므로 1개 값이 0인 재료가 있으면 freeCurrencies로 덮은 값이다 — 그런 풀이는 따로 둔 작은 캐시를 쓴다(공유
+   * 캐시를 묶음 조합으로 밀어내지 않게, #1099 사용자 가격 풀이와 같은 생각). 파라미터가 없으면 지금처럼 공유 캐시.
+   */
+  private com.loakraken.refining.domain.OptimalStageCache stageCache(
+      java.util.Map<String, BigDecimal> stagePrices) {
+    for (var price : stagePrices.values())
+      if (price != null && price.signum() == 0) return freeStageCache;
+    return optimalCache;
   }
 
   /** 팔 보호구 단계 재료·파편·숨결 두 가지 1개 값. 하나라도 없으면 null(PENDING). */
@@ -2059,7 +2113,7 @@ public class SpecUpService {
       var stagePrices = stagePrices(rule, unitPrices);
       if (stagePrices == null) return pending(grade, type, refine, target, unitPrices);
       var optimal =
-          optimalCache
+          stageCache(stagePrices)
               .get(
                   optimalKey(grade, type, rule, goldRate, stagePrices),
                   () ->

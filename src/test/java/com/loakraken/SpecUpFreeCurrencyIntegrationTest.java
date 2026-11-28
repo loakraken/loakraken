@@ -72,11 +72,21 @@ class SpecUpFreeCurrencyIntegrationTest {
   @Test
   void 파라미터가_없으면_필드가_없고_묶음을_고르면_정렬해_되돌려_준다() throws Exception {
     setUp();
+    double used = freeCount("list");
     var plain = get(list(null));
     assertThat(plain.statusCode()).as(plain.body()).isEqualTo(200);
     assertThat(mapper.readTree(plain.body()).path("data").has("freeCurrencies")).isFalse();
+    assertThat(freeCount("list")).isEqualTo(used);
     var free = data(get(list("GUARDIAN,LAVA_BREATH")));
     assertThat(free.path("freeCurrencies").toString()).isEqualTo("[\"LAVA_BREATH\",\"GUARDIAN\"]");
+    // 쓴 요청만 센다(태그는 endpoint 하나, 조합은 태그로 두지 않음).
+    assertThat(freeCount("list")).isEqualTo(used + 1);
+  }
+
+  private double freeCount(String endpoint) {
+    var counter =
+        meters.find("loakraken.spec_up.free_currencies").tag("endpoint", endpoint).counter();
+    return counter == null ? 0 : counter.count();
   }
 
   @Test

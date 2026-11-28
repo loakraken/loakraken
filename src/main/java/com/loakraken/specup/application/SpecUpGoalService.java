@@ -484,6 +484,7 @@ public class SpecUpGoalService {
       int limit,
       java.util.Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    SpecUpService.countFree(meters, "path", free);
     var snapshot = simulator.snapshot(characterName);
     // 2부 대비 막기(계약 2026-11-28): 결과 캐시보다 먼저 본다 — 스위치를 켜면 다음 요청부터 적용된다.
     if (specUpBlocked(snapshot)) return blockedPath(snapshot, requested, limit);
@@ -919,6 +920,7 @@ public class SpecUpGoalService {
       BigDecimal target,
       java.util.Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    SpecUpService.countFree(meters, "goal", free);
     var snapshot = simulator.snapshot(characterName);
     var profile = snapshot.details().profile();
     var before =

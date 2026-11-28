@@ -120,6 +120,7 @@ public class SpecUpDetailService {
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    SpecUpService.countFree(meters, "detail", free);
     var snapshot = simulator.snapshot(characterName);
     var built = build(snapshot, candidateId, includeCooldownGems, free);
     // 목록을 만든 뒤 내역을 읽는 사이에 시세 캐시가 갱신되면 금액이 어긋난다. 한 번만 다시 만든다.

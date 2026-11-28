@@ -357,7 +357,8 @@ public class MarketBoardService {
       MarketBoardScan fresh;
       scanLock.lock();
       try {
-        fresh = fetchAll(tab, tier);
+        // 쪽마다 시세 캐시를 건너뛴다(코덱스 P2: 시세 캐시 TTL이 예열 주기 이상이면 옛 관측을 다시 저장해 스냅숏이 오래됐다).
+        fresh = fetchAll(tab, tier, true);
       } finally {
         scanLock.unlock();
       }
@@ -403,25 +404,31 @@ public class MarketBoardService {
     scanLock.lock();
     try {
       // 대기하는 동안 다른 요청이 같은 스캔을 저장했을 수 있다.
-      return cache.findBoardScan(tab, tier).orElseGet(() -> fetchAll(tab, tier));
+      return cache.findBoardScan(tab, tier).orElseGet(() -> fetchAll(tab, tier, false));
     } finally {
       scanLock.unlock();
     }
   }
 
-  /** 기본 정렬로 1페이지부터 순차 조회한다. 동시 호출 예산을 독점하지 않도록 병렬화하지 않는다. */
-  private MarketBoardScan fetchAll(MarketTab tab, Integer tier) {
-    var first =
-        markets.search(
-            MarketSource.ACTIVE_LISTING, search(tab, tier, MarketBoardRules.Sort.DEFAULT, 1));
+  /**
+   * 기본 정렬로 1페이지부터 순차 조회한다. 동시 호출 예산을 독점하지 않도록 병렬화하지 않는다. fresh면 쪽마다 시세 캐시를 읽지 않고 공식 검색을 새로 받아
+   * 저장한다(예열 전용 — 보드 화면 스캔은 시세 캐시를 그대로 쓴다).
+   */
+  private MarketBoardScan fetchAll(MarketTab tab, Integer tier, boolean fresh) {
+    java.util.function.Function<Integer, MarketResult> page =
+        number -> {
+          var search = search(tab, tier, MarketBoardRules.Sort.DEFAULT, number);
+          return fresh
+              ? markets.refreshSearch(MarketSource.ACTIVE_LISTING, search)
+              : markets.search(MarketSource.ACTIVE_LISTING, search);
+        };
+    var first = page.apply(1);
     int total = first.page().totalCount();
     int pages = Math.min(MAX_SCAN_PAGES, (total + PAGE_SIZE - 1) / PAGE_SIZE);
     var items = new ArrayList<>(first.page().items());
     Instant observedAt = first.observedAt();
-    for (int page = 2; page <= pages; page++) {
-      var next =
-          markets.search(
-              MarketSource.ACTIVE_LISTING, search(tab, tier, MarketBoardRules.Sort.DEFAULT, page));
+    for (int number = 2; number <= pages; number++) {
+      var next = page.apply(number);
       items.addAll(next.page().items());
       if (next.observedAt().isBefore(observedAt)) observedAt = next.observedAt();
     }

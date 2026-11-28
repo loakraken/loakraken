@@ -2133,9 +2133,15 @@ public class CombatPowerSimulationService {
    */
   private static java.util.Set<Integer> activeAfter(
       CharacterLoadout.GridSlot core, List<ArkGridGemEffect> swaps) {
+    var required = new java.util.HashMap<Integer, Integer>();
+    for (var swap : swaps) required.put(swap.old().index(), swap.required());
+    return activeAfter(core, required);
+  }
+
+  /** 젬 Index → 바꾼 뒤 필요 의지력(바꾸는 젬만)으로 본 활성 젬. 젬 순위 값 표도 시뮬레이터와 같은 규칙을 쓴다. */
+  private static java.util.Set<Integer> activeAfter(
+      CharacterLoadout.GridSlot core, Map<Integer, Integer> requiredByIndex) {
     if (core.core() == null || core.core().supplyWillpower() == null) return null;
-    var byIndex = new java.util.HashMap<Integer, ArkGridGemEffect>();
-    for (var swap : swaps) byIndex.put(swap.old().index(), swap);
     var now = new java.util.HashMap<Integer, Integer>();
     var next = new java.util.HashMap<Integer, Integer>();
     var official = new java.util.TreeSet<Integer>();
@@ -2147,8 +2153,8 @@ public class CombatPowerSimulationService {
           || gem.detail().requiredWillpower() == null) return null;
       now.put(gem.index(), gem.detail().requiredWillpower());
       if (gem.active()) official.add(gem.index());
-      var swap = byIndex.get(gem.index());
-      next.put(gem.index(), swap == null ? gem.detail().requiredWillpower() : swap.required());
+      next.put(
+          gem.index(), requiredByIndex.getOrDefault(gem.index(), gem.detail().requiredWillpower()));
     }
     int supply = core.core().supplyWillpower();
     if (!com.loakraken.character.domain.ArkGridActivation.active(supply, now).equals(official))
@@ -2170,21 +2176,39 @@ public class CombatPowerSimulationService {
       String type,
       List<String> options,
       int minWillEfficiency,
-      double[] coreRatio,
-      Map<String, double[][]> gemsRatio,
+      int[] stateOfWill,
+      List<double[]> coreRatios,
+      List<Map<String, double[][]>> gemsRatios,
       String reason) {
     /** 의지력 효율 w(1~5)에서 그 코어의 필요 의지력 합이 공급 안에 드는지. */
     public boolean willFits(int willEfficiency) {
       return willEfficiency >= minWillEfficiency;
     }
 
-    /** 바꾼 뒤 전투력 비율(point 1~5, 두 옵션 이름·레벨 1~5). 계산할 수 없으면 NaN. */
-    public double ratio(int point, String first, int firstLevel, String second, int secondLevel) {
-      var table = gemsRatio.get(pairKey(first, second));
-      if (table == null || reason != null) return Double.NaN;
+    /**
+     * 바꾼 뒤 전투력 비율(의지력 효율 1~5, point 1~5, 두 옵션 이름·레벨 1~5). 효율에 따라 뒤 슬롯의 꺼진 젬이 켜지면 그 젬의 옵션·코어 포인트도
+     * 들어간다(시뮬레이터와 같은 활성화 규칙, 코드 리뷰 재실행 #1109 P2). 계산할 수 없으면 NaN.
+     */
+    public double ratio(
+        int willEfficiency,
+        int point,
+        String first,
+        int firstLevel,
+        String second,
+        int secondLevel) {
+      if (reason != null) return Double.NaN;
+      int state = stateOfWill[willEfficiency];
+      var table = gemsRatios.get(state).get(pairKey(first, second));
+      if (table == null) return Double.NaN;
       boolean ordered = first.compareTo(second) <= 0;
       double gems = ordered ? table[firstLevel][secondLevel] : table[secondLevel][firstLevel];
-      return gems * coreRatio[point];
+      return gems * coreRatios.get(state)[point];
+    }
+
+    static GemSwapEvaluator blocked(
+        int slotIndex, int gemIndex, String type, List<String> options, String reason) {
+      return new GemSwapEvaluator(
+          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), reason);
     }
 
     static String pairKey(String a, String b) {
@@ -2214,8 +2238,7 @@ public class CombatPowerSimulationService {
     if (options == null) return null;
     var unreadable = gemUnreadable(slot, old, grid);
     if (unreadable != null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), unreadable);
+      return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, unreadable);
     boolean active = Boolean.TRUE.equals(old.active());
     // 의지력: 바꾸지 않은 활성 젬 + 새 젬(종류 기본값 − 효율) ≤ 공급.
     int others = 0;
@@ -2228,70 +2251,135 @@ public class CombatPowerSimulationService {
     // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트.
     var before = CombatPowerArkGridModel.core(arkGridCoefficients, slot);
     if (before.reason() != null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), before.reason());
-    var coreRatio = new double[6];
-    int base = slot.point() - (active ? old.detail().corePoint() : 0);
-    for (int point = 1; point <= 5; point++) {
-      var moved =
-          new CharacterLoadout.GridSlot(
-              slot.index(),
-              slot.icon(),
-              slot.name(),
-              base + point,
-              slot.grade(),
-              slot.gems(),
-              slot.core(),
-              slot.lines());
-      var target = CombatPowerArkGridModel.core(arkGridCoefficients, moved);
-      if (target.reason() != null)
-        return new GemSwapEvaluator(
-            slotIndex, gemIndex, type, options, 6, null, Map.of(), target.reason());
-      coreRatio[point] =
-          CombatPowerArkGridModel.factor(target.pct())
-              .divide(CombatPowerArkGridModel.factor(before.pct()), MATH)
-              .doubleValue();
-    }
-    // 젬 옵션 배수: 공식 옵션 합 − 옛 젬 옵션(활성) + 새 두 옵션.
+      return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, before.reason());
     var official = grid.effects();
-    var levels = new LinkedHashMap<String, Integer>();
-    for (var effect : official) levels.merge(effect.name().strip(), effect.level(), Integer::sum);
-    if (active)
-      for (var option : old.detail().options())
-        levels.merge(option.name().strip(), -option.level(), Integer::sum);
     var now = CombatPowerArkGridModel.gems(arkGridCoefficients, official);
     if (now.ratio() == null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), ARK_GRID_GEM_UNCOMPUTABLE);
-    var gemsRatio = new LinkedHashMap<String, double[][]>();
-    for (int i = 0; i < options.size(); i++)
-      for (int j = i + 1; j < options.size(); j++) {
-        var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
-        var b = a.equals(options.get(i)) ? options.get(j) : options.get(i);
-        var table = new double[6][6];
-        for (int la = 1; la <= 5; la++)
-          for (int lb = 1; lb <= 5; lb++) {
-            var after = new LinkedHashMap<>(levels);
-            after.merge(a, la, Integer::sum);
-            after.merge(b, lb, Integer::sum);
-            var effects = new ArrayList<CharacterLoadout.GridEffect>();
-            boolean negative = false;
-            for (var entry : after.entrySet()) {
-              if (entry.getValue() < 0) negative = true;
-              if (entry.getValue() > 0)
-                effects.add(
-                    new CharacterLoadout.GridEffect(entry.getKey(), entry.getValue(), null, null));
-            }
-            var next = negative ? null : CombatPowerArkGridModel.gems(arkGridCoefficients, effects);
-            table[la][lb] =
-                next == null || next.ratio() == null
-                    ? Double.NaN
-                    : next.ratio().divide(now.ratio(), MATH).doubleValue();
-          }
-        gemsRatio.put(GemSwapEvaluator.pairKey(a, b), table);
+      return GemSwapEvaluator.blocked(
+          slotIndex, gemIndex, type, options, ARK_GRID_GEM_UNCOMPUTABLE);
+    // 의지력 효율마다 새로 켜지는 뒤 슬롯의 꺼진 젬(시뮬레이터 arkGemRatio와 같은 규칙 — 지금 IsActive를 재현할 때만). 켜지는 젬이 같은 효율끼리
+    // 표를 함께 쓴다(대개 한두 가지).
+    var states = new ArrayList<java.util.Set<Integer>>();
+    var stateOfWill = new int[6];
+    for (int will = 1; will <= 5; will++) {
+      var after = activeAfter(slot, Map.of(gemIndex, GEM_TYPE_BASE_WILL.get(type) - will));
+      var woken = new java.util.TreeSet<Integer>();
+      if (after != null)
+        for (var gem : slot.gems())
+          if (gem != null
+              && gem.index() != null
+              && gem.index() != gemIndex
+              && !Boolean.TRUE.equals(gem.active())
+              && after.contains(gem.index())) woken.add(gem.index());
+      int state = states.indexOf(woken);
+      if (state < 0) {
+        state = states.size();
+        states.add(woken);
       }
+      stateOfWill[will] = state;
+    }
+    var coreRatios = new ArrayList<double[]>();
+    var gemsRatios = new ArrayList<Map<String, double[][]>>();
+    for (var woken : states) {
+      // 켜지는 젬의 코어 포인트·옵션. 읽지 못하면 그 상태는 계산하지 않는다(NaN — 시뮬레이터는 UNSUPPORTED).
+      int extraPoints = 0;
+      var extraLevels = new LinkedHashMap<String, Integer>();
+      boolean wokenUnreadable = false;
+      for (var gem : slot.gems()) {
+        if (gem == null || gem.index() == null || !woken.contains(gem.index())) continue;
+        var detail = gem.detail();
+        if (detail == null || detail.corePoint() == null || detail.options() == null) {
+          wokenUnreadable = true;
+          break;
+        }
+        extraPoints += detail.corePoint();
+        for (var option : detail.options()) {
+          if (option == null || option.name() == null || option.level() == null) {
+            wokenUnreadable = true;
+            break;
+          }
+          extraLevels.merge(option.name().strip(), option.level(), Integer::sum);
+        }
+      }
+      var coreRatio = new double[6];
+      java.util.Arrays.fill(coreRatio, Double.NaN);
+      var gemsRatio = new LinkedHashMap<String, double[][]>();
+      if (!wokenUnreadable) {
+        // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트 + 켜지는 젬 포인트.
+        int base = slot.point() - (active ? old.detail().corePoint() : 0) + extraPoints;
+        for (int point = 1; point <= 5; point++) {
+          var moved =
+              new CharacterLoadout.GridSlot(
+                  slot.index(),
+                  slot.icon(),
+                  slot.name(),
+                  base + point,
+                  slot.grade(),
+                  slot.gems(),
+                  slot.core(),
+                  slot.lines());
+          var target = CombatPowerArkGridModel.core(arkGridCoefficients, moved);
+          if (target.reason() != null) {
+            // 켜지는 젬이 없는 상태에서 못 구하면 전처럼 그 칸 전체를 그 이유로 막는다.
+            if (woken.isEmpty())
+              return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, target.reason());
+            continue;
+          }
+          coreRatio[point] =
+              CombatPowerArkGridModel.factor(target.pct())
+                  .divide(CombatPowerArkGridModel.factor(before.pct()), MATH)
+                  .doubleValue();
+        }
+        // 젬 옵션 배수: 공식 옵션 합 − 옛 젬 옵션(활성) + 켜지는 젬 옵션 + 새 두 옵션.
+        var levels = new LinkedHashMap<String, Integer>();
+        for (var effect : official)
+          levels.merge(effect.name().strip(), effect.level(), Integer::sum);
+        if (active)
+          for (var option : old.detail().options())
+            levels.merge(option.name().strip(), -option.level(), Integer::sum);
+        extraLevels.forEach((name, level) -> levels.merge(name, level, Integer::sum));
+        for (int i = 0; i < options.size(); i++)
+          for (int j = i + 1; j < options.size(); j++) {
+            var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
+            var b = a.equals(options.get(i)) ? options.get(j) : options.get(i);
+            var table = new double[6][6];
+            for (int la = 1; la <= 5; la++)
+              for (int lb = 1; lb <= 5; lb++) {
+                var after = new LinkedHashMap<>(levels);
+                after.merge(a, la, Integer::sum);
+                after.merge(b, lb, Integer::sum);
+                var effects = new ArrayList<CharacterLoadout.GridEffect>();
+                boolean negative = false;
+                for (var entry : after.entrySet()) {
+                  if (entry.getValue() < 0) negative = true;
+                  if (entry.getValue() > 0)
+                    effects.add(
+                        new CharacterLoadout.GridEffect(
+                            entry.getKey(), entry.getValue(), null, null));
+                }
+                var next =
+                    negative ? null : CombatPowerArkGridModel.gems(arkGridCoefficients, effects);
+                table[la][lb] =
+                    next == null || next.ratio() == null
+                        ? Double.NaN
+                        : next.ratio().divide(now.ratio(), MATH).doubleValue();
+              }
+            gemsRatio.put(GemSwapEvaluator.pairKey(a, b), table);
+          }
+      }
+      coreRatios.add(coreRatio);
+      gemsRatios.add(Map.copyOf(gemsRatio));
+    }
     return new GemSwapEvaluator(
-        slotIndex, gemIndex, type, options, minWill, coreRatio, Map.copyOf(gemsRatio), null);
+        slotIndex,
+        gemIndex,
+        type,
+        options,
+        minWill,
+        stateOfWill,
+        List.copyOf(coreRatios),
+        List.copyOf(gemsRatios),
+        null);
   }
 
   private static final String ARK_GRID_GEM_UNCOMPUTABLE =

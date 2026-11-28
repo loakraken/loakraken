@@ -352,7 +352,8 @@ public class GemRankingService {
             for (int a = 0; a < 4; a++)
               for (int b = 0; b < 4; b++) {
                 if (a == b) continue;
-                double ratio = evaluator.ratio(p, options.get(a), e1, options.get(b), e2);
+                // 효율이 높아 뒤 슬롯의 꺼진 젬이 켜지면 그 몫도 든다(코드 리뷰 재실행 #1109 P2).
+                double ratio = evaluator.ratio(w, p, options.get(a), e1, options.get(b), e2);
                 ok[s] = evaluator.willFits(w) && !Double.isNaN(ratio) && ratio > 1;
                 gain[s] = Double.isNaN(ratio) ? 0 : (ratio - 1) * 100;
                 stateTuple[s] = tuple;

@@ -114,12 +114,28 @@ class AlertRaceIntegrationTest {
     }
   }
 
-  /** 여러 스레드에서 불려도 안전한 가짜 전송(받은 주소만 남김). */
+  /**
+   * 여러 스레드에서 불려도 안전한 가짜 전송(받은 주소만 남김). hold가 있으면 첫 가격 알림(확인 알림이 아닌 주소)을 보내는 자리에서 멈춘다 — 발송이 몫 하나를 쓴
+   * 채 기다리는 사이 다른 요청이 몫을 쓰게 순서를 정한다(코드 리뷰 #1166 P2).
+   */
   static final class CountingTransport implements PushTransport {
     final List<URI> endpoints = new CopyOnWriteArrayList<>();
+    volatile CountDownLatch reached;
+    volatile CountDownLatch release;
 
     @Override
     public int post(URI endpoint, Map<String, String> headers, byte[] body) throws IOException {
+      var hold = release;
+      if (hold != null && !endpoint.toString().startsWith(CONFIRM_PREFIX)) {
+        release = null;
+        reached.countDown();
+        try {
+          if (!hold.await(10, TimeUnit.SECONDS)) throw new IOException("hold timed out");
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IOException(interrupted);
+        }
+      }
       endpoints.add(endpoint);
       return 201;
     }
@@ -149,6 +165,8 @@ class AlertRaceIntegrationTest {
     jdbc.sql("DELETE FROM push_subscription").update();
     jdbc.sql("DELETE FROM alert_item_price").update();
     transport.endpoints.clear();
+    transport.reached = null;
+    transport.release = null;
     clock.now =
         Instant.parse("2026-11-29T00:00:10Z").plus(Duration.ofDays(1000 * RUNS.incrementAndGet()));
   }
@@ -172,6 +190,10 @@ class AlertRaceIntegrationTest {
     assertThat(pendingCount()).isZero();
   }
 
+  /**
+   * 차례로 부르는 시험이다. 운영의 되돌리기는 조건부 UPDATE 한 문장(`... WHERE pending_price IS NULL`)이라 Postgres에서 원자적이고,
+   * 그 사이에 끼어들 틈이 없다 — 이 성질을 바꾸면(읽고 나서 쓰기 등) 이 시험을 동시 시험으로 바꾼다(코드 리뷰 #1166 P3).
+   */
   @Test
   void 되돌리기는_그_사이_새로_생긴_대기를_덮지_않는다() throws Exception {
     pendingConditions(1, 1);
@@ -190,42 +212,64 @@ class AlertRaceIntegrationTest {
     assertThat(pendingPrice(id)).isEqualByComparingTo("1100");
   }
 
+  /**
+   * 발송이 가격 알림 10개를 가져가 첫 하나의 몫을 쓴 채 멈춘 사이(가짜 전송이 붙잡음) 구독 8개가 들어온다. 확인 알림은 창의 절반(5)까지 몫을 쓰고 나머지 3은
+   * 503(ALERT_PUSH_UNAVAILABLE)이다. 발송을 풀면 남은 몫(10 − 1 − 5 = 4)만 더 보내고, 가져온 나머지 5개는 몫이 없어 대기로 되돌린다 —
+   * 가져오기 → 확인 알림이 몫을 씀 → 발송 몫 실패 → 되돌리기를 실제로 지난다(코드 리뷰 #1166 P2: 순서를 정하지 않으면 발송이 몫을 다 써 이 길을 지나지
+   * 않아도 통과했다).
+   */
   @Test
   void 확인_알림과_발송이_동시에_돌아도_분당_상한을_넘지_않는다() throws Exception {
-    pendingConditions(2, 10);
+    var ids = pendingConditions(2, 10);
     // 새 분: 앞 구독의 확인 알림 2건은 지난 분의 몫이다.
     clock.now = clock.now.plus(Duration.ofMinutes(1));
     transport.endpoints.clear();
-    var tasks = new ArrayList<Callable<Void>>();
-    tasks.add(
-        () -> {
-          alerts.dispatch();
-          return null;
-        });
-    for (int i = 0; i < 8; i++) {
-      int n = i;
-      tasks.add(
-          () -> {
-            try {
-              alerts.subscribe(CONFIRM_PREFIX + n, UA_PUBLIC, UA_AUTH);
-            } catch (BusinessException busy) {
-              // 몫이 찼으면 503(ALERT_PUSH_UNAVAILABLE) — 상한이 지켜진 것.
-            }
-            return null;
-          });
+    transport.reached = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    transport.release = release;
+    var pool = Executors.newSingleThreadExecutor();
+    try {
+      var dispatched = pool.submit(alerts::dispatch);
+      assertThat(transport.reached.await(10, TimeUnit.SECONDS)).isTrue();
+      // 발송이 몫 하나를 쓰고 첫 가격 알림 자리에서 멈췄다. 이제 구독 8개.
+      var rejected = new ArrayList<String>();
+      for (int i = 0; i < 8; i++)
+        try {
+          alerts.subscribe(CONFIRM_PREFIX + i, UA_PUBLIC, UA_AUTH);
+        } catch (BusinessException busy) {
+          rejected.add(busy.errorCode().code());
+        }
+      release.countDown();
+      assertThat(dispatched.get(30, TimeUnit.SECONDS)).isEqualTo(5);
+      long confirms =
+          transport.endpoints.stream()
+              .filter(uri -> uri.toString().startsWith(CONFIRM_PREFIX))
+              .count();
+      long priceSends = transport.endpoints.size() - confirms;
+      assertThat(confirms).isEqualTo(5);
+      assertThat(rejected).hasSize(3).containsOnly("ALERT_PUSH_UNAVAILABLE");
+      assertThat(confirms + rejected.size()).isEqualTo(8);
+      assertThat(priceSends).isEqualTo(5);
+      assertThat(transport.endpoints).hasSize(10);
+      // 보낸 5개는 보낸 시각이 있고 대기가 없다. 나머지 15개(되돌린 5 + 안 가져간 10)는 대기로 남는다 — 합쳐 20개 모두(잃지 않음).
+      var sent =
+          jdbc.sql(
+                  "SELECT alert_id FROM price_alert WHERE last_sent_at IS NOT NULL AND pending_price IS NULL")
+              .query(UUID.class)
+              .list();
+      var pending =
+          jdbc.sql("SELECT alert_id FROM price_alert WHERE pending_price IS NOT NULL")
+              .query(UUID.class)
+              .list();
+      assertThat(sent).hasSize(5);
+      assertThat(pending).hasSize(15);
+      var all = new HashSet<UUID>(sent);
+      all.addAll(pending);
+      assertThat(all).isEqualTo(new HashSet<>(ids));
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
     }
-    runTogether(tasks);
-    long confirms =
-        transport.endpoints.stream()
-            .filter(uri -> uri.toString().startsWith(CONFIRM_PREFIX))
-            .count();
-    long priceSends = transport.endpoints.size() - confirms;
-    // 한 분 안: 전체 10건 이하, 확인 알림은 그 절반(5건) 이하.
-    // 요구(가격 20 + 확인 8)가 상한보다 커서 한 분은 정확히 상한만큼 찬다 — 동시 경쟁이 실제로 상한까지 갔음을 보인다(헛통과 아님).
-    assertThat(transport.endpoints).hasSize(10);
-    assertThat(confirms).isLessThanOrEqualTo(5);
-    // 보내지 못한 가격 알림은 대기로 남는다(잃지 않음).
-    assertThat(pendingCount()).isEqualTo(20 - priceSends);
   }
 
   /** subscriptions개 구독에 구독마다 perSubscription개 조건을 걸고 거짓 → 참으로 바꿔 모두 발송 대기로 만든다. */

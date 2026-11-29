@@ -119,10 +119,41 @@ public final class CombatPowerRefineModel {
       Coefficients coefficients,
       String unsupportedReason,
       ArmGuard armGuard,
-      String armGuardReason) {
+      String armGuardReason,
+      AvatarModel avatar) {
     public Model {
       parts = parts == null ? Map.of() : Map.copyOf(parts);
       partReasons = partReasons == null ? Map.of() : Map.copyOf(partReasons);
+    }
+
+    /** 아바타 모델 없이(재련 단계만 보는 시험). */
+    public Model(
+        BigDecimal r,
+        BigDecimal f,
+        BigDecimal s,
+        BigDecimal w,
+        BigDecimal weaponPct,
+        BigDecimal statMultiplier,
+        Map<Integer, Part> parts,
+        Map<Integer, String> partReasons,
+        Coefficients coefficients,
+        String unsupportedReason,
+        ArmGuard armGuard,
+        String armGuardReason) {
+      this(
+          r,
+          f,
+          s,
+          w,
+          weaponPct,
+          statMultiplier,
+          parts,
+          partReasons,
+          coefficients,
+          unsupportedReason,
+          armGuard,
+          armGuardReason,
+          null);
     }
 
     /** 장비 index의 일반 재련을 level로 바꿀 수 있는지(상급 단계는 그대로). 안 되면 이유 문장. */
@@ -363,6 +394,8 @@ public final class CombatPowerRefineModel {
         continue;
       }
       applied.add(avatar.type());
+      // 효과가 적용되는 하의는 %와 상관없이 센다(0%·읽지 못함도, 코드 리뷰 #1169 P3).
+      if (BOTTOM.equals(avatar.type())) ownBottom = true;
       var table = avatar.grade() == null ? null : c.avatarStatPctByGrade().get(avatar.grade());
       var pct = officialAvatarPct(avatar);
       if (pct == null) pct = table;
@@ -371,14 +404,17 @@ public final class CombatPowerRefineModel {
         continue;
       }
       if (TOP.equals(avatar.type()) && table != null && pct.compareTo(table) > 0) {
+        // 한벌은 정확히 등급 %의 두 배일 때만(명세 §1). 그 밖의 값은 상의·하의 몫을 알 수 없어 두 칸 모두 읽지 못함으로 둔다(코드 리뷰 #1169 P3).
+        if (pct.compareTo(table.multiply(BigDecimal.TWO)) != 0) {
+          unreadable.add(TOP);
+          unreadable.add(BOTTOM);
+          continue;
+        }
         onePiece = true;
         var half = pct.divide(BigDecimal.TWO, MATH);
         best.merge(TOP, half, BigDecimal::max);
         best.merge(BOTTOM, half, BigDecimal::max);
-      } else {
-        if (BOTTOM.equals(avatar.type()) && pct.signum() > 0) ownBottom = true;
-        best.merge(avatar.type(), pct, BigDecimal::max);
-      }
+      } else best.merge(avatar.type(), pct, BigDecimal::max);
     }
     var parts = new java.util.ArrayList<AvatarPart>();
     for (var type : AVATAR_PARTS) {
@@ -626,6 +662,7 @@ public final class CombatPowerRefineModel {
       }
       break;
     }
+    var avatar = avatarModel(c, loadout, stats, baseAttackPct);
     if (reason != null)
       return new Model(
           null,
@@ -639,7 +676,8 @@ public final class CombatPowerRefineModel {
           c,
           reason,
           armGuard,
-          armGuardReason);
+          armGuardReason,
+          avatar);
     weaponPct = weaponPct.add(c.karmaWeaponPctPerLevel().multiply(BigDecimal.valueOf(karma)));
     // 표시 기본 공격력(b)·기본 공격력 %(baseAttackPct)는 이제 비에 쓰지 않는다. 읽지 못하는 캐릭터에서 계산을 새로 열지 않도록 위의 확인은
     // 그대로 둔다.
@@ -658,7 +696,8 @@ public final class CombatPowerRefineModel {
           c,
           "기본 공격력 분해 값이 맞지 않아 계산하지 않았습니다.",
           armGuard,
-          armGuardReason);
+          armGuardReason,
+          avatar);
     var r = s.multiply(w, MATH).divide(SIX, MATH).sqrt(MATH);
     return new Model(
         r,
@@ -672,7 +711,55 @@ public final class CombatPowerRefineModel {
         c,
         null,
         armGuard,
-        armGuardReason);
+        armGuardReason,
+        avatar);
+  }
+
+  /**
+   * 아바타 등급 편집만 하는 요청의 모델(AVATAR_GRADE, 계산 검증 명세 2026-11-29 §2, PM 총괄 20:54): R = B/(1 + q) − F, mS
+   * = 1 + 펫 1% + 아바타 %. 장비 주스탯·무기 공격력(S·W)을 쓰지 않는다. 비 = (R·√(mS'/mS) + F)/(R + F). 같은 요청에 S·W 단계가
+   * 있으면 재련 모델(새 mS)을 쓴다. 깨달음 카르마 레벨은 F ≠ 0일 때만 요구한다(F = 0이면 비 = √(mS'/mS), PM 총괄 20:48).
+   */
+  public record AvatarModel(BigDecimal r, BigDecimal f, BigDecimal statMultiplier, String reason) {
+    /** mS가 nextStatMultiplier로 바뀐 상태의 전투력 비. 계산할 수 없으면 null. */
+    public BigDecimal ratio(BigDecimal nextStatMultiplier) {
+      if (reason != null || nextStatMultiplier == null || nextStatMultiplier.signum() <= 0)
+        return null;
+      var scale = nextStatMultiplier.divide(statMultiplier, MATH).sqrt(MATH);
+      return r.multiply(scale, MATH).add(f, MATH).divide(r.add(f, MATH), MATH);
+    }
+  }
+
+  private static AvatarModel avatarUnsupported(String reason) {
+    return new AvatarModel(null, null, null, reason);
+  }
+
+  /** baseAttackPct는 보석 모델이 구한 지금 기본 공격력 %(백분율, null이면 계산하지 않음). */
+  public static AvatarModel avatarModel(
+      Coefficients c,
+      CharacterLoadout loadout,
+      List<CharacterProfile.Stat> stats,
+      BigDecimal baseAttackPct) {
+    var b = baseAttack(stats);
+    if (b == null) return avatarUnsupported("공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.");
+    if (baseAttackPct == null)
+      return avatarUnsupported("기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.");
+    var f = BigDecimal.ZERO;
+    for (var item : loadout.equipment()) {
+      if (item == null || !ARM_GUARD.equals(item.type()) || item.detail() == null) continue;
+      var flat = flat(item.detail(), FLAT_BASE_ATTACK);
+      if (flat == null) return avatarUnsupported("팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.");
+      f = flat;
+    }
+    var avatarStat = avatarStat(c, loadout.avatars());
+    if (avatarStat.reason() != null) return avatarUnsupported(avatarStat.reason());
+    if (f.signum() != 0 && karmaLevel(loadout) == null)
+      return avatarUnsupported("깨달음 아크 패시브 레벨을 읽지 못해 계산하지 않았습니다.");
+    var r =
+        b.divide(BigDecimal.ONE.add(baseAttackPct.divide(HUNDRED, MATH), MATH), MATH)
+            .subtract(f, MATH);
+    if (r.signum() <= 0) return avatarUnsupported("기본 공격력 분해 값이 맞지 않아 계산하지 않았습니다.");
+    return new AvatarModel(r, f, BigDecimal.ONE.add(c.petStatPct()).add(avatarStat.sum()), null);
   }
 
   private static BigDecimal baseAttack(List<CharacterProfile.Stat> stats) {

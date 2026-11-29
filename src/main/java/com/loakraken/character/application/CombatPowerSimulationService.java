@@ -726,7 +726,7 @@ public class CombatPowerSimulationService {
     var merged = new LinkedHashMap<String, Planned>();
     // 카르마 랭크는 같은 요청의 앞 변경 뒤 포인트·랭크에 더한다(계약 초안 2026-11-22 a).
     var run = new PassiveRun();
-    checkAvatarChanges(changes);
+    checkAvatarChanges(changes, loadout);
     for (var change : changes)
       merged.put(
           key(change),
@@ -965,6 +965,11 @@ public class CombatPowerSimulationService {
               reason == null
                   ? ratio(gemModel, refineModel, braceletModel, engravings, weaponAddDamage, next)
                   : null;
+          // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
+          if (reason == null
+              && ratio == null
+              && planned.effect() instanceof AvatarGradeEffect
+              && refineModel.unsupportedReason() != null) reason = refineModel.unsupportedReason();
           if (reason == null && ratio == null) reason = LEVEL_UNCONFIRMED_BASIS;
           if (reason == null) {
             state = next;
@@ -1412,22 +1417,31 @@ public class CombatPowerSimulationService {
                   karmaFactor(factor.factor(), factor.next())
                       .divide(karmaFactor(factor.factor(), factor.current()), MATH),
                   MATH);
-    // 아바타 등급(AVATAR_GRADE): mS' = mS + Σ(새 % − 지금 %). S 항은 재련 모델이 새 mS로 다시 쌓는다.
+    // 아바타 등급(AVATAR_GRADE): mS' = mS + Σ(새 % − 지금 %). 아바타만 바꾸면 명세 §2의 R = B/(1 + q) − F로 비를 내고(S·W와
+    // 카르마를 쓰지 않음), 같은 요청에 S·W 단계(재련·팔 보호구·팔찌·연마 무기 공격력·카르마)가 있으면 재련 모델이 새 mS로 S 항을 다시 쌓는다(PM 총괄
+    // 20:54).
     BigDecimal nextStatMultiplier = null;
     if (!state.avatars().isEmpty()) {
-      if (refineModel.statMultiplier() == null) return null;
-      nextStatMultiplier = refineModel.statMultiplier();
+      var avatar = refineModel.avatar();
+      if (avatar == null || avatar.reason() != null) return null;
+      nextStatMultiplier = avatar.statMultiplier();
       for (var part : state.avatars().values())
         nextStatMultiplier =
             nextStatMultiplier.add(part.next().subtract(part.current(), MATH), MATH);
     }
+    boolean statWeaponSteps =
+        !state.refines().isEmpty()
+            || weaponFlatDelta.signum() != 0
+            || weaponPctDelta.signum() != 0
+            || mainStatDelta.signum() != 0
+            || state.armGuard() != null;
+    if (nextStatMultiplier != null && !statWeaponSteps) {
+      var avatarRatio = refineModel.avatar().ratio(nextStatMultiplier);
+      if (avatarRatio == null) return null;
+      ratio = ratio.multiply(avatarRatio, MATH);
+    }
     // 재련 단계와 팔찌·연마·카르마의 무기 공격력은 같은 W 항을 쓴다.
-    if (!state.refines().isEmpty()
-        || weaponFlatDelta.signum() != 0
-        || weaponPctDelta.signum() != 0
-        || mainStatDelta.signum() != 0
-        || state.armGuard() != null
-        || nextStatMultiplier != null) {
+    if (statWeaponSteps) {
       var refine =
           refineModel.ratioFull(
               state.refines(),
@@ -2665,19 +2679,23 @@ public class CombatPowerSimulationService {
   }
 
   /**
-   * 같은 요청의 AVATAR_GRADE 검사(계약 초안 2026-11-29 §1): 같은 part 두 번, ALL과 한 부위를 함께 쓰면 400. 값 검사는 스위치와
-   * 상관없다.
+   * 같은 요청의 AVATAR_GRADE 검사(계약 초안 2026-11-29 §1): 같은 part 두 번, ALL과 한 부위를 함께 쓰면 400. 한벌 아바타를 입었으면
+   * TOP·BOTTOM이 같은 두 칸을 바꾸므로 함께 쓰면 400(순서에 따라 값이 달라지지 않게, 코드 리뷰 #1169 P2). 값 검사는 스위치와 상관없다.
    */
-  private static void checkAvatarChanges(List<Change> changes) {
+  private void checkAvatarChanges(List<Change> changes, CharacterLoadout loadout) {
     var seen = new java.util.HashSet<String>();
     for (var change : changes) {
       if (change == null || change.kind() != Kind.AVATAR_GRADE) continue;
       if (change.part() == null) continue; // 필수 값 없음은 avatarGrade에서 400.
-      if (!seen.add(change.part()))
-        throw invalid("AVATAR_GRADE의 part " + change.part() + "가 두 번 있습니다.");
+      // 400 메시지는 보낸 값을 되돌리지 않는다(#1162 규칙, 보안 #1169).
+      if (!seen.add(change.part())) throw invalid("AVATAR_GRADE의 같은 part가 두 번 있습니다.");
     }
     if (seen.contains(AVATAR_ALL) && seen.size() > 1)
       throw invalid("AVATAR_GRADE의 part ALL은 다른 부위와 함께 쓸 수 없습니다.");
+    if (seen.contains("TOP")
+        && seen.contains("BOTTOM")
+        && CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars()).onePiece())
+      throw invalid("한벌 아바타는 TOP·BOTTOM 가운데 하나로만 바꿀 수 있습니다(상의·하의를 함께 바꿉니다).");
   }
 
   private Planned avatarGrade(
@@ -2727,7 +2745,8 @@ public class CombatPowerSimulationService {
                 : " " + pctText(targetPct.multiply(BigDecimal.valueOf(types.size()))));
     String reason = null;
     if (!avatarGradeEnabled) reason = AVATAR_GRADE_OFF;
-    else if (refineModel.unsupportedReason() != null) reason = refineModel.unsupportedReason();
+    else if (refineModel.avatar() == null) reason = UNSUPPORTED_BASIS;
+    else if (refineModel.avatar().reason() != null) reason = refineModel.avatar().reason();
     else if (unreadable) reason = AVATAR_UNREADABLE;
     else if (parts.bothBottoms() && (all || pair)) reason = AVATAR_BOTH_BOTTOMS;
     else if (pair && "LEGENDARY".equals(change.grade())) reason = AVATAR_LEGENDARY_ONE_PIECE;

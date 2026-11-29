@@ -149,6 +149,16 @@ class SimulateAvatarGradeIntegrationTest {
       assertThat(legendary.path("basis").asString()).contains("한벌");
       assertThat(legendary.path("reasonCode").asString()).isNotBlank();
     }
+    // 한벌이면 TOP·BOTTOM이 같은 두 칸이라 함께 보내면 순서에 따라 값이 갈리므로 400(코드 리뷰 #1169 P2).
+    for (var pair :
+        List.of(
+            "[" + avatar("TOP", "NONE") + "," + avatar("BOTTOM", "HERO") + "]",
+            "[" + avatar("BOTTOM", "HERO") + "," + avatar("TOP", "NONE") + "]")) {
+      var response = simulate(pair);
+      assertThat(response.statusCode()).as(pair + " " + response.body()).isEqualTo(400);
+      assertThat(mapper.readTree(response.body()).path("code").asString())
+          .isEqualTo("INVALID_REQUEST");
+    }
     // 한벌이 아닌 부위는 그대로 계산한다.
     assertThat(row(simulate("[" + avatar("HEAD", "LEGENDARY") + "]")).path("status").asString())
         .isEqualTo("OK");
@@ -215,6 +225,25 @@ class SimulateAvatarGradeIntegrationTest {
     }
   }
 
+  /** 400 메시지는 보낸 값을 되돌리지 않는다(#1162와 같은 규칙, 보안 #1169). */
+  @Test
+  void 잘못된_입력의_400은_보낸_값을_되돌리지_않는다() throws Exception {
+    search(raw(avatars -> {}));
+    for (var bad :
+        List.of(
+            List.of(
+                "[" + avatar("QXQXQX", "HERO") + "," + avatar("QXQXQX", "HERO") + "]", "QXQXQX"),
+            List.of("[" + avatar("TOP", "HERO") + "," + avatar("TOP", "NONE") + "]", "TOP"),
+            List.of("[" + avatar("ZQZQZQ", "HERO") + "]", "ZQZQZQ"),
+            List.of("[" + avatar("TOP", "ZGRADEZ") + "]", "ZGRADEZ"))) {
+      var response = simulate(bad.get(0));
+      assertThat(response.statusCode()).as(bad.get(0)).isEqualTo(400);
+      assertThat(mapper.readTree(response.body()).path("code").asString())
+          .isEqualTo("INVALID_REQUEST");
+      assertThat(response.body()).as(bad.get(0)).doesNotContain(bad.get(1));
+    }
+  }
+
   @Test
   void 스위치가_꺼져_있으면_계산하지_않고_옵션과_지금_상태는_빈_목록이다() throws Exception {
     var on = data(get("/api/v1/characters/combat-power/options"));
@@ -241,7 +270,7 @@ class SimulateAvatarGradeIntegrationTest {
     }
   }
 
-  /** 비 = (R·√(mS'/mS) + F)/(R + F)를 재련 모델의 R·F로 계산한 값과 같다. */
+  /** 비 = (R·√(mS'/mS) + F)/(R + F)를 아바타 모델의 R(= B/(1 + q) − F)·F로 계산한 값과 같다. */
   private void assertAvatarEdit(
       String changes, String nextMs, String target, String from, String to) throws Exception {
     assertAvatarEdit(changes, nextMs, "1.09", target, from, to);
@@ -252,7 +281,7 @@ class SimulateAvatarGradeIntegrationTest {
       throws Exception {
     var result = data(simulate(changes));
     assertThat(result.path("partial").asBoolean()).as(result.toString()).isFalse();
-    var refine = simulator.models(simulator.snapshot(DEALER)).refine();
+    var refine = simulator.models(simulator.snapshot(DEALER)).refine().avatar();
     assertThat(refine.statMultiplier()).isEqualByComparingTo(currentMs);
     var scale = new BigDecimal(nextMs).divide(new BigDecimal(currentMs), MATH).sqrt(MATH);
     var ratio =
@@ -375,17 +404,102 @@ class SimulateAvatarGradeIntegrationTest {
     }
   }
 
+  /**
+   * 실제 공식 원문(2026-11-29, 중립 이름)을 운영 경로로: 아바타만 바꾸면 R = B/(1 + q) − F(명세 §2). 기대값은 계산 검증 넓이 확인(비교 기준과
+   * 0.00, ±0.01). 장비 주스탯 R(√(S·W/6))과 이 두 캐릭터에서는 0.01 안이라, R을 가려내는 시험은 도메인 시험(사용자 표본)에 있다.
+   */
+  @Test
+  void 실제_원문_두_캐릭터의_전체_영웅_편집이_넓이_확인과_같다() throws Exception {
+    for (var row :
+        List.of(
+            List.of("combat-power/avatar-grade-high-20261129.json", "7299.96"),
+            List.of("combat-power/avatar-grade-mid-20261129.json", "3378.28"))) {
+      var raw = resource(row.get(0));
+      search(raw, combatPower(raw));
+      var result = data(simulate("[" + avatar("ALL", "HERO") + "]"));
+      assertThat(result.path("partial").asBoolean()).as(row.get(0) + result).isFalse();
+      assertThat(result.path("after").decimalValue().subtract(new BigDecimal(row.get(1))).abs())
+          .as(row.get(0) + " " + result.path("after"))
+          .isLessThanOrEqualTo(new BigDecimal("0.01"));
+    }
+  }
+
+  /**
+   * 팔 보호구가 없고(F = 0) 깨달음 포인트 설명이 빈 실제 원문(중립 이름): 재련 모델은 카르마를 읽지 못해 계산하지 않지만, 아바타만 바꾸면 비 =
+   * √(mS'/mS)라 계산한다(PM 총괄 20:48). 무기·상의 전설 → 영웅: 1,006.28 → 996.83. 같은 모양에 팔 보호구(F ≠ 0)를 끼우면 카르마가
+   * 필요해 UNSUPPORTED.
+   */
+  @Test
+  void 팔_보호구가_없으면_카르마를_읽지_못해도_아바타만_바꾸면_계산한다() throws Exception {
+    var raw = resource("combat-power/avatar-grade-no-armguard-20261129.json");
+    search(raw, combatPower(raw));
+    var refine = simulator.models(simulator.snapshot(DEALER)).refine();
+    assertThat(refine.unsupportedReason()).contains("깨달음");
+    var result = data(simulate("[" + avatar("WEAPON", "HERO") + "," + avatar("TOP", "HERO") + "]"));
+    assertThat(result.path("partial").asBoolean()).as(result.toString()).isFalse();
+    assertThat(result.path("before").decimalValue()).isEqualByComparingTo("1006.28");
+    assertThat(result.path("after").decimalValue().subtract(new BigDecimal("996.83")).abs())
+        .as(result.path("after").toString())
+        .isLessThanOrEqualTo(new BigDecimal("0.01"));
+    // 같은 모양 + 팔 보호구(다른 실제 원문의 완갑, 기본 공격력 +N 있음): F ≠ 0이라 카르마를 읽지 못하면 계산하지 않는다.
+    var guard = (ObjectNode) null;
+    for (var item : resource("combat-power/avatar-grade-mid-20261129.json").path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString())) guard = (ObjectNode) item;
+    assertThat(guard).isNotNull();
+    ((ArrayNode) raw.path("ArmoryEquipment")).add(guard);
+    search(raw, combatPower(raw));
+    var withGuard = row(simulate("[" + avatar("TOP", "HERO") + "]"));
+    assertThat(withGuard.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(withGuard.path("basis").asString()).contains("깨달음");
+  }
+
+  /**
+   * 아바타와 S·W 단계(무기 재련)를 한 요청에 넣으면 재련 모델이 새 mS로 S 항을 다시 쌓는다(명세 §2 섞인 규칙): 순서와 상관없이 같고, 아바타만 바꾼 값과
+   * 무기만 바꾼 값과 다르다.
+   */
+  @Test
+  void 실제_원문에서_아바타와_무기_재련을_함께_바꾸면_순서와_상관없다() throws Exception {
+    var raw = resource("combat-power/avatar-grade-mid-20261129.json");
+    var body = search(raw, combatPower(raw));
+    var equipment = mapper.readTree(body).at("/data/loadout/equipment");
+    String weapon = null;
+    for (int i = 0; i < equipment.size(); i++)
+      if ("무기".equals(equipment.get(i).path("type").asString()))
+        weapon =
+            "{\"kind\":\"EQUIPMENT_REFINE\",\"index\":"
+                + i
+                + ",\"refine\":"
+                + (equipment.get(i).at("/detail/refineLevel").asInt() - 1)
+                + "}";
+    assertThat(weapon).isNotNull();
+    var forward = data(simulate("[" + avatar("ALL", "HERO") + "," + weapon + "]"));
+    var backward = data(simulate("[" + weapon + "," + avatar("ALL", "HERO") + "]"));
+    assertThat(forward.path("partial").asBoolean()).as(forward.toString()).isFalse();
+    assertThat(forward.path("after").decimalValue())
+        .isEqualByComparingTo(backward.path("after").decimalValue());
+  }
+
+  private JsonNode resource(String path) throws Exception {
+    return mapper.readTree(new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8));
+  }
+
+  /** 원문 프로필 전투력("3,440.16" → 3440.16). */
+  private static String combatPower(JsonNode raw) {
+    return raw.at("/ArmoryProfile/CombatPower").asString().replace(",", "");
+  }
+
   private String search(JsonNode raw) throws Exception {
     return search(raw, "4052.77");
   }
 
   private String search(JsonNode raw, String combatPower) throws Exception {
     when(auctions.cachedGems()).thenReturn(List.of());
+    var className = raw.at("/ArmoryProfile/CharacterClassName").asString("");
     var profile =
         new CharacterProfile(
             DEALER,
             SERVER,
-            "블레이드",
+            className.isBlank() ? "블레이드" : className,
             70,
             new BigDecimal("1770.00"),
             new BigDecimal(combatPower),

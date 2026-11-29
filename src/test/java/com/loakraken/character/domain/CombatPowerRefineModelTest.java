@@ -815,33 +815,36 @@ class CombatPowerRefineModelTest {
   }
 
   /**
-   * 아바타 등급 편집(계산 검증 명세 2026-11-29 §3, 사용자 게임 안 표본 11-12): 전설 상의를 벗으면 mS 1.09 → 1.07, B 195,973·F
+   * 아바타 등급 편집(계산 검증 명세 2026-11-29 §2·§3, 사용자 게임 안 표본 11-12): 전설 상의를 벗으면 mS 1.09 → 1.07, B 195,973·F
    * 3,690·q 8.45%에서 R = B/(1 + q) − F, 비 = (R·√(mS'/mS) + F)/(R + F) = 0.990971, 전투력 3,648.15 →
-   * 3,615.21(관측과 같음).
+   * 3,615.21(관측과 같음). 공식 응답 모양의 입력으로 Model.of가 만든 아바타 모델을 쓴다. 이 장비의 장비 주스탯 R(√(S·W/6))은 B에서 구한 R과
+   * 달라, 그 R로 계산하면 이 값이 나오지 않는다(코드 리뷰 #1169 P1).
    */
   @Test
-  void 아바타_주스탯_배수가_바뀌면_사용자_표본과_같다() {
-    var f = new BigDecimal("3690");
-    var r =
-        new BigDecimal("195973")
-            .divide(new BigDecimal("1.0845"), java.math.MathContext.DECIMAL64)
-            .subtract(f);
-    var s = new BigDecimal("800000");
+  void 아바타_편집은_B에서_구한_R로_계산해_사용자_표본과_같다() {
+    var base = sampleLoadout();
+    var equipment = new ArrayList<>(base.equipment());
+    equipment.set(
+        6,
+        item(
+            "완갑",
+            "+21 운명의 전율 완갑",
+            21,
+            List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +3690", "기본 공격력 +3.00%")));
     var model =
-        new CombatPowerRefineModel.Model(
-            r,
-            f,
-            s,
-            new BigDecimal("280000"),
-            BigDecimal.ZERO,
-            new BigDecimal("1.09"),
-            Map.of(),
-            Map.of(),
-            coefficients,
-            null,
-            null,
-            null);
-    var ratio =
+        CombatPowerRefineModel.of(
+            coefficients, withEquipment(base, equipment), stats("195973"), new BigDecimal("8.45"));
+    var avatar = model.avatar();
+    assertThat(avatar.reason()).isNull();
+    assertThat(avatar.f()).isEqualByComparingTo("3690");
+    assertThat(avatar.statMultiplier()).isEqualByComparingTo("1.09");
+    var ratio = avatar.ratio(new BigDecimal("1.07"));
+    assertThat(ratio.setScale(6, RoundingMode.HALF_UP)).isEqualByComparingTo("0.990971");
+    var cp = new BigDecimal("3648.15");
+    assertThat(cp.multiply(ratio).setScale(2, RoundingMode.HALF_UP))
+        .isEqualByComparingTo("3615.21");
+    // 장비 주스탯 R로는 0.01 넘게 벗어난다(이 시험이 장비 R을 가려낸다).
+    var equipmentRoute =
         model.ratioFull(
             Map.of(),
             BigDecimal.ZERO,
@@ -849,11 +852,13 @@ class CombatPowerRefineModelTest {
             BigDecimal.ZERO,
             null,
             new BigDecimal("1.07"));
-    assertThat(ratio.setScale(6, RoundingMode.HALF_UP)).isEqualByComparingTo("0.990971");
-    var cp = new BigDecimal("3648.15");
-    assertThat(cp.multiply(ratio).setScale(2, RoundingMode.HALF_UP))
-        .isEqualByComparingTo("3615.21");
-    // mS가 그대로면 지금 식과 바이트 단위로 같다.
+    assertThat(
+            cp.multiply(equipmentRoute)
+                .setScale(2, RoundingMode.HALF_UP)
+                .subtract(new BigDecimal("3615.21"))
+                .abs())
+        .isGreaterThan(new BigDecimal("0.01"));
+    // mS가 그대로면 재련 모델은 지금 식과 바이트 단위로 같다.
     assertThat(
             model.ratioFull(
                 Map.of(),
@@ -861,10 +866,60 @@ class CombatPowerRefineModelTest {
                 BigDecimal.ZERO,
                 new BigDecimal("1000"),
                 null,
-                new BigDecimal("1.09")))
+                model.statMultiplier()))
         .isEqualTo(
             model.ratioFull(
                 Map.of(), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"), null));
+  }
+
+  /** 아바타 모델은 B·q·F·아바타 %만 읽는다. 깨달음 카르마는 F ≠ 0일 때만 요구한다(F = 0이면 비 = √(mS'/mS), PM 총괄 20:48). */
+  @Test
+  void 아바타_모델은_F가_있을_때만_깨달음_카르마를_요구한다() {
+    var base = sampleLoadout();
+    var emptyKarma =
+        new CharacterLoadout.ArkPassive(
+            "깨달음", true, List.of(new CharacterLoadout.PassivePoint("깨달음", 80, "")), List.of());
+    var noKarma =
+        new CharacterLoadout(
+            base.equipment(),
+            null,
+            null,
+            null,
+            emptyKarma,
+            null,
+            List.of(),
+            base.avatars(),
+            List.of());
+    var withGuard =
+        CombatPowerRefineModel.of(coefficients, noKarma, stats("211867"), new BigDecimal("4.50"));
+    assertThat(withGuard.unsupportedReason()).contains("깨달음");
+    assertThat(withGuard.avatar().reason()).contains("깨달음");
+    var equipment = new ArrayList<>(base.equipment());
+    equipment.removeIf(item -> "완갑".equals(item.type()));
+    var noGuard =
+        CombatPowerRefineModel.of(
+            coefficients,
+            new CharacterLoadout(
+                equipment,
+                null,
+                null,
+                null,
+                emptyKarma,
+                null,
+                List.of(),
+                base.avatars(),
+                List.of()),
+            stats("211867"),
+            new BigDecimal("4.50"));
+    assertThat(noGuard.unsupportedReason()).contains("깨달음");
+    assertThat(noGuard.avatar().reason()).isNull();
+    assertThat(noGuard.avatar().f()).isEqualByComparingTo("0");
+    // 공식 기본 공격력을 읽지 못하면 아바타도 계산하지 않는다.
+    assertThat(
+            CombatPowerRefineModel.of(coefficients, base, List.of(), new BigDecimal("4.50"))
+                .avatar()
+                .reason())
+        .contains("기본 공격력");
   }
 
   /**
@@ -890,14 +945,8 @@ class CombatPowerRefineModelTest {
     assertThat(model.unsupportedReason()).isNull();
     assertThat(model.f()).isEqualByComparingTo("0");
     assertThat(model.statMultiplier()).isEqualByComparingTo("1.07");
-    var ratio =
-        model.ratioFull(
-            Map.of(),
-            BigDecimal.ZERO,
-            BigDecimal.ZERO,
-            BigDecimal.ZERO,
-            null,
-            new BigDecimal("1.05"));
+    assertThat(model.avatar().f()).isEqualByComparingTo("0");
+    var ratio = model.avatar().ratio(new BigDecimal("1.05"));
     var math = java.math.MathContext.DECIMAL64;
     var expected = new BigDecimal("1.05").divide(new BigDecimal("1.07"), math).sqrt(math);
     assertThat(ratio.subtract(expected).abs()).isLessThan(new BigDecimal("1E-15"));
@@ -974,6 +1023,22 @@ class CombatPowerRefineModelTest {
                         avatar("하의 아바타", "전설", true, new BigDecimal("2"))))
                 .bothBottoms())
         .isTrue();
+    // 한벌 + 효과가 적용되는 0% 하의도 하의 몫을 모름(%와 상관없이 센다, 코드 리뷰 #1169 P3).
+    assertThat(
+            CombatPowerRefineModel.avatarParts(
+                    coefficients,
+                    List.of(
+                        avatar("상의 아바타", "영웅", false, new BigDecimal("2")),
+                        avatar("하의 아바타", "영웅", true, BigDecimal.ZERO)))
+                .bothBottoms())
+        .isTrue();
+    // 등급 %보다 크지만 두 배가 아닌 상의(영웅 3%)는 한벌로 보지 않고 상의·하의 모두 읽지 못함(추정 금지).
+    var odd =
+        CombatPowerRefineModel.avatarParts(
+            coefficients, List.of(avatar("상의 아바타", "영웅", false, new BigDecimal("3"))));
+    assertThat(odd.onePiece()).isFalse();
+    assertThat(odd.part("상의 아바타").pct()).isNull();
+    assertThat(odd.part("하의 아바타").pct()).isNull();
     // 덧입기만 있는 상의: 0%, overlay. 같은 칸에 효과 있는 아바타가 있으면 overlay 아님.
     var overlay =
         new CharacterLoadout.Avatar(

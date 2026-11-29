@@ -139,7 +139,8 @@ public class CombatPowerSimulationService {
     ARK_PASSIVE_POINT,
     ARK_GRID_CORE,
     ARM_GUARD,
-    ARK_GRID_GEM
+    ARK_GRID_GEM,
+    AVATAR_GRADE
   }
 
   /** 아크 그리드 젬 교체의 새 젬(M49 G1): 젬 종류(안정·견고·불변·침식·왜곡·붕괴), 의지력 효율, 옵션 두 줄. 포인트는 Change.point. */
@@ -166,7 +167,48 @@ public class CombatPowerSimulationService {
       Integer point,
       Integer karmaLevel,
       GemSwap gem,
-      Integer karmaRank) {
+      Integer karmaRank,
+      String part) {
+    /** 아바타 부위(part)가 없는 변경(AVATAR_GRADE가 아닌 모든 종류). */
+    public Change(
+        Kind kind,
+        Integer slot,
+        Integer index,
+        Integer line,
+        Integer level,
+        Integer refine,
+        Integer quality,
+        String option,
+        String grade,
+        String name,
+        String tree,
+        Integer points,
+        Integer slotIndex,
+        Integer point,
+        Integer karmaLevel,
+        GemSwap gem,
+        Integer karmaRank) {
+      this(
+          kind,
+          slot,
+          index,
+          line,
+          level,
+          refine,
+          quality,
+          option,
+          grade,
+          name,
+          tree,
+          points,
+          slotIndex,
+          point,
+          karmaLevel,
+          gem,
+          karmaRank,
+          null);
+    }
+
     /** 카르마 랭크가 없는 변경(젬 교체 포함). */
     public Change(
         Kind kind,
@@ -684,6 +726,7 @@ public class CombatPowerSimulationService {
     var merged = new LinkedHashMap<String, Planned>();
     // 카르마 랭크는 같은 요청의 앞 변경 뒤 포인트·랭크에 더한다(계약 초안 2026-11-22 a).
     var run = new PassiveRun();
+    checkAvatarChanges(changes, loadout);
     for (var change : changes)
       merged.put(
           key(change),
@@ -892,7 +935,7 @@ public class CombatPowerSimulationService {
     var state =
         new State(
             Map.of(), null, Map.of(), Map.of(), Map.of(), null, Map.of(), Map.of(), Map.of(), null,
-            Map.of());
+            Map.of(), Map.of());
     var running = before;
     var contributions = new ArrayList<Contribution>();
     int unsupported = 0;
@@ -922,6 +965,11 @@ public class CombatPowerSimulationService {
               reason == null
                   ? ratio(gemModel, refineModel, braceletModel, engravings, weaponAddDamage, next)
                   : null;
+          // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
+          if (reason == null
+              && ratio == null
+              && planned.effect() instanceof AvatarGradeEffect
+              && refineModel.unsupportedReason() != null) reason = refineModel.unsupportedReason();
           if (reason == null && ratio == null) reason = LEVEL_UNCONFIRMED_BASIS;
           if (reason == null) {
             state = next;
@@ -959,6 +1007,12 @@ public class CombatPowerSimulationService {
 
   /** 팔 보호구 단계·등급(#341). */
   private record ArmGuardEffect(CombatPowerRefineModel.ArmGuard target) implements Effect {}
+
+  /** 아바타 부위 하나의 지금·바꾼 뒤 주스탯 %(비율). */
+  private record AvatarPct(BigDecimal current, BigDecimal next) {}
+
+  /** 아바타 등급(AVATAR_GRADE): 부위(공식 아바타 Type) → 지금·새 주스탯 %. mS가 Σ(새 − 지금)만큼 바뀐다. */
+  private record AvatarGradeEffect(Map<String, AvatarPct> parts) implements Effect {}
 
   /** 장신구 연마 줄 교체(#325 모델): 장비 순번:줄 → 지금 줄과 바꾼 줄의 몫. */
   private record PolishEffect(
@@ -1035,7 +1089,8 @@ public class CombatPowerSimulationService {
       Map<Integer, ArkGridCoreEffect> cores,
       Map<String, PassiveEffect> passives,
       KarmaState karma,
-      Map<String, ArkGridGemEffect> arkGems) {
+      Map<String, ArkGridGemEffect> arkGems,
+      Map<String, AvatarPct> avatars) {
     State apply(Effect effect, Map<String, CharacterLoadout.PassiveEngraving> currents) {
       return switch (effect) {
         case ArkGridGemEffect gem -> {
@@ -1052,7 +1107,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              Map.copyOf(next));
+              Map.copyOf(next),
+              avatars);
         }
         case GemEffect gem -> {
           var next = new HashMap<>(gems);
@@ -1068,7 +1124,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case WeaponQualityEffect quality ->
             new State(
@@ -1082,7 +1139,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 karma,
-                arkGems);
+                arkGems,
+                avatars);
         case RefineEffect refine -> {
           var next = new HashMap<>(refines);
           var base = refines.getOrDefault(refine.index(), refine.current());
@@ -1102,7 +1160,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case BraceletEffect line -> {
           var next = new HashMap<>(bracelet);
@@ -1118,7 +1177,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case ArmGuardEffect guard ->
             new State(
@@ -1132,8 +1192,26 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 karma,
-                arkGems);
+                arkGems,
+                avatars);
         case NeutralEffect neutral -> this;
+        case AvatarGradeEffect avatar -> {
+          var next = new HashMap<>(avatars);
+          next.putAll(avatar.parts());
+          yield new State(
+              gems,
+              weaponAddDamage,
+              engravings,
+              refines,
+              bracelet,
+              armGuard,
+              polish,
+              cores,
+              passives,
+              karma,
+              arkGems,
+              Map.copyOf(next));
+        }
         case KarmaEffect next ->
             new State(
                 gems,
@@ -1146,7 +1224,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 (karma == null ? KarmaState.NONE : karma).with(next),
-                arkGems);
+                arkGems,
+                avatars);
         case KarmaFactorEffect next ->
             new State(
                 gems,
@@ -1159,7 +1238,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 (karma == null ? KarmaState.NONE : karma).with(next),
-                arkGems);
+                arkGems,
+                avatars);
         case ArkGridCoreEffect core -> {
           var next = new HashMap<>(cores);
           next.put(core.slot(), core);
@@ -1174,7 +1254,8 @@ public class CombatPowerSimulationService {
               Map.copyOf(next),
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case PolishEffect line -> {
           var next = new HashMap<>(polish);
@@ -1190,7 +1271,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case PassiveEffect next -> {
           var map = new HashMap<>(passives);
@@ -1206,7 +1288,8 @@ public class CombatPowerSimulationService {
               cores,
               Map.copyOf(map),
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case EngravingEffect engraving -> {
           var next = new HashMap<>(engravings);
@@ -1234,7 +1317,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
       };
     }
@@ -1333,15 +1417,39 @@ public class CombatPowerSimulationService {
                   karmaFactor(factor.factor(), factor.next())
                       .divide(karmaFactor(factor.factor(), factor.current()), MATH),
                   MATH);
+    // 아바타 등급(AVATAR_GRADE): mS' = mS + Σ(새 % − 지금 %). 아바타만 바꾸면 명세 §2의 R = B/(1 + q) − F로 비를 내고(S·W와
+    // 카르마를 쓰지 않음), 같은 요청에 S·W 단계(재련·팔 보호구·팔찌·연마 무기 공격력·카르마)가 있으면 재련 모델이 새 mS로 S 항을 다시 쌓는다(PM 총괄
+    // 20:54).
+    BigDecimal nextStatMultiplier = null;
+    if (!state.avatars().isEmpty()) {
+      var avatar = refineModel.avatar();
+      if (avatar == null || avatar.reason() != null) return null;
+      nextStatMultiplier = avatar.statMultiplier();
+      for (var part : state.avatars().values())
+        nextStatMultiplier =
+            nextStatMultiplier.add(part.next().subtract(part.current(), MATH), MATH);
+    }
+    boolean statWeaponSteps =
+        !state.refines().isEmpty()
+            || weaponFlatDelta.signum() != 0
+            || weaponPctDelta.signum() != 0
+            || mainStatDelta.signum() != 0
+            || state.armGuard() != null;
+    if (nextStatMultiplier != null && !statWeaponSteps) {
+      var avatarRatio = refineModel.avatar().ratio(nextStatMultiplier);
+      if (avatarRatio == null) return null;
+      ratio = ratio.multiply(avatarRatio, MATH);
+    }
     // 재련 단계와 팔찌·연마·카르마의 무기 공격력은 같은 W 항을 쓴다.
-    if (!state.refines().isEmpty()
-        || weaponFlatDelta.signum() != 0
-        || weaponPctDelta.signum() != 0
-        || mainStatDelta.signum() != 0
-        || state.armGuard() != null) {
+    if (statWeaponSteps) {
       var refine =
           refineModel.ratioFull(
-              state.refines(), weaponFlatDelta, weaponPctDelta, mainStatDelta, state.armGuard());
+              state.refines(),
+              weaponFlatDelta,
+              weaponPctDelta,
+              mainStatDelta,
+              state.armGuard(),
+              nextStatMultiplier);
       if (refine == null) return null;
       ratio = ratio.multiply(refine, MATH);
     }
@@ -1563,6 +1671,7 @@ public class CombatPowerSimulationService {
       case ARK_GRID_CORE -> "ARK_GRID:" + change.slotIndex();
       case ARM_GUARD -> "ARM_GUARD";
       case ARK_GRID_GEM -> "ARK_GRID_GEM:" + change.slotIndex() + ":" + change.index();
+      case AVATAR_GRADE -> "AVATAR:" + change.part();
     };
   }
 
@@ -1578,6 +1687,8 @@ public class CombatPowerSimulationService {
       throw invalid("karmaLevel은 ARK_PASSIVE_POINT(tree 깨달음·도약)에만 쓸 수 있습니다.");
     if (change.karmaRank() != null && change.kind() != Kind.ARK_PASSIVE_POINT)
       throw invalid("karmaRank는 ARK_PASSIVE_POINT에만 쓸 수 있습니다.");
+    if (change.part() != null && change.kind() != Kind.AVATAR_GRADE)
+      throw invalid("part는 AVATAR_GRADE에만 쓸 수 있습니다.");
     return switch (change.kind()) {
       case GEM_LEVEL_ALL -> {
         range("level", change.level(), 0, 10);
@@ -1915,6 +2026,7 @@ public class CombatPowerSimulationService {
             reason);
       }
       case ARK_GRID_GEM -> arkGridGem(loadout, change);
+      case AVATAR_GRADE -> avatarGrade(loadout, refineModel, change);
     };
   }
 
@@ -2091,7 +2203,8 @@ public class CombatPowerSimulationService {
               Map.of(),
               Map.of(),
               null,
-              Map.copyOf(only));
+              Map.copyOf(only),
+              Map.of());
       if (arkGemRatio(trial) == null) {
         var reason = CombatPowerArkGridModel.core(arkGridCoefficients, core).reason();
         blocked.put(entry.getKey(), reason != null ? reason : ARK_GRID_GEM_UNCOMPUTABLE);
@@ -2118,7 +2231,8 @@ public class CombatPowerSimulationService {
               Map.of(),
               Map.of(),
               null,
-              Map.copyOf(remaining));
+              Map.copyOf(remaining),
+              Map.of());
       if (arkGemRatio(together) == null)
         for (var index : swaps.keySet())
           if (!blocked.containsKey(index)) blocked.put(index, ARK_GRID_GEM_CROSS_CORE_UNCOMPUTABLE);
@@ -2524,6 +2638,166 @@ public class CombatPowerSimulationService {
         refineModel.cannotSetArmGuard(change.level(), change.grade()));
   }
 
+  /** 아바타 부위 요청 값 → 공식 아바타 Type(ALL은 네 부위 모두). */
+  static final Map<String, String> AVATAR_PART_TYPES =
+      Map.of(
+          "WEAPON", "무기 아바타",
+          "HEAD", "머리 아바타",
+          "TOP", "상의 아바타",
+          "BOTTOM", "하의 아바타");
+
+  static final String AVATAR_ALL = "ALL";
+
+  /** 옵션 avatarParts 순서. */
+  static final List<String> AVATAR_PARTS = List.of("WEAPON", "HEAD", "TOP", "BOTTOM", AVATAR_ALL);
+
+  /**
+   * 바꿀 수 있는 아바타 등급(계산 검증 명세 §4a: 비교 기준이 주는 없음·영웅·전설). 희귀(RARE)는 아직 받지 않는다(그 밖의 값과 같은 400, 나중에 더하면
+   * 추가 변경).
+   */
+  static final List<String> AVATAR_TARGET_GRADES = List.of("LEGENDARY", "HERO", "NONE");
+
+  private static final Map<String, String> AVATAR_GRADE_NAMES =
+      Map.of("LEGENDARY", "전설", "HERO", "영웅", "NONE", "없음");
+
+  private static final String AVATAR_BASIS =
+      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수 mS(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했습니다(전설 2%·영웅 1%, 부위마다).";
+  static final String AVATAR_GRADE_OFF = "아바타 등급 전투력 계산은 아직 켜지 않아 계산하지 않았습니다.";
+  static final String AVATAR_UNREADABLE = "이 부위 아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았습니다.";
+  static final String AVATAR_LEGENDARY_ONE_PIECE = "전설 한벌 아바타의 효과는 아직 확인하지 않아 계산하지 않았습니다.";
+  static final String AVATAR_BOTH_BOTTOMS = "한벌 아바타와 하의 아바타를 함께 입어 하의 몫을 알 수 없어 계산하지 않았습니다.";
+
+  /** 아바타 등급 편집(combat-power-sim.avatar-grade.enabled, 기본 꺼짐). 손으로 만든 시험 객체는 꺼져 있다. */
+  private boolean avatarGradeEnabled;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void avatarGradeEnabled(
+      @org.springframework.beans.factory.annotation.Value(
+              "${combat-power-sim.avatar-grade.enabled:false}")
+          boolean enabled) {
+    this.avatarGradeEnabled = enabled;
+  }
+
+  /**
+   * 같은 요청의 AVATAR_GRADE 검사(계약 초안 2026-11-29 §1): 같은 part 두 번, ALL과 한 부위를 함께 쓰면 400. 한벌 아바타를 입었으면
+   * TOP·BOTTOM이 같은 두 칸을 바꾸므로 함께 쓰면 400(순서에 따라 값이 달라지지 않게, 코드 리뷰 #1169 P2). 값 검사는 스위치와 상관없다.
+   */
+  private void checkAvatarChanges(List<Change> changes, CharacterLoadout loadout) {
+    var seen = new java.util.HashSet<String>();
+    for (var change : changes) {
+      if (change == null || change.kind() != Kind.AVATAR_GRADE) continue;
+      if (change.part() == null) continue; // 필수 값 없음은 avatarGrade에서 400.
+      // 400 메시지는 보낸 값을 되돌리지 않는다(#1162 규칙, 보안 #1169).
+      if (!seen.add(change.part())) throw invalid("AVATAR_GRADE의 같은 part가 두 번 있습니다.");
+    }
+    if (seen.contains(AVATAR_ALL) && seen.size() > 1)
+      throw invalid("AVATAR_GRADE의 part ALL은 다른 부위와 함께 쓸 수 없습니다.");
+    if (seen.contains("TOP")
+        && seen.contains("BOTTOM")
+        && CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars()).onePiece())
+      throw invalid("한벌 아바타는 TOP·BOTTOM 가운데 하나로만 바꿀 수 있습니다(상의·하의를 함께 바꿉니다).");
+  }
+
+  private Planned avatarGrade(
+      CharacterLoadout loadout, CombatPowerRefineModel.Model refineModel, Change change) {
+    if (change.part() == null
+        || !(AVATAR_PART_TYPES.containsKey(change.part()) || AVATAR_ALL.equals(change.part())))
+      throw invalid("part는 " + String.join("·", AVATAR_PARTS) + " 중 하나여야 합니다.");
+    if (change.grade() == null || !AVATAR_TARGET_GRADES.contains(change.grade()))
+      throw invalid(
+          "AVATAR_GRADE의 grade는 " + String.join("·", AVATAR_TARGET_GRADES) + " 중 하나여야 합니다.");
+    var parts = CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars());
+    boolean all = AVATAR_ALL.equals(change.part());
+    var type = all ? null : AVATAR_PART_TYPES.get(change.part());
+    var targetPct = avatarTargetPct(change.grade());
+    var gradeName = AVATAR_GRADE_NAMES.get(change.grade());
+    boolean pair =
+        parts.onePiece()
+            && (all
+                || CombatPowerRefineModel.AVATAR_PARTS.get(2).equals(type)
+                || CombatPowerRefineModel.AVATAR_PARTS.get(3).equals(type));
+    var types =
+        all || pair
+            ? (all
+                ? CombatPowerRefineModel.AVATAR_PARTS
+                : List.of(
+                    CombatPowerRefineModel.AVATAR_PARTS.get(2),
+                    CombatPowerRefineModel.AVATAR_PARTS.get(3)))
+            : List.of(type);
+    var effect = new LinkedHashMap<String, AvatarPct>();
+    var current = BigDecimal.ZERO;
+    boolean unreadable = false;
+    for (var partType : types) {
+      var part = parts.part(partType);
+      if (part.pct() == null) {
+        unreadable = true;
+        continue;
+      }
+      current = current.add(part.pct());
+      effect.put(partType, new AvatarPct(part.pct(), targetPct));
+    }
+    var target = all ? "아바타 전체" : pair ? "한벌 아바타(상의·하의)" : type;
+    var from = unreadable ? null : (all || pair ? "합계 " : "") + pctText(current);
+    var to =
+        gradeName
+            + (change.grade().equals("NONE")
+                ? ""
+                : " " + pctText(targetPct.multiply(BigDecimal.valueOf(types.size()))));
+    String reason = null;
+    if (!avatarGradeEnabled) reason = AVATAR_GRADE_OFF;
+    else if (refineModel.avatar() == null) reason = UNSUPPORTED_BASIS;
+    else if (refineModel.avatar().reason() != null) reason = refineModel.avatar().reason();
+    else if (unreadable) reason = AVATAR_UNREADABLE;
+    else if (parts.bothBottoms() && (all || pair)) reason = AVATAR_BOTH_BOTTOMS;
+    else if (pair && "LEGENDARY".equals(change.grade())) reason = AVATAR_LEGENDARY_ONE_PIECE;
+    return new Planned(
+        change, target, from, to, new AvatarGradeEffect(Map.copyOf(effect)), AVATAR_BASIS, reason);
+  }
+
+  /** 등급의 부위당 주스탯 %(비율): 전설·영웅은 재련 계수의 아바타 표(전설 2%·영웅 1%), 없음은 0. */
+  private BigDecimal avatarTargetPct(String grade) {
+    return switch (grade) {
+      case "LEGENDARY" -> refineCoefficients.avatarStatPctByGrade().get("전설");
+      case "HERO" -> refineCoefficients.avatarStatPctByGrade().get("영웅");
+      default -> BigDecimal.ZERO;
+    };
+  }
+
+  /** 비율(0.02) → "2%"(소수 끝 0 없음). */
+  private static String pctText(BigDecimal ratio) {
+    return ratio.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%";
+  }
+
+  /** 지금 아바타 부위 한 칸(검색 응답 avatarGrades): part, 등급(%에서 읽음), 덧입기만 있는 칸, 한벌. */
+  public record AvatarGrade(String part, String grade, boolean overlay, boolean onePiece) {}
+
+  /**
+   * 지금 아바타 네 부위(계약 초안 §4, PM 총괄 07:1x): 등급은 적용 중인 아바타 툴팁의 주스탯 %에서 읽는다(2% LEGENDARY, 1% HERO, 0.5%
+   * RARE, 아바타 없음·덧입기만 NONE, 읽지 못함·그 밖의 값 UNKNOWN). 이름·등급 글자는 보지 않는다. 한벌은 상의·하의 모두 그 등급(툴팁 % 반)에
+   * onePiece=true. 스위치가 꺼져 있으면 빈 목록.
+   */
+  public List<AvatarGrade> avatarGrades(CharacterResult result) {
+    if (!avatarGradeEnabled) return List.of();
+    var parts =
+        CombatPowerRefineModel.avatarParts(
+            refineCoefficients, result.details().loadout().avatars());
+    var rows = new ArrayList<AvatarGrade>();
+    for (var code : List.of("WEAPON", "HEAD", "TOP", "BOTTOM")) {
+      var part = parts.part(AVATAR_PART_TYPES.get(code));
+      rows.add(new AvatarGrade(code, gradeOf(part.pct()), part.overlay(), part.onePiece()));
+    }
+    return List.copyOf(rows);
+  }
+
+  private static String gradeOf(BigDecimal pct) {
+    if (pct == null) return "UNKNOWN";
+    if (pct.signum() == 0) return "NONE";
+    if (pct.compareTo(new BigDecimal("0.02")) == 0) return "LEGENDARY";
+    if (pct.compareTo(new BigDecimal("0.01")) == 0) return "HERO";
+    if (pct.compareTo(new BigDecimal("0.005")) == 0) return "RARE";
+    return "UNKNOWN";
+  }
+
   private static CharacterLoadout.Equipment equipment(CharacterLoadout loadout, Integer index) {
     if (index == null
         || index < 0
@@ -2916,7 +3190,9 @@ public class CombatPowerSimulationService {
       List<String> polishGrades,
       CombatPowerPolishValues polishValues,
       List<BraceletOption> braceletOptions,
-      List<String> notes) {}
+      List<String> notes,
+      List<String> avatarParts,
+      List<String> avatarTargetGrades) {}
 
   /** 팔찌 옵션 하나(#327): BRACELET_EFFECT의 name으로 쓰는 계열 이름과 등급별 공식 문구. 빼기는 name "없음". */
   public record BraceletOption(String name, Map<String, String> grades) {}
@@ -2950,6 +3226,8 @@ public class CombatPowerSimulationService {
         List.of(
             "숫자 범위는 B단계에서 공식 근거로 확정합니다(verified=false).",
             "연마 수치(polishValues)는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이고, 확인하지 못한 칸은 null입니다.",
-            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"입니다. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않습니다."));
+            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"입니다. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않습니다."),
+        avatarGradeEnabled ? AVATAR_PARTS : List.of(),
+        avatarGradeEnabled ? AVATAR_TARGET_GRADES : List.of());
   }
 }

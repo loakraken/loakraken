@@ -914,6 +914,49 @@ class CombatPowerRefineModelTest {
     assertThat(noGuard.unsupportedReason()).contains("깨달음");
     assertThat(noGuard.avatar().reason()).isNull();
     assertThat(noGuard.avatar().f()).isEqualByComparingTo("0");
+    // 부위 몫을 알 수 없는 상의(영웅인데 3%, 두 배가 아님)가 있으면 다른 부위를 바꿔도 계산하지 않는다(mS 추정 금지, 코드 리뷰 #1169 P2).
+    var oddAvatars = new ArrayList<>(base.avatars());
+    oddAvatars.removeIf(item -> "상의 아바타".equals(item.type()));
+    oddAvatars.add(avatar("상의 아바타", "영웅", true, new BigDecimal("3")));
+    var odd =
+        CombatPowerRefineModel.of(
+            coefficients,
+            new CharacterLoadout(
+                base.equipment(),
+                null,
+                null,
+                null,
+                base.arkPassive(),
+                null,
+                List.of(),
+                oddAvatars,
+                List.of()),
+            stats("211867"),
+            new BigDecimal("4.50"));
+    assertThat(odd.avatar().reason()).contains("툴팁");
+    // 팔 보호구 툴팁을 읽지 못했거나(상세 없음) 둘이면 F = 0으로 보지 않고 계산하지 않는다(코드 리뷰 #1169 P2).
+    var noDetail = new ArrayList<>(base.equipment());
+    noDetail.set(6, new CharacterLoadout.Equipment("완갑", "+21 운명의 전율 완갑", null, "고대", null));
+    assertThat(
+            CombatPowerRefineModel.of(
+                    coefficients,
+                    withEquipment(base, noDetail),
+                    stats("211867"),
+                    new BigDecimal("4.50"))
+                .avatar()
+                .reason())
+        .contains("팔 보호구");
+    var twoGuards = new ArrayList<>(base.equipment());
+    twoGuards.add(base.equipment().get(6));
+    assertThat(
+            CombatPowerRefineModel.of(
+                    coefficients,
+                    withEquipment(base, twoGuards),
+                    stats("211867"),
+                    new BigDecimal("4.50"))
+                .avatar()
+                .reason())
+        .contains("팔 보호구");
     // 공식 기본 공격력을 읽지 못하면 아바타도 계산하지 않는다.
     assertThat(
             CombatPowerRefineModel.of(coefficients, base, List.of(), new BigDecimal("4.50"))

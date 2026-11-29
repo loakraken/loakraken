@@ -182,6 +182,30 @@ class SimulateAvatarGradeIntegrationTest {
     assertAvatarEdit("[" + avatar("BOTTOM", "HERO") + "]", "1.08", "1.07", BOTTOM, "0%", "영웅 1%");
   }
 
+  /**
+   * 실제 원문(중립 이름)에서 적용 중인 전설 상의 툴팁의 '+2.00%'만 지우면, 아바타 등급 편집은 등급 이름(전설)으로 채우지 않고 어느 부위든 계산하지 않는다(계산
+   * 검증 §4f, PM 총괄 20:56). 다른 종류가 쓰는 mS는 지금 규칙(등급 표로 채움)이라 그대로 1.09.
+   */
+  @Test
+  void 적용_중인_아바타의_툴팁_퍼센트가_없으면_등급_이름으로_채우지_않는다() throws Exception {
+    var raw = resource("combat-power/avatar-grade-mid-20261129.json");
+    for (var item : raw.path("ArmoryAvatars"))
+      if (TOP.equals(item.path("Type").asString()) && item.path("IsInner").asBoolean())
+        ((ObjectNode) item).put("Tooltip", item.path("Tooltip").asString().replace("+2.00%", ""));
+    var body = search(raw, combatPower(raw));
+    assertThat(mapper.readTree(body).at("/data/avatarGrades/2/grade").asString())
+        .as(body)
+        .isEqualTo("UNKNOWN");
+    assertThat(simulator.models(simulator.snapshot(DEALER)).refine().statMultiplier())
+        .isEqualByComparingTo("1.09");
+    for (var part : List.of("TOP", "WEAPON", "ALL")) {
+      var row = row(simulate("[" + avatar(part, "HERO") + "]"));
+      assertThat(row.path("status").asString()).as(part).isEqualTo("UNSUPPORTED");
+      assertThat(row.path("basis").asString()).as(part).contains("툴팁");
+      assertThat(row.path("delta").isNull()).isTrue();
+    }
+  }
+
   @Test
   void 아바타_퍼센트를_읽지_못하면_계산하지_않는다() throws Exception {
     // 등급 글자도 없는 상의 아바타의 % 줄을 지우면 지금 %를 알 수 없다(추정 금지).

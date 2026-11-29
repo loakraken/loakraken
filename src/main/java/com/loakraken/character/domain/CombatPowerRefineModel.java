@@ -397,8 +397,8 @@ public final class CombatPowerRefineModel {
       // 효과가 적용되는 하의는 %와 상관없이 센다(0%·읽지 못함도, 코드 리뷰 #1169 P3).
       if (BOTTOM.equals(avatar.type())) ownBottom = true;
       var table = avatar.grade() == null ? null : c.avatarStatPctByGrade().get(avatar.grade());
+      // 툴팁 %만 읽는다(등급 이름으로 채우지 않음, PM 총괄 20:56). 등급 표는 한벌을 가려낼 때만 쓴다.
       var pct = officialAvatarPct(avatar);
-      if (pct == null) pct = table;
       if (pct == null) {
         unreadable.add(avatar.type());
         continue;
@@ -730,6 +730,8 @@ public final class CombatPowerRefineModel {
     }
   }
 
+  static final String AVATAR_TOOLTIP_UNREADABLE = "적용 중인 아바타의 힘·민첩·지능 %를 툴팁에서 읽지 못해 계산하지 않았습니다.";
+
   private static AvatarModel avatarUnsupported(String reason) {
     return new AvatarModel(null, null, null, reason);
   }
@@ -744,15 +746,25 @@ public final class CombatPowerRefineModel {
     if (b == null) return avatarUnsupported("공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.");
     if (baseAttackPct == null)
       return avatarUnsupported("기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.");
-    var f = BigDecimal.ZERO;
+    // F는 팔 보호구 기본 공격력 +N. 팔 보호구가 없을 때만 0이다. 툴팁을 읽지 못했거나 둘 이상이면 계산하지 않는다(F = 0으로 보지 않음, 코드 리뷰
+    // #1169 P2).
+    BigDecimal f = null;
     for (var item : loadout.equipment()) {
-      if (item == null || !ARM_GUARD.equals(item.type()) || item.detail() == null) continue;
-      var flat = flat(item.detail(), FLAT_BASE_ATTACK);
-      if (flat == null) return avatarUnsupported("팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.");
+      if (item == null || !ARM_GUARD.equals(item.type())) continue;
+      var flat = item.detail() == null ? null : flat(item.detail(), FLAT_BASE_ATTACK);
+      if (flat == null || f != null)
+        return avatarUnsupported("팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.");
       f = flat;
     }
+    if (f == null) f = BigDecimal.ZERO;
     var avatarStat = avatarStat(c, loadout.avatars());
     if (avatarStat.reason() != null) return avatarUnsupported(avatarStat.reason());
+    // 아바타 등급 편집 안에서는 적용 중인 아바타 %를 툴팁에서만 읽는다. 등급 이름으로 채우지 않는다(영웅 한벌 2.00%처럼 이름이 틀릴 수 있음, 계산
+    // 검증 §4f, PM 총괄 20:56). 다른 종류가 쓰는 mS(avatarStat)는 지금 규칙 그대로.
+    // 등급 %보다 크지만 두 배가 아닌 상의처럼 부위 몫을 알 수 없는 칸도 같다: 한 칸이라도 읽지 못하면 어느 부위를 바꾸든 계산하지 않는다(mS를 추정하지
+    // 않음, 코드 리뷰 #1169 P2).
+    for (var part : avatarParts(c, loadout.avatars()).parts())
+      if (part.pct() == null) return avatarUnsupported(AVATAR_TOOLTIP_UNREADABLE);
     if (f.signum() != 0 && karmaLevel(loadout) == null)
       return avatarUnsupported("깨달음 아크 패시브 레벨을 읽지 못해 계산하지 않았습니다.");
     var r =

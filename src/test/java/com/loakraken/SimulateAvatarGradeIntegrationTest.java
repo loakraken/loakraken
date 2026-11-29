@@ -206,6 +206,20 @@ class SimulateAvatarGradeIntegrationTest {
     }
   }
 
+  /** 실제 원문(중립 이름)에서 완갑의 '기본 공격력 +N' 숫자만 지우면 F를 0으로 보지 않고 계산하지 않는다(코드 리뷰 #1169 P2, PM 총괄 21:21). */
+  @Test
+  void 팔_보호구_기본_공격력을_읽지_못하면_F를_0으로_보지_않는다() throws Exception {
+    var raw = resource("combat-power/avatar-grade-mid-20261129.json");
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString()))
+        ((ObjectNode) item)
+            .put("Tooltip", item.path("Tooltip").asString().replace("기본 공격력 +5980", "기본 공격력 +"));
+    search(raw, combatPower(raw));
+    var row = row(simulate("[" + avatar("ALL", "HERO") + "]"));
+    assertThat(row.path("status").asString()).as(row.toString()).isEqualTo("UNSUPPORTED");
+    assertThat(row.path("basis").asString()).contains("팔 보호구");
+  }
+
   @Test
   void 아바타_퍼센트를_읽지_못하면_계산하지_않는다() throws Exception {
     // 등급 글자도 없는 상의 아바타의 % 줄을 지우면 지금 %를 알 수 없다(추정 금지).
@@ -501,6 +515,10 @@ class SimulateAvatarGradeIntegrationTest {
     assertThat(forward.path("partial").asBoolean()).as(forward.toString()).isFalse();
     assertThat(forward.path("after").decimalValue())
         .isEqualByComparingTo(backward.path("after").decimalValue());
+    // 계산 검증 비교 기준 확인(§4i): 무기 +25 → +24와 네 부위 영웅을 함께 = 3,342.32(두 순서 모두 0.00).
+    assertThat(forward.path("after").decimalValue().subtract(new BigDecimal("3342.32")).abs())
+        .as(forward.path("after").toString())
+        .isLessThanOrEqualTo(new BigDecimal("0.01"));
   }
 
   private JsonNode resource(String path) throws Exception {

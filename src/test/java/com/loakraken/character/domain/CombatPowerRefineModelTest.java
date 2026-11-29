@@ -946,6 +946,16 @@ class CombatPowerRefineModelTest {
                 .avatar()
                 .reason())
         .contains("팔 보호구");
+    // 툴팁을 읽었는데 기본 공격력 +N 줄이 없는 팔 보호구는 F = 0(PM 총괄 21:21).
+    var noFlat = new ArrayList<>(base.equipment());
+    noFlat.set(
+        6, item("완갑", "+21 운명의 전율 완갑", 21, List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +3.00%")));
+    var noFlatAvatar =
+        CombatPowerRefineModel.of(
+                coefficients, withEquipment(base, noFlat), stats("211867"), new BigDecimal("4.50"))
+            .avatar();
+    assertThat(noFlatAvatar.reason()).isNull();
+    assertThat(noFlatAvatar.f()).isEqualByComparingTo("0");
     var twoGuards = new ArrayList<>(base.equipment());
     twoGuards.add(base.equipment().get(6));
     assertThat(

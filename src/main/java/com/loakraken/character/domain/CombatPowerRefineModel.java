@@ -746,15 +746,16 @@ public final class CombatPowerRefineModel {
     if (b == null) return avatarUnsupported("공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.");
     if (baseAttackPct == null)
       return avatarUnsupported("기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.");
-    // F는 팔 보호구 기본 공격력 +N. 팔 보호구가 없을 때만 0이다. 툴팁을 읽지 못했거나 둘 이상이면 계산하지 않는다(F = 0으로 보지 않음, 코드 리뷰
-    // #1169 P2).
+    // F는 팔 보호구 기본 공격력 +N. 팔 보호구가 없거나, 툴팁을 읽었는데 기본 공격력 +N 줄이 없으면 0이다. 툴팁(상세)이 없거나, '기본 공격력 +'로
+    // 시작하는 고정값 줄을 숫자로 읽지 못하거나, 팔 보호구가 둘이면 계산하지 않는다(F = 0으로 보지 않음, 코드 리뷰 #1169 P2, PM 총괄 21:21).
     BigDecimal f = null;
+    boolean guardSeen = false;
     for (var item : loadout.equipment()) {
       if (item == null || !ARM_GUARD.equals(item.type())) continue;
-      var flat = item.detail() == null ? null : flat(item.detail(), FLAT_BASE_ATTACK);
-      if (flat == null || f != null)
+      if (guardSeen || item.detail() == null || !armGuardFlatReadable(item.detail()))
         return avatarUnsupported("팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.");
-      f = flat;
+      guardSeen = true;
+      f = flat(item.detail(), FLAT_BASE_ATTACK);
     }
     if (f == null) f = BigDecimal.ZERO;
     var avatarStat = avatarStat(c, loadout.avatars());
@@ -772,6 +773,22 @@ public final class CombatPowerRefineModel {
             .subtract(f, MATH);
     if (r.signum() <= 0) return avatarUnsupported("기본 공격력 분해 값이 맞지 않아 계산하지 않았습니다.");
     return new AvatarModel(r, f, BigDecimal.ONE.add(c.petStatPct()).add(avatarStat.sum()), null);
+  }
+
+  private static final String BASE_ATTACK_PREFIX = "기본 공격력 +";
+
+  /** '기본 공격력 +'로 시작하는 고정값 줄(끝이 %가 아님)이 모두 숫자로 읽히는지. 그런 줄이 없으면 true(F = 0). */
+  private static boolean armGuardFlatReadable(CharacterLoadout.EquipmentDetail detail) {
+    for (var group : detail.effects()) {
+      if (group == null) continue;
+      for (var line : group.lines()) {
+        if (line == null) continue;
+        var text = line.strip();
+        if (!text.startsWith(BASE_ATTACK_PREFIX) || text.endsWith("%")) continue;
+        if (!FLAT_BASE_ATTACK.matcher(text).matches()) return false;
+      }
+    }
+    return true;
   }
 
   private static BigDecimal baseAttack(List<CharacterProfile.Stat> stats) {

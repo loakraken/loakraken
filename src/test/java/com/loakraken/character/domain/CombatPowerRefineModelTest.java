@@ -351,6 +351,54 @@ class CombatPowerRefineModelTest {
     assertThat(model.w()).isEqualByComparingTo("284452.466");
   }
 
+  /**
+   * 팔 보호구 기본 공격력 +N(F)은 한 곳에서 읽는다(#1170, PM 총괄 21:58): 재련 모델과 아바타 모델이 같은 규칙이다. 팔 보호구가 없을 때만 F =
+   * 0이고, 상세(툴팁)가 없거나, 기본 공격력 +N 줄이 없거나 숫자로 읽지 못하거나, 팔 보호구가 둘이면 계산하지 않는다(읽지 못한 값을 0으로 보지 않음).
+   */
+  @Test
+  void 팔_보호구_기본_공격력은_한_곳에서_읽고_읽지_못하면_0으로_보지_않는다() {
+    var base = sampleLoadout();
+    var noDetail = new ArrayList<>(base.equipment());
+    noDetail.set(6, new CharacterLoadout.Equipment("완갑", "+21 운명의 전율 완갑", null, "고대", null));
+    var twoGuards = new ArrayList<>(base.equipment());
+    twoGuards.add(base.equipment().get(6));
+    var badNumber = new ArrayList<>(base.equipment());
+    badNumber.set(
+        6,
+        item(
+            "완갑",
+            "+21 운명의 전율 완갑",
+            21,
+            List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +", "기본 공격력 +3.00%")));
+    var noLine = new ArrayList<>(base.equipment());
+    noLine.set(
+        6, item("완갑", "+21 운명의 전율 완갑", 21, List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +3.00%")));
+    for (var equipment : List.of(noDetail, twoGuards, badNumber, noLine)) {
+      var model =
+          CombatPowerRefineModel.of(
+              coefficients,
+              withEquipment(base, equipment),
+              stats("211867"),
+              new BigDecimal("4.50"));
+      assertThat(model.unsupportedReason()).as(equipment.get(6).name()).contains("팔 보호구");
+      assertThat(model.avatar().reason()).contains("팔 보호구");
+    }
+    // 팔 보호구가 없으면 두 모델 모두 F = 0.
+    var none = new ArrayList<>(base.equipment());
+    none.removeIf(item -> "완갑".equals(item.type()));
+    var model =
+        CombatPowerRefineModel.of(
+            coefficients, withEquipment(base, none), stats("211867"), new BigDecimal("4.50"));
+    assertThat(model.unsupportedReason()).isNull();
+    assertThat(model.f()).isEqualByComparingTo("0");
+    assertThat(model.avatar().f()).isEqualByComparingTo("0");
+    // 읽히는 팔 보호구는 지금과 같은 값(+5,980).
+    var read =
+        CombatPowerRefineModel.of(coefficients, base, stats("211867"), new BigDecimal("4.50"));
+    assertThat(read.f()).isEqualByComparingTo("5980");
+    assertThat(read.avatar().f()).isEqualByComparingTo("5980");
+  }
+
   @Test
   void 장비_주스탯을_읽지_못하면_계산하지_않고_팔찌_주스탯_줄은_S에_더한다() {
     var base =
@@ -946,7 +994,7 @@ class CombatPowerRefineModelTest {
                 .avatar()
                 .reason())
         .contains("팔 보호구");
-    // 툴팁을 읽었는데 기본 공격력 +N 줄이 없는 팔 보호구는 F = 0(PM 총괄 21:21).
+    // 툴팁을 읽었는데 기본 공격력 +N 줄이 없는 팔 보호구도 계산하지 않는다. F = 0은 팔 보호구가 없을 때만(PM 총괄 21:58, #1170).
     var noFlat = new ArrayList<>(base.equipment());
     noFlat.set(
         6, item("완갑", "+21 운명의 전율 완갑", 21, List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +3.00%")));
@@ -954,8 +1002,7 @@ class CombatPowerRefineModelTest {
         CombatPowerRefineModel.of(
                 coefficients, withEquipment(base, noFlat), stats("211867"), new BigDecimal("4.50"))
             .avatar();
-    assertThat(noFlatAvatar.reason()).isNull();
-    assertThat(noFlatAvatar.f()).isEqualByComparingTo("0");
+    assertThat(noFlatAvatar.reason()).contains("팔 보호구");
     var twoGuards = new ArrayList<>(base.equipment());
     twoGuards.add(base.equipment().get(6));
     assertThat(

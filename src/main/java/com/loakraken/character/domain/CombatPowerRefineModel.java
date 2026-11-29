@@ -600,7 +600,9 @@ public final class CombatPowerRefineModel {
     var b = baseAttack(stats);
     if (b == null) reason = "공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.";
     else if (baseAttackPct == null) reason = "기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.";
-    BigDecimal f = BigDecimal.ZERO;
+    var armGuardFlat = armGuardFlat(loadout);
+    if (armGuardFlat.reason() != null && reason == null) reason = armGuardFlat.reason();
+    var f = armGuardFlat.reason() == null ? armGuardFlat.value() : BigDecimal.ZERO;
     BigDecimal flatWeapon = null;
     BigDecimal weaponPct = BigDecimal.ZERO;
     BigDecimal accessoryFlat = BigDecimal.ZERO;
@@ -608,9 +610,6 @@ public final class CombatPowerRefineModel {
       if (item == null || item.detail() == null) continue;
       if ("무기".equals(item.type())) flatWeapon = flat(item.detail(), FLAT_WEAPON_ATTACK);
       if (ARM_GUARD.equals(item.type())) {
-        var armGuardBase = flat(item.detail(), FLAT_BASE_ATTACK);
-        if (armGuardBase == null && reason == null) reason = "팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.";
-        if (armGuardBase != null) f = armGuardBase;
         var armGuardWeapon = flat(item.detail(), FLAT_WEAPON_ATTACK);
         if (armGuardWeapon != null) accessoryFlat = accessoryFlat.add(armGuardWeapon);
       }
@@ -746,18 +745,9 @@ public final class CombatPowerRefineModel {
     if (b == null) return avatarUnsupported("공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.");
     if (baseAttackPct == null)
       return avatarUnsupported("기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.");
-    // F는 팔 보호구 기본 공격력 +N. 팔 보호구가 없거나, 툴팁을 읽었는데 기본 공격력 +N 줄이 없으면 0이다. 툴팁(상세)이 없거나, '기본 공격력 +'로
-    // 시작하는 고정값 줄을 숫자로 읽지 못하거나, 팔 보호구가 둘이면 계산하지 않는다(F = 0으로 보지 않음, 코드 리뷰 #1169 P2, PM 총괄 21:21).
-    BigDecimal f = null;
-    boolean guardSeen = false;
-    for (var item : loadout.equipment()) {
-      if (item == null || !ARM_GUARD.equals(item.type())) continue;
-      if (guardSeen || item.detail() == null || !armGuardFlatReadable(item.detail()))
-        return avatarUnsupported("팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.");
-      guardSeen = true;
-      f = flat(item.detail(), FLAT_BASE_ATTACK);
-    }
-    if (f == null) f = BigDecimal.ZERO;
+    var armGuardFlat = armGuardFlat(loadout);
+    if (armGuardFlat.reason() != null) return avatarUnsupported(armGuardFlat.reason());
+    var f = armGuardFlat.value();
     var avatarStat = avatarStat(c, loadout.avatars());
     if (avatarStat.reason() != null) return avatarUnsupported(avatarStat.reason());
     // 아바타 등급 편집 안에서는 적용 중인 아바타 %를 툴팁에서만 읽는다. 등급 이름으로 채우지 않는다(영웅 한벌 2.00%처럼 이름이 틀릴 수 있음, 계산
@@ -775,20 +765,39 @@ public final class CombatPowerRefineModel {
     return new AvatarModel(r, f, BigDecimal.ONE.add(c.petStatPct()).add(avatarStat.sum()), null);
   }
 
+  /** 팔 보호구 기본 공격력 +N(F)과 읽지 못한 이유(있으면 value는 null). */
+  public record ArmGuardFlat(BigDecimal value, String reason) {}
+
+  static final String ARM_GUARD_FLAT_UNREADABLE = "팔 보호구의 기본 공격력(+N)을 읽지 못해 계산하지 않았습니다.";
+
   private static final String BASE_ATTACK_PREFIX = "기본 공격력 +";
 
-  /** '기본 공격력 +'로 시작하는 고정값 줄(끝이 %가 아님)이 모두 숫자로 읽히는지. 그런 줄이 없으면 true(F = 0). */
-  private static boolean armGuardFlatReadable(CharacterLoadout.EquipmentDetail detail) {
-    for (var group : detail.effects()) {
-      if (group == null) continue;
-      for (var line : group.lines()) {
-        if (line == null) continue;
-        var text = line.strip();
-        if (!text.startsWith(BASE_ATTACK_PREFIX) || text.endsWith("%")) continue;
-        if (!FLAT_BASE_ATTACK.matcher(text).matches()) return false;
+  /**
+   * 팔 보호구 기본 공격력 +N(F)을 읽는 한 곳(#1170, PM 총괄 21:58): 재련 모델과 아바타 등급 편집이 같이 쓴다. 팔 보호구가 없을 때만 F = 0이다.
+   * 팔 보호구 상세(툴팁)가 없거나, '기본 공격력 +'로 시작하는 고정값 줄(끝이 %가 아님)을 숫자로 읽지 못하거나, 그 줄이 없거나, 팔 보호구가 둘이면 읽지 못한
+   * 것으로 본다(0으로 보지 않음).
+   */
+  public static ArmGuardFlat armGuardFlat(CharacterLoadout loadout) {
+    BigDecimal value = null;
+    boolean seen = false;
+    for (var item : loadout.equipment()) {
+      if (item == null || !ARM_GUARD.equals(item.type())) continue;
+      if (seen || item.detail() == null) return new ArmGuardFlat(null, ARM_GUARD_FLAT_UNREADABLE);
+      seen = true;
+      for (var group : item.detail().effects()) {
+        if (group == null) continue;
+        for (var line : group.lines()) {
+          if (line == null) continue;
+          var text = line.strip();
+          if (!text.startsWith(BASE_ATTACK_PREFIX) || text.endsWith("%")) continue;
+          var matcher = FLAT_BASE_ATTACK.matcher(text);
+          if (!matcher.matches()) return new ArmGuardFlat(null, ARM_GUARD_FLAT_UNREADABLE);
+          if (value == null) value = new BigDecimal(matcher.group(1).replace(",", ""));
+        }
       }
+      if (value == null) return new ArmGuardFlat(null, ARM_GUARD_FLAT_UNREADABLE);
     }
-    return true;
+    return new ArmGuardFlat(seen ? value : BigDecimal.ZERO, null);
   }
 
   private static BigDecimal baseAttack(List<CharacterProfile.Stat> stats) {

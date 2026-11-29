@@ -214,7 +214,26 @@ public final class CombatPowerRefineModel {
         BigDecimal weaponPctDelta,
         BigDecimal mainStatDelta,
         ArmGuard armGuardTarget) {
+      return ratioFull(
+          targets, weaponFlatDelta, weaponPctDelta, mainStatDelta, armGuardTarget, null);
+    }
+
+    /**
+     * 위에 더해 아바타 주스탯 %가 바뀐 상태(AVATAR_GRADE, 계산 검증 아바타 등급 명세 2026-11-29 §2): mS가 nextStatMultiplier로
+     * 바뀌면 S' = (S/mS + Σ Δ주스탯) × mS'. 같은 요청의 방어구·팔 보호구·팔찌 주스탯 단계도 새 mS를 곱한다(순서와 상관없음). null이거나 지금
+     * mS와 같으면 지금 규칙(S' = S + Δ × mS) 그대로다.
+     */
+    public BigDecimal ratioFull(
+        Map<Integer, Target> targets,
+        BigDecimal weaponFlatDelta,
+        BigDecimal weaponPctDelta,
+        BigDecimal mainStatDelta,
+        ArmGuard armGuardTarget,
+        BigDecimal nextStatMultiplier) {
       if (unsupportedReason != null) return null;
+      boolean avatarMoved =
+          nextStatMultiplier != null && nextStatMultiplier.compareTo(statMultiplier) != 0;
+      if (avatarMoved && nextStatMultiplier.signum() <= 0) return null;
       var nextF = f;
       if (armGuardTarget != null) {
         if (armGuard == null) return null;
@@ -226,7 +245,11 @@ public final class CombatPowerRefineModel {
         mainStatDelta = mainStatDelta.add(BigDecimal.valueOf(to.mainStat() - from.mainStat()));
         nextF = BigDecimal.valueOf(to.baseAttack());
       }
-      var nextS = s.add(mainStatDelta.multiply(statMultiplier, MATH), MATH);
+      // 아바타가 바뀌면 S를 mS로 나눈 장비 주스탯 몫(Σ + 보정값)에서 다시 쌓는다. 안 바뀌면 지금과 같은 식(값이 바이트 단위로 같다).
+      var multiplier = avatarMoved ? nextStatMultiplier : statMultiplier;
+      var statBase = avatarMoved ? s.divide(statMultiplier, MATH) : null;
+      var statSteps = mainStatDelta;
+      var nextS = avatarMoved ? null : s.add(mainStatDelta.multiply(statMultiplier, MATH), MATH);
       var nextW = w.add(weaponFlatDelta.multiply(BigDecimal.ONE.add(weaponPct), MATH), MATH);
       // 연마 무공% 교체(#325): W = (고정 무기 공격력 합) × (1 + 무공%)라 무공%가 바뀌면 고정 합에 새 (1 + 무공%)를 곱한다.
       var nextWeaponPct = weaponPct.add(weaponPctDelta, MATH);
@@ -246,8 +269,10 @@ public final class CombatPowerRefineModel {
         var delta = to.subtract(from);
         if ("무기".equals(part.type()))
           nextW = nextW.add(delta.multiply(BigDecimal.ONE.add(nextWeaponPct), MATH), MATH);
+        else if (avatarMoved) statSteps = statSteps.add(delta, MATH);
         else nextS = nextS.add(delta.multiply(statMultiplier, MATH), MATH);
       }
+      if (avatarMoved) nextS = statBase.add(statSteps, MATH).multiply(multiplier, MATH);
       if (nextS.signum() <= 0 || nextW.signum() <= 0) return null;
       var scale = nextS.divide(s, MATH).multiply(nextW.divide(w, MATH), MATH).sqrt(MATH);
       return r.multiply(scale, MATH).add(nextF, MATH).divide(r.add(f, MATH), MATH);
@@ -293,6 +318,80 @@ public final class CombatPowerRefineModel {
       } else best.merge(avatar.type(), pct, BigDecimal::max);
     }
     return new AvatarStat(best.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add), reason);
+  }
+
+  /** 아바타 부위(주스탯 %가 붙는 네 부위, 공식 아바타 Type). */
+  public static final List<String> AVATAR_PARTS = List.of("무기 아바타", "머리 아바타", TOP, BOTTOM);
+
+  /**
+   * 부위 하나의 지금 주스탯 %(비율, {@link #avatarStat}과 같은 규칙). pct가 null이면 그 부위 아바타의 %를 읽지 못했다. overlay는 그
+   * 부위에 덧입기(효과 없음) 아바타만 있어 0%인 경우, onePiece는 한벌 아바타가 상의·하의를 함께 채운 경우(두 부위 모두 true).
+   */
+  public record AvatarPart(String type, BigDecimal pct, boolean overlay, boolean onePiece) {}
+
+  /**
+   * 아바타 부위 네 칸의 지금 주스탯 %(AVATAR_GRADE, 계산 검증 아바타 등급 명세 2026-11-29 §1). 합은 {@link #avatarStat}의 sum과
+   * 같다(읽지 못한 칸이 없을 때). 한벌 아바타와 따로 입은 하의(효과 있음)가 함께 있으면 bothBottoms=true다(하의 몫이 어느 쪽인지 모름).
+   */
+  public record AvatarParts(List<AvatarPart> parts, boolean bothBottoms) {
+    public AvatarParts {
+      parts = List.copyOf(parts);
+    }
+
+    public AvatarPart part(String type) {
+      for (var part : parts) if (part.type().equals(type)) return part;
+      return null;
+    }
+
+    public boolean onePiece() {
+      var top = part(TOP);
+      return top != null && top.onePiece();
+    }
+  }
+
+  public static AvatarParts avatarParts(Coefficients c, List<CharacterLoadout.Avatar> avatars) {
+    var best = new HashMap<String, BigDecimal>();
+    var applied = new java.util.HashSet<String>();
+    var overlaid = new java.util.HashSet<String>();
+    var unreadable = new java.util.HashSet<String>();
+    boolean onePiece = false;
+    boolean ownBottom = false;
+    for (var avatar : avatars) {
+      if (avatar == null || !c.avatarStatTypes().contains(avatar.type())) continue;
+      if (Boolean.TRUE.equals(avatar.effectsDisabled())) {
+        overlaid.add(avatar.type());
+        continue;
+      }
+      applied.add(avatar.type());
+      var table = avatar.grade() == null ? null : c.avatarStatPctByGrade().get(avatar.grade());
+      var pct = officialAvatarPct(avatar);
+      if (pct == null) pct = table;
+      if (pct == null) {
+        unreadable.add(avatar.type());
+        continue;
+      }
+      if (TOP.equals(avatar.type()) && table != null && pct.compareTo(table) > 0) {
+        onePiece = true;
+        var half = pct.divide(BigDecimal.TWO, MATH);
+        best.merge(TOP, half, BigDecimal::max);
+        best.merge(BOTTOM, half, BigDecimal::max);
+      } else {
+        if (BOTTOM.equals(avatar.type()) && pct.signum() > 0) ownBottom = true;
+        best.merge(avatar.type(), pct, BigDecimal::max);
+      }
+    }
+    var parts = new java.util.ArrayList<AvatarPart>();
+    for (var type : AVATAR_PARTS) {
+      boolean pair = onePiece && (TOP.equals(type) || BOTTOM.equals(type));
+      boolean covered = applied.contains(type) || (pair && BOTTOM.equals(type));
+      parts.add(
+          new AvatarPart(
+              type,
+              unreadable.contains(type) ? null : best.getOrDefault(type, BigDecimal.ZERO),
+              !covered && overlaid.contains(type),
+              pair));
+    }
+    return new AvatarParts(parts, onePiece && ownBottom);
   }
 
   /** 공식 아바타 툴팁의 "힘·민첩·지능 +n%"(비율). 줄이 없으면 null. */

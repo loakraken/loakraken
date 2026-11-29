@@ -814,6 +814,188 @@ class CombatPowerRefineModelTest {
         .isEqualByComparingTo("0.03");
   }
 
+  /**
+   * 아바타 등급 편집(계산 검증 명세 2026-11-29 §3, 사용자 게임 안 표본 11-12): 전설 상의를 벗으면 mS 1.09 → 1.07, B 195,973·F
+   * 3,690·q 8.45%에서 R = B/(1 + q) − F, 비 = (R·√(mS'/mS) + F)/(R + F) = 0.990971, 전투력 3,648.15 →
+   * 3,615.21(관측과 같음).
+   */
+  @Test
+  void 아바타_주스탯_배수가_바뀌면_사용자_표본과_같다() {
+    var f = new BigDecimal("3690");
+    var r =
+        new BigDecimal("195973")
+            .divide(new BigDecimal("1.0845"), java.math.MathContext.DECIMAL64)
+            .subtract(f);
+    var s = new BigDecimal("800000");
+    var model =
+        new CombatPowerRefineModel.Model(
+            r,
+            f,
+            s,
+            new BigDecimal("280000"),
+            BigDecimal.ZERO,
+            new BigDecimal("1.09"),
+            Map.of(),
+            Map.of(),
+            coefficients,
+            null,
+            null,
+            null);
+    var ratio =
+        model.ratioFull(
+            Map.of(),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            new BigDecimal("1.07"));
+    assertThat(ratio.setScale(6, RoundingMode.HALF_UP)).isEqualByComparingTo("0.990971");
+    var cp = new BigDecimal("3648.15");
+    assertThat(cp.multiply(ratio).setScale(2, RoundingMode.HALF_UP))
+        .isEqualByComparingTo("3615.21");
+    // mS가 그대로면 지금 식과 바이트 단위로 같다.
+    assertThat(
+            model.ratioFull(
+                Map.of(),
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                new BigDecimal("1000"),
+                null,
+                new BigDecimal("1.09")))
+        .isEqualTo(
+            model.ratioFull(
+                Map.of(), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"), null));
+  }
+
+  /**
+   * 팔 보호구가 없어 F = 0이고 등급이 섞인 캐릭터(무기·상의 전설 2%, 머리·하의 영웅 1%: mS 1.07). 전설 두 부위를 영웅으로 내리면 mS 1.05, 비 =
+   * √(1.05/1.07) 그대로(계산 검증 넓이 확인 11-29, F 항이 없음).
+   */
+  @Test
+  void 팔_보호구가_없고_등급이_섞이면_비는_mS_비율의_제곱근이다() {
+    var base = sampleLoadout();
+    var equipment = new ArrayList<>(base.equipment());
+    equipment.removeIf(item -> "완갑".equals(item.type()));
+    var avatars =
+        List.of(
+            avatar("무기 아바타", "전설", true, new BigDecimal("2")),
+            avatar("머리 아바타", "영웅", true, new BigDecimal("1")),
+            avatar("상의 아바타", "전설", true, new BigDecimal("2")),
+            avatar("하의 아바타", "영웅", true, new BigDecimal("1")));
+    var loadout =
+        new CharacterLoadout(
+            equipment, null, null, null, base.arkPassive(), null, List.of(), avatars, List.of());
+    var model =
+        CombatPowerRefineModel.of(coefficients, loadout, stats("211867"), new BigDecimal("4.50"));
+    assertThat(model.unsupportedReason()).isNull();
+    assertThat(model.f()).isEqualByComparingTo("0");
+    assertThat(model.statMultiplier()).isEqualByComparingTo("1.07");
+    var ratio =
+        model.ratioFull(
+            Map.of(),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            new BigDecimal("1.05"));
+    var math = java.math.MathContext.DECIMAL64;
+    var expected = new BigDecimal("1.05").divide(new BigDecimal("1.07"), math).sqrt(math);
+    assertThat(ratio.subtract(expected).abs()).isLessThan(new BigDecimal("1E-15"));
+  }
+
+  /** 같은 요청의 주스탯 단계(팔찌 등)와 함께 바꾸면 S' = (S/mS + Δ주스탯) × mS'(명세 §2, 순서와 상관없음). */
+  @Test
+  void 아바타와_주스탯_단계를_함께_바꾸면_새_mS로_다시_쌓는다() {
+    var model =
+        CombatPowerRefineModel.of(
+            coefficients, sampleLoadout(), stats("211867"), new BigDecimal("4.50"));
+    assertThat(model.statMultiplier()).isEqualByComparingTo("1.09");
+    var delta = new BigDecimal("15360");
+    var next = new BigDecimal("1.05");
+    var ratio = model.ratioFull(Map.of(), BigDecimal.ZERO, BigDecimal.ZERO, delta, null, next);
+    var math = java.math.MathContext.DECIMAL64;
+    var nextS = model.s().divide(model.statMultiplier(), math).add(delta).multiply(next, math);
+    var expected =
+        model
+            .r()
+            .multiply(nextS.divide(model.s(), math).sqrt(math), math)
+            .add(model.f(), math)
+            .divide(model.r().add(model.f(), math), math);
+    assertThat(ratio.subtract(expected).abs()).isLessThan(new BigDecimal("1E-12"));
+    // 투구 단계(+20 → +21, 주스탯 +3,081)도 같은 규칙: Δ에 장비 몫을 더한 값과 같다.
+    var helmet =
+        model.ratioFull(
+            Map.of(1, new CombatPowerRefineModel.Target(21, 0)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            next);
+    var helmetFlat =
+        model.ratioFull(
+            Map.of(), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("3081"), null, next);
+    assertThat(helmet.subtract(helmetFlat).abs()).isLessThan(new BigDecimal("1E-12"));
+  }
+
+  @Test
+  void 아바타_부위_네_칸은_지금_규칙의_합과_같고_한벌_덧입기_읽지_못함을_가른다() {
+    // 기준 표본(안쪽 전설·겉 영웅 네 부위): 부위마다 2%, 합 = avatarStat.
+    var base = sampleLoadout().avatars();
+    var parts = CombatPowerRefineModel.avatarParts(coefficients, base);
+    assertThat(parts.parts()).hasSize(4);
+    for (var part : parts.parts()) {
+      assertThat(part.pct()).as(part.type()).isEqualByComparingTo("0.02");
+      assertThat(part.overlay()).isFalse();
+      assertThat(part.onePiece()).isFalse();
+    }
+    assertThat(
+            parts.parts().stream()
+                .map(CombatPowerRefineModel.AvatarPart::pct)
+                .reduce(BigDecimal.ZERO, BigDecimal::add))
+        .isEqualByComparingTo(CombatPowerRefineModel.avatarStat(coefficients, base).sum());
+    // 영웅 한벌만: 상의·하의 1%씩, 둘 다 onePiece, 무기·머리는 아바타 없음(0%, 덧입기 아님).
+    var onePiece =
+        CombatPowerRefineModel.avatarParts(
+            coefficients, List.of(avatar("상의 아바타", "영웅", false, new BigDecimal("2"))));
+    assertThat(onePiece.onePiece()).isTrue();
+    assertThat(onePiece.bothBottoms()).isFalse();
+    assertThat(onePiece.part("상의 아바타").pct()).isEqualByComparingTo("0.01");
+    assertThat(onePiece.part("하의 아바타").pct()).isEqualByComparingTo("0.01");
+    assertThat(onePiece.part("하의 아바타").onePiece()).isTrue();
+    assertThat(onePiece.part("하의 아바타").overlay()).isFalse();
+    assertThat(onePiece.part("무기 아바타").pct()).isEqualByComparingTo("0");
+    assertThat(onePiece.part("무기 아바타").overlay()).isFalse();
+    // 한벌 + 따로 입은 하의(효과 있음): 하의 몫을 어느 쪽에서 오는지 모름.
+    assertThat(
+            CombatPowerRefineModel.avatarParts(
+                    coefficients,
+                    List.of(
+                        avatar("상의 아바타", "영웅", false, new BigDecimal("2")),
+                        avatar("하의 아바타", "전설", true, new BigDecimal("2"))))
+                .bothBottoms())
+        .isTrue();
+    // 덧입기만 있는 상의: 0%, overlay. 같은 칸에 효과 있는 아바타가 있으면 overlay 아님.
+    var overlay =
+        new CharacterLoadout.Avatar(
+            "상의 아바타", "영웅 상의 아바타", null, "영웅", false, false, List.of("민첩 +1.00%"), List.of(), true);
+    var only = CombatPowerRefineModel.avatarParts(coefficients, List.of(overlay));
+    assertThat(only.part("상의 아바타").pct()).isEqualByComparingTo("0");
+    assertThat(only.part("상의 아바타").overlay()).isTrue();
+    var covered =
+        CombatPowerRefineModel.avatarParts(
+            coefficients, List.of(overlay, avatar("상의 아바타", "전설", true, new BigDecimal("2"))));
+    assertThat(covered.part("상의 아바타").overlay()).isFalse();
+    assertThat(covered.part("상의 아바타").pct()).isEqualByComparingTo("0.02");
+    // % 줄도 등급 표도 없으면 그 칸만 읽지 못함(null).
+    var unknown =
+        CombatPowerRefineModel.avatarParts(
+            coefficients,
+            List.of(
+                new CharacterLoadout.Avatar("머리 아바타", "머리", null, "희귀", false, false, List.of())));
+    assertThat(unknown.part("머리 아바타").pct()).isNull();
+    assertThat(unknown.part("상의 아바타").pct()).isEqualByComparingTo("0");
+  }
+
   private static CharacterLoadout.Avatar avatar(
       String type, String grade, boolean inner, BigDecimal pct) {
     return new CharacterLoadout.Avatar(

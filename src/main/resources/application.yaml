@@ -238,6 +238,10 @@ combat-power-sim:
   gem-ranking:
     enabled: ${GEM_RANKING_ENABLED:false}
     max-concurrent: ${GEM_RANKING_MAX_CONCURRENT:2}
+  # 아바타 등급 편집(AVATAR_GRADE): 기본 끔. 꺼져 있으면 options의 avatarParts·avatarTargetGrades와 검색 응답 avatarGrades는 빈 목록이고
+  # AVATAR_GRADE 줄은 UNSUPPORTED(400 아님). 웹 계약 동기화 뒤 켠다.
+  avatar-grade:
+    enabled: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:false}
 
 # 스펙업 가이드(#315): 꺼져 있으면 SPEC_UP_DISABLED(404). 시뮬레이터 계산식 검증 뒤 켠다.
 spec-up:

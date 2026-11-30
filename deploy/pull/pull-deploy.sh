@@ -43,8 +43,9 @@ notify() {
   local hook="${SECRETS_DIR}/slack_webhook_alerts"
   if [[ -n "$SECRETS_DIR" && -r "$hook" ]]; then
     # 알림 문구에는 개인정보(캐릭터명·IP)를 넣지 않는다.
-    curl -fsS -m 10 -X POST -H 'Content-Type: application/json' \
-      --data "$(printf '{"text":"%s"}' "${text//\"/\'}")" "$(cat "$hook")" >/dev/null || log "Slack 알림 실패"
+    # 웹훅 주소는 명령 인자가 아니라 표준 입력의 curl 설정으로 넘긴다(ps · /proc 명령줄에 보이지 않게). printf는 셸 내장.
+    printf 'url = "%s"\n' "$(<"$hook")" | curl -fsS -m 10 -K - -X POST -H 'Content-Type: application/json' \
+      --data "$(printf '{"text":"%s"}' "${text//\"/\'}")" >/dev/null || log "Slack 알림 실패"
   fi
   log "$1"
 }

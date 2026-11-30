@@ -336,7 +336,10 @@ public final class CombatPowerBraceletModel {
     var total = BigDecimal.ZERO;
     int found = 0;
     for (var stat : stats) {
-      if (stat == null || !c.combatStats().contains(stat.type()) || stat.value() == null) continue;
+      if (stat == null
+          || stat.type() == null
+          || !c.combatStats().contains(stat.type())
+          || stat.value() == null) continue;
       try {
         total = total.add(new BigDecimal(stat.value().replace(",", "").strip()));
         found++;

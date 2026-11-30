@@ -96,6 +96,19 @@ public final class KrakenScoreInputMapper {
    */
   public static final String UNPARSED_VAMBRACE_COUNT = "armory.equipment.vambrace.count";
 
+  /**
+   * 읽지 못한 칸 값: 공식 글의 정수가 int·long을 넘음(#1179). 그 칸은 null이 되고 엔진은 0으로 읽으므로 크라켄 점수·딜러 전투력을 내지 않는다(코드
+   * 리뷰 #1181 P1: 낮은 점수를 OK로 내지 않음).
+   */
+  public static final String UNPARSED_NUMBER_OVERFLOW = "number.overflow";
+
+  /** 읽지 못한 칸 값: Type이 없는 장비(#1179). 어느 칸인지 몰라 합에서 빠지므로 점수를 내지 않는다(코드 리뷰 #1181 P1). */
+  public static final String UNPARSED_EQUIPMENT_TYPE = "armory.equipment.type";
+
+  /** from() 한 번 안에서 정수 넘침이 있었는지(intNode·longNode가 표시, unparsed가 읽음). */
+  private static final ThreadLocal<boolean[]> OVERFLOW =
+      ThreadLocal.withInitial(() -> new boolean[1]);
+
   /** 공식 원문의 직업·아크 패시브 효과 설명으로 딜러·서포터 판정(CharacterPosition과 같은 규칙). 근거가 없으면 role null. */
   public static CharacterPosition position(JsonNode raw, String className) {
     var descriptions = new ArrayList<String>();
@@ -133,6 +146,15 @@ public final class KrakenScoreInputMapper {
 
   /** 공식 armories 응답 본문(JSON 트리) → 엔진 입력. */
   public static ObjectNode from(JsonNode raw) {
+    OVERFLOW.get()[0] = false;
+    try {
+      return build(raw);
+    } finally {
+      OVERFLOW.remove();
+    }
+  }
+
+  private static ObjectNode build(JsonNode raw) {
     var out = F.objectNode();
     var armory = armory(raw);
     var secondClass = text(raw.path("ArkPassive").path("Title"));
@@ -191,6 +213,12 @@ public final class KrakenScoreInputMapper {
     for (var item : raw.path("ArmoryEquipment"))
       if ("완갑".equals(item.path("Type").asString(""))) vambraces++;
     if (vambraces > 1) result.add(UNPARSED_VAMBRACE_COUNT);
+    for (var item : raw.path("ArmoryEquipment"))
+      if (item.path("Type").asString("").isBlank()) {
+        result.add(UNPARSED_EQUIPMENT_TYPE);
+        break;
+      }
+    if (OVERFLOW.get()[0]) result.add(UNPARSED_NUMBER_OVERFLOW);
     for (var p : raw.path("ArkPassive").path("Points")) {
       var key = ARK_PASSIVE.get(p.path("Name").asString(""));
       if (key == null) continue;
@@ -245,6 +273,26 @@ public final class KrakenScoreInputMapper {
     return number((value == null ? 0 : value) - (bracelet == null ? 0 : bracelet));
   }
 
+  /** 공식 글의 정수 칸. int를 넘으면 읽지 못한 값(null, 500이 아님, #1179). */
+  private static JsonNode intNode(String digits) {
+    try {
+      return number(Integer.parseInt(digits));
+    } catch (NumberFormatException exception) {
+      OVERFLOW.get()[0] = true;
+      return F.nullNode();
+    }
+  }
+
+  /** 공식 글의 긴 정수 칸. long을 넘으면 읽지 못한 값(null, #1179). */
+  private static JsonNode longNode(String digits) {
+    try {
+      return number(Long.parseLong(digits));
+    } catch (NumberFormatException exception) {
+      OVERFLOW.get()[0] = true;
+      return F.nullNode();
+    }
+  }
+
   private static ObjectNode arkPassive(JsonNode raw) {
     var out = F.objectNode();
     for (var p : raw.path("ArkPassive").path("Points")) {
@@ -255,8 +303,8 @@ public final class KrakenScoreInputMapper {
       boolean found = m.find();
       var group = out.putObject(key);
       group.set("points", p.path("Value").isMissingNode() ? F.nullNode() : p.get("Value"));
-      group.set("karmaRank", found ? number(Integer.parseInt(m.group(1))) : F.nullNode());
-      group.set("karmalevel", found ? number(Integer.parseInt(m.group(2))) : F.nullNode());
+      group.set("karmaRank", found ? intNode(m.group(1)) : F.nullNode());
+      group.set("karmalevel", found ? intNode(m.group(2)) : F.nullNode());
       group.putArray("nodes");
     }
     for (var e : raw.path("ArkPassive").path("Effects")) {
@@ -266,8 +314,8 @@ public final class KrakenScoreInputMapper {
       if (!m.find()) continue;
       var node = ((ArrayNode) out.get(key).get("nodes")).addObject();
       node.put("name", m.group(2));
-      node.set("level", number(Integer.parseInt(m.group(3))));
-      node.set("tier", number(Integer.parseInt(m.group(1))));
+      node.set("level", intNode(m.group(3)));
+      node.set("tier", intNode(m.group(1)));
     }
     return out;
   }
@@ -300,15 +348,13 @@ public final class KrakenScoreInputMapper {
             text.append(strip(write(e.path("value")))).append('\n');
         var gem = gems.addObject();
         var point = GEM_POINT.matcher(text);
-        gem.set(
-            "orderChaosPoint",
-            point.find() ? number(Integer.parseInt(point.group(1))) : F.nullNode());
+        gem.set("orderChaosPoint", point.find() ? intNode(point.group(1)) : F.nullNode());
         var effects = gem.putArray("effects");
         var m = GEM_EFFECT.matcher(text);
         while (m.find()) {
           var effect = effects.addObject();
           effect.put("name", m.group(1));
-          effect.set("level", number(Integer.parseInt(m.group(2))));
+          effect.set("level", intNode(m.group(2)));
         }
       }
       cores.add(core);
@@ -398,7 +444,7 @@ public final class KrakenScoreInputMapper {
         var bangle = accessory.putObject("bangle");
         bangle.set("grade", copy(item.path("Grade")));
         var tier = TIER.matcher(strip(itemTitle(tooltip).path("leftStr2").asString("")));
-        bangle.set("tier", tier.find() ? number(Integer.parseInt(tier.group(1))) : F.nullNode());
+        bangle.set("tier", tier.find() ? intNode(tier.group(1)) : F.nullNode());
         var option = bangle.putArray("option");
         // 옵션 하나가 여러 줄일 수 있어 줄이 아니라 옵션 앞 아이콘으로 자른다.
         var html = part(tooltip, "팔찌 효과");
@@ -424,9 +470,7 @@ public final class KrakenScoreInputMapper {
         var m = ORB.matcher(strip(write(tooltip)));
         var orb = out.putObject("orb");
         orb.set("name", copy(item.path("Name")));
-        orb.set(
-            "trinity",
-            m.find() ? number(Long.parseLong(m.group(1).replace(",", ""))) : F.nullNode());
+        orb.set("trinity", m.find() ? longNode(m.group(1).replace(",", "")) : F.nullNode());
       }
     }
     return out;
@@ -542,7 +586,7 @@ public final class KrakenScoreInputMapper {
   private static JsonNode mainStat(String html) {
     for (var line : lines(html, false)) {
       var m = MAIN_STAT.matcher(line.replace(",", ""));
-      if (m.find()) return number(Long.parseLong(m.group(2)));
+      if (m.find()) return longNode(m.group(2));
     }
     return F.nullNode();
   }

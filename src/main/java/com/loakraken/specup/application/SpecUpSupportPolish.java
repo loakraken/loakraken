@@ -116,7 +116,9 @@ final class SpecUpSupportPolish {
     int ring = 0;
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !SpecUpScoreCandidates.MAIN_OPTIONS.containsKey(item.type())) continue;
+      if (item == null
+          || item.type() == null
+          || !SpecUpScoreCandidates.MAIN_OPTIONS.containsKey(item.type())) continue;
       var slot =
           switch (item.type()) {
             case "목걸이" -> "necklace";

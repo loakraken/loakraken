@@ -249,7 +249,10 @@ public class CharacterCardService {
     if (loadout.equipment().isEmpty()) return null;
     var lines = new java.util.ArrayList<CharacterCardPort.PolishLine>();
     for (var item : loadout.equipment()) {
-      if (item == null || !ACCESSORY_SLOTS.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !ACCESSORY_SLOTS.contains(item.type())
+          || item.detail() == null) continue;
       var detail = item.detail();
       if (detail.polishEffects() == null) continue;
       var itemLevel = detail.itemLevel() != null ? detail.itemLevel() : tradeItemLevel(detail);

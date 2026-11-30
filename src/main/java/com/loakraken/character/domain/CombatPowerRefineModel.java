@@ -332,7 +332,16 @@ public final class CombatPowerRefineModel {
     var best = new java.util.HashMap<String, BigDecimal>();
     String reason = null;
     for (var avatar : avatars) {
-      if (avatar == null || !c.avatarStatTypes().contains(avatar.type())) continue;
+      if (avatar == null) continue;
+      // Type을 읽지 못한 아바타에 힘·민첩·지능 %가 있으면 어느 부위인지 몰라 mS를 정할 수 없다(건너뛰면 mS가 낮게 계산됨, #1179).
+      if (avatar.type() == null) {
+        // 덧입기(효과 없음) 아바타는 어차피 0이라 막지 않는다.
+        if (officialAvatarPct(avatar) != null
+            && !Boolean.TRUE.equals(avatar.effectsDisabled())
+            && reason == null) reason = AVATAR_TYPE_UNREADABLE;
+        continue;
+      }
+      if (!c.avatarStatTypes().contains(avatar.type())) continue;
       if (Boolean.TRUE.equals(avatar.effectsDisabled())) continue;
       var table = avatar.grade() == null ? null : c.avatarStatPctByGrade().get(avatar.grade());
       var pct = officialAvatarPct(avatar);
@@ -387,8 +396,16 @@ public final class CombatPowerRefineModel {
     var unreadable = new java.util.HashSet<String>();
     boolean onePiece = false;
     boolean ownBottom = false;
+    // 힘·민첩·지능 %가 있는(덧입기 아닌) 아바타의 Type이 없으면 어느 부위인지 몰라 네 부위 모두 읽지 못함(UNKNOWN, 코드 리뷰 #1181 P2).
+    boolean typeUnknownStat = false;
     for (var avatar : avatars) {
-      if (avatar == null || !c.avatarStatTypes().contains(avatar.type())) continue;
+      if (avatar == null) continue;
+      if (avatar.type() == null) {
+        if (officialAvatarPct(avatar) != null && !Boolean.TRUE.equals(avatar.effectsDisabled()))
+          typeUnknownStat = true;
+        continue;
+      }
+      if (!c.avatarStatTypes().contains(avatar.type())) continue;
       if (Boolean.TRUE.equals(avatar.effectsDisabled())) {
         overlaid.add(avatar.type());
         continue;
@@ -423,7 +440,9 @@ public final class CombatPowerRefineModel {
       parts.add(
           new AvatarPart(
               type,
-              unreadable.contains(type) ? null : best.getOrDefault(type, BigDecimal.ZERO),
+              typeUnknownStat || unreadable.contains(type)
+                  ? null
+                  : best.getOrDefault(type, BigDecimal.ZERO),
               !covered && overlaid.contains(type),
               pair));
     }
@@ -530,8 +549,10 @@ public final class CombatPowerRefineModel {
   public static MainStatSum mainStatSum(CharacterLoadout loadout) {
     String statName = null;
     for (var item : loadout.equipment()) {
-      if (item == null || !ARMOR_STAT_PARTS.contains(item.type()) || item.detail() == null)
-        continue;
+      if (item == null
+          || item.type() == null
+          || !ARMOR_STAT_PARTS.contains(item.type())
+          || item.detail() == null) continue;
       var line = mainStatLine(item.detail(), null);
       if (line != null) {
         statName = line.group(1);
@@ -540,7 +561,7 @@ public final class CombatPowerRefineModel {
     }
     var sum = BigDecimal.ZERO;
     for (var item : loadout.equipment()) {
-      if (item == null || !MAIN_STAT_PARTS.contains(item.type())) continue;
+      if (item == null || item.type() == null || !MAIN_STAT_PARTS.contains(item.type())) continue;
       var line = item.detail() == null ? null : mainStatLine(item.detail(), statName);
       if (line == null)
         return new MainStatSum(null, "장비(" + item.type() + ")의 힘·민첩·지능을 읽지 못해 계산하지 않았습니다.");
@@ -574,7 +595,10 @@ public final class CombatPowerRefineModel {
     var partReasons = new HashMap<Integer, String>();
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !PARTS.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !PARTS.contains(item.type())
+          || item.detail() == null) continue;
       var level = item.detail().refineLevel();
       int advanced =
           item.detail().advancedRefineLevel() == null ? 0 : item.detail().advancedRefineLevel();
@@ -600,6 +624,8 @@ public final class CombatPowerRefineModel {
     var b = baseAttack(stats);
     if (b == null) reason = "공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.";
     else if (baseAttackPct == null) reason = "기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.";
+    var equipmentType = equipmentTypeReason(loadout);
+    if (equipmentType != null && reason == null) reason = equipmentType;
     var armGuardFlat = armGuardFlat(loadout);
     if (armGuardFlat.reason() != null && reason == null) reason = armGuardFlat.reason();
     var f = armGuardFlat.reason() == null ? armGuardFlat.value() : BigDecimal.ZERO;
@@ -651,7 +677,7 @@ public final class CombatPowerRefineModel {
         armGuardReason = "전율 팔 보호구만 계산합니다.";
       else if (row == null || !row.confirmed())
         armGuardReason = "지금 팔 보호구 단계의 수치를 아직 확인하지 않아 계산하지 않았습니다.";
-      else if (c.armGuardGradePct().get(item.grade()) == null)
+      else if (item.grade() == null || c.armGuardGradePct().get(item.grade()) == null)
         armGuardReason = "지금 팔 보호구 등급(" + item.grade() + ")의 효과는 아직 확인하지 않아 계산하지 않았습니다.";
       else if (BigDecimal.valueOf(row.baseAttack()).compareTo(f) != 0)
         armGuardReason = "지금 팔 보호구 수치가 단계표와 달라 계산하지 않았습니다.";
@@ -745,6 +771,8 @@ public final class CombatPowerRefineModel {
     if (b == null) return avatarUnsupported("공식 기본 공격력(공격력 Tooltip)을 읽지 못해 계산하지 않았습니다.");
     if (baseAttackPct == null)
       return avatarUnsupported("기본 공격력 % 합(보석·스톤·팔 보호구)을 확정하지 못해 재련 변화는 계산하지 않았습니다.");
+    var equipmentType = equipmentTypeReason(loadout);
+    if (equipmentType != null) return avatarUnsupported(equipmentType);
     var armGuardFlat = armGuardFlat(loadout);
     if (armGuardFlat.reason() != null) return avatarUnsupported(armGuardFlat.reason());
     var f = armGuardFlat.value();
@@ -763,6 +791,20 @@ public final class CombatPowerRefineModel {
             .subtract(f, MATH);
     if (r.signum() <= 0) return avatarUnsupported("기본 공격력 분해 값이 맞지 않아 계산하지 않았습니다.");
     return new AvatarModel(r, f, BigDecimal.ONE.add(c.petStatPct()).add(avatarStat.sum()), null);
+  }
+
+  static final String AVATAR_TYPE_UNREADABLE = "아바타 종류(Type)를 읽지 못해 계산하지 않았습니다.";
+
+  static final String EQUIPMENT_TYPE_UNREADABLE = "장비 종류(Type)를 읽지 못해 계산하지 않았습니다.";
+
+  /**
+   * Type을 읽지 못한 장비가 있으면 그 장비가 주스탯·무기 공격력·팔 보호구 F 가운데 무엇인지 몰라 전투력 모델을 계산하지 않는다(건너뛰면 S·W·F가 낮게 계산됨,
+   * #1179). 없으면 null.
+   */
+  static String equipmentTypeReason(CharacterLoadout loadout) {
+    for (var item : loadout.equipment())
+      if (item != null && item.type() == null) return EQUIPMENT_TYPE_UNREADABLE;
+    return null;
   }
 
   /** 팔 보호구 기본 공격력 +N(F)과 읽지 못한 이유(있으면 value는 null). */

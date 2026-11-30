@@ -262,6 +262,151 @@ class SimulateAvatarGradeIntegrationTest {
     assertThat(guardRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
   }
 
+  /**
+   * 공식 원문 모양 그대로 Type이 빠진 아바타·장비와 int를 넘는 숫자(#1179, 보안 v0.3.17 감사): 검색은 500이 아니라 200이다. Type 없는
+   * 아바타는 칸이 없는 것으로 건너뛰고(나머지 부위는 그대로 읽음), 아바타 등급 편집은 그대로 계산한다.
+   */
+  @Test
+  void Type이_없는_아바타와_장비나_int를_넘는_숫자도_검색은_200이다() throws Exception {
+    var avatarRaw =
+        raw(
+            avatars -> {
+              for (var avatar : avatars)
+                if ("얼굴1 아바타".equals(avatar.path("Type").asString())) {
+                  ((ObjectNode) avatar).remove("Type");
+                  break;
+                }
+            });
+    var body = search(avatarRaw);
+    assertThat(mapper.readTree(body).at("/data/avatarGrades").size()).as(body).isEqualTo(4);
+    assertThat(mapper.readTree(body).at("/data/avatarGrades/0/grade").asString())
+        .isEqualTo("LEGENDARY");
+    assertThat(row(simulate("[" + avatar("ALL", "HERO") + "]")).path("status").asString())
+        .isEqualTo("OK");
+    var equipmentRaw = raw(avatars -> {});
+    for (var item : equipmentRaw.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString())) {
+        ((ObjectNode) item).remove("Type");
+        break;
+      }
+    search(equipmentRaw);
+    // Type 없는 장비는 무엇인지 몰라 건너뛰면 주스탯·F가 낮게 계산되므로 전투력 모델은 계산하지 않는다(값을 지어내지 않음).
+    var equipmentRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
+    assertThat(equipmentRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(equipmentRow.path("basis").asString()).contains("장비 종류");
+    // 힘·민첩·지능 %가 있는 아바타의 Type이 없으면 어느 부위인지 몰라 계산하지 않는다(얼굴 아바타처럼 %가 없으면 위처럼 건너뜀).
+    var statAvatarRaw =
+        raw(
+            avatars -> {
+              for (var avatar : avatars)
+                if (TOP.equals(avatar.path("Type").asString())
+                    && avatar.path("IsInner").asBoolean()) {
+                  ((ObjectNode) avatar).remove("Type");
+                  break;
+                }
+            });
+    var statAvatarBody = mapper.readTree(search(statAvatarRaw));
+    // 지금 상태도 어느 부위인지 모르므로 NONE이 아니라 UNKNOWN(코드 리뷰 #1181 P2).
+    for (var row : statAvatarBody.at("/data/avatarGrades"))
+      assertThat(row.path("grade").asString()).as(row.toString()).isEqualTo("UNKNOWN");
+    // 반지 Grade가 없어도(장신구 기본 스탯 칸) 검색은 200(코드 리뷰 #1181 P2).
+    var gradeRaw = raw(avatars -> {});
+    for (var item : gradeRaw.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString())) {
+        ((ObjectNode) item).remove("Grade");
+        break;
+      }
+    search(gradeRaw);
+    search(statAvatarRaw);
+    var statAvatarRow = row(simulate("[" + avatar("WEAPON", "HERO") + "]"));
+    assertThat(statAvatarRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(statAvatarRow.path("basis").asString()).contains("아바타 종류");
+    // 점수 입력(크라켄 매퍼)도 Type 없는 장비면 점수를 내지 않는다: 팔찌 실 효율 OK → UNSUPPORTED(코드 리뷰 #1181 P1, 기준 원문은 OK).
+    var baseline = mapper.readTree(search(raw(avatars -> {})));
+    assertThat(baseline.at("/data/braceletEfficiency/real/status").asString())
+        .as(baseline.at("/data/braceletEfficiency/real").toString())
+        .isEqualTo("OK");
+    var equipmentBody = mapper.readTree(search(equipmentRaw));
+    assertThat(equipmentBody.at("/data/braceletEfficiency/real/status").asString())
+        .isEqualTo("UNSUPPORTED");
+    var karmaRaw = raw(avatars -> {});
+    for (var point : karmaRaw.path("ArkPassive").path("Points"))
+      if ("깨달음".equals(point.path("Name").asString()))
+        ((ObjectNode) point).put("Description", "6랭크 99999999999레벨");
+    // 넘친 숫자는 0으로 들어가 낮은 점수가 되므로 점수를 내지 않는다(검색은 200).
+    var karmaBody = mapper.readTree(search(karmaRaw));
+    assertThat(karmaBody.at("/data/braceletEfficiency/real/status").asString())
+        .isEqualTo("UNSUPPORTED");
+  }
+
+  /**
+   * 점수 입력의 정수 칸이 넘치면 그 칸은 읽지 못한 것(0이 아님)이라 점수를 내지 않는다: 칸마다 실제 원문(l01)의 숫자 한 개만 바꿔 실제 검색으로 확인한다(코드
+   * 리뷰 #1181 P1, PM 총괄 11-30). 기준은 팔찌 실 효율 OK, 바꾸면 UNSUPPORTED이고 검색은 200.
+   */
+  @Test
+  void 점수_입력의_정수가_넘치면_칸마다_점수를_내지_않는다() throws Exception {
+    var baseline = mapper.readTree(search(raw(avatars -> {})));
+    assertThat(baseline.at("/data/braceletEfficiency/real/status").asString()).isEqualTo("OK");
+    var cases = new java.util.LinkedHashMap<String, Consumer<JsonNode>>();
+    cases.put(
+        "방어구 주스탯",
+        raw ->
+            replaceInTooltip(
+                raw.path("ArmoryEquipment"), "투구", "민첩 +120150", "민첩 +99999999999999999999"));
+    cases.put(
+        "팔찌 티어",
+        raw -> replaceInTooltip(raw.path("ArmoryEquipment"), "팔찌", "티어 4", "티어 99999999999"));
+    cases.put(
+        "보주 낙원력",
+        raw ->
+            replaceInTooltip(
+                raw.path("ArmoryEquipment"), "보주", "낙원력 : 35647915", "낙원력 : 99999999999999999999"));
+    cases.put(
+        "아크 패시브 노드",
+        raw -> {
+          var effect = (ObjectNode) raw.path("ArkPassive").path("Effects").get(0);
+          var before = effect.path("Description").asString();
+          var after = before.replaceFirst("1티어", "99999999999티어");
+          assertThat(after).isNotEqualTo(before);
+          effect.put("Description", after);
+        });
+    cases.put(
+        "젬 옵션 레벨",
+        raw -> {
+          for (var slot : raw.path("ArkGrid").path("Slots"))
+            for (var gem : slot.path("Gems")) {
+              var before = gem.path("Tooltip").asString();
+              var after = before.replaceFirst("Lv\\.1</FONT>", "Lv.99999999999</FONT>");
+              if (!after.equals(before)) {
+                ((ObjectNode) gem).put("Tooltip", after);
+                return;
+              }
+            }
+          throw new AssertionError("젬 레벨 토큰 없음");
+        });
+    for (var entry : cases.entrySet()) {
+      var raw = raw(avatars -> {});
+      entry.getValue().accept(raw);
+      var body = mapper.readTree(search(raw));
+      assertThat(body.at("/data/braceletEfficiency/real/status").asString())
+          .as(entry.getKey())
+          .isEqualTo("UNSUPPORTED");
+    }
+  }
+
+  /** type 장비 툴팁의 before를 after로(한 곳 이상 바뀌어야 함). */
+  private static void replaceInTooltip(
+      JsonNode equipment, String type, String before, String after) {
+    for (var item : equipment)
+      if (type.equals(item.path("Type").asString())) {
+        var tooltip = item.path("Tooltip").asString();
+        assertThat(tooltip).as(type + " " + before).contains(before);
+        ((ObjectNode) item).put("Tooltip", tooltip.replace(before, after));
+        return;
+      }
+    throw new AssertionError(type + " 없음");
+  }
+
   @Test
   void 아바타_퍼센트를_읽지_못하면_계산하지_않는다() throws Exception {
     // 등급 글자도 없는 상의 아바타의 % 줄을 지우면 지금 %를 알 수 없다(추정 금지).

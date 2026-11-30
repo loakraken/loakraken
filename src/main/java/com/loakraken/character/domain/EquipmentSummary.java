@@ -172,7 +172,7 @@ public record EquipmentSummary(
     Integer base = null;
     for (var line : stat.tooltip()) {
       var matcher = BASE_ATTACK.matcher(line);
-      if (matcher.find()) base = Integer.valueOf(matcher.group(1));
+      if (matcher.find()) base = parseInt(matcher.group(1));
     }
     return new Attack(integer(stat.value()), base);
   }
@@ -200,8 +200,8 @@ public record EquipmentSummary(
       if (point.description() != null) {
         var karma = KARMA.matcher(point.description());
         if (karma.find()) {
-          ranks[index] = Integer.valueOf(karma.group(1));
-          levels[index] = Integer.valueOf(karma.group(2));
+          ranks[index] = parseInt(karma.group(1));
+          levels[index] = parseInt(karma.group(2));
         }
       }
     }
@@ -209,13 +209,12 @@ public record EquipmentSummary(
     for (var effect : passive.effects()) {
       if (effect == null || effect.description() == null) continue;
       var matcher = NODE.matcher(effect.description().strip());
-      if (matcher.find())
-        nodes.add(
-            new Node(
-                matcher.group(1),
-                Integer.valueOf(matcher.group(2)),
-                matcher.group(3),
-                Integer.valueOf(matcher.group(4))));
+      if (!matcher.find()) continue;
+      var tier = parseInt(matcher.group(2));
+      var level = parseInt(matcher.group(4));
+      // 숫자가 int를 넘으면 그 노드는 읽지 못한 것(#1179).
+      if (tier == null || level == null) continue;
+      nodes.add(new Node(matcher.group(1), tier, matcher.group(3), level));
     }
     nodes.sort(
         Comparator.comparing(Node::tree)
@@ -303,7 +302,7 @@ public record EquipmentSummary(
       if (addDamage == null) addDamage = decimal(ADD_DAMAGE, line);
       if (weaponAttack == null) {
         var value = match(WEAPON_ATTACK, line);
-        if (value != null) weaponAttack = Integer.valueOf(value);
+        if (value != null) weaponAttack = parseInt(value);
       }
     }
     return new Weapon(
@@ -317,7 +316,7 @@ public record EquipmentSummary(
     for (var line : lines(weapon.detail())) {
       var value = match(ELLA, line);
       if (value != null) {
-        ella = Integer.valueOf(value);
+        ella = parseInt(value);
         break;
       }
     }
@@ -327,7 +326,7 @@ public record EquipmentSummary(
   private static List<Armor> armor(List<CharacterLoadout.Equipment> equipment) {
     var result = new ArrayList<Armor>();
     for (var item : equipment) {
-      if (item == null || !ARMOR.contains(item.type())) continue;
+      if (item == null || item.type() == null || !ARMOR.contains(item.type())) continue;
       var detail = item.detail();
       result.add(
           new Armor(
@@ -343,7 +342,7 @@ public record EquipmentSummary(
   private static List<Accessory> accessories(List<CharacterLoadout.Equipment> equipment) {
     var result = new ArrayList<Accessory>();
     for (var item : equipment) {
-      if (item == null || !ACCESSORY.contains(item.type())) continue;
+      if (item == null || item.type() == null || !ACCESSORY.contains(item.type())) continue;
       var detail = item.detail();
       var lines =
           detail == null
@@ -399,7 +398,14 @@ public record EquipmentSummary(
     if (detail == null) return null;
     for (var line : lines(detail)) {
       var value = match(ORB, line);
-      if (value != null) return Long.valueOf(value.replace(",", ""));
+      if (value != null) {
+        // long을 넘으면 읽지 못한 값(null, 500이 아님, #1179).
+        try {
+          return Long.valueOf(value.replace(",", ""));
+        } catch (NumberFormatException exception) {
+          return null;
+        }
+      }
     }
     return null;
   }
@@ -453,14 +459,20 @@ public record EquipmentSummary(
         if (effect == null || effect.name() == null) continue;
         var matcher = CARD_SET.matcher(effect.name().strip());
         if (matcher.find()) {
-          int effectPieces = Integer.parseInt(matcher.group(2));
-          int effectAwakening = matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3));
-          if (effectPieces > pieces) {
-            set = matcher.group(1);
-            pieces = effectPieces;
-            awakening = effectAwakening;
-          } else if (effectPieces == pieces && Objects.equals(set, matcher.group(1)))
-            awakening = Math.max(awakening, effectAwakening);
+          var pieceValue = parseInt(matcher.group(2));
+          var awakeningValue =
+              matcher.group(3) == null ? Integer.valueOf(0) : parseInt(matcher.group(3));
+          // 숫자가 int를 넘으면 그 세트 수만 읽지 못한 것이고, 같은 줄의 속성 피해 %는 아래에서 그대로 더한다(#1179, 코드 리뷰 #1181 P2).
+          if (pieceValue != null && awakeningValue != null) {
+            int effectPieces = pieceValue;
+            int effectAwakening = awakeningValue;
+            if (effectPieces > pieces) {
+              set = matcher.group(1);
+              pieces = effectPieces;
+              awakening = effectAwakening;
+            } else if (effectPieces == pieces && Objects.equals(set, matcher.group(1)))
+              awakening = Math.max(awakening, effectAwakening);
+          }
         }
         if (effect.description() != null) {
           var value = decimal(ELEMENT, effect.description().strip());
@@ -526,7 +538,17 @@ public record EquipmentSummary(
   private static Integer integer(String value) {
     if (value == null) return null;
     var matcher = NUMBER.matcher(value.replace(",", ""));
-    return matcher.find() ? Integer.valueOf(matcher.group()) : null;
+    return matcher.find() ? parseInt(matcher.group()) : null;
+  }
+
+  /** 공식 글의 정수(숫자만). int를 넘으면 읽지 못한 값(null, 500이 아님, #1179). */
+  private static Integer parseInt(String digits) {
+    if (digits == null) return null;
+    try {
+      return Integer.valueOf(digits);
+    } catch (NumberFormatException exception) {
+      return null;
+    }
   }
 
   private static String match(Pattern pattern, String text) {

@@ -1753,8 +1753,10 @@ public class CombatPowerSimulationService {
             throw notFound("품질이 있는 장비 index " + change.index());
           yield quality(item, detail, change);
         }
-        if (!WEAPON_ARMOR.contains(item.type()) || detail == null || detail.refineLevel() == null)
-          throw notFound("재련 장비 index " + change.index());
+        if (item.type() == null
+            || !WEAPON_ARMOR.contains(item.type())
+            || detail == null
+            || detail.refineLevel() == null) throw notFound("재련 장비 index " + change.index());
         if (change.kind() == Kind.EQUIPMENT_REFINE) {
           range("refine", change.refine(), 10, 25);
           yield new Planned(
@@ -3107,7 +3109,7 @@ public class CombatPowerSimulationService {
       CharacterLoadout.Equipment item, CharacterLoadout.EquipmentDetail detail, Change change) {
     var from = str(detail.quality());
     var to = str(change.quality());
-    if (CombatPowerEquipmentModel.ARMOR.contains(item.type()))
+    if (item.type() != null && CombatPowerEquipmentModel.ARMOR.contains(item.type()))
       return new Planned(
           change, item.name(), from, to, new NeutralEffect(), ARMOR_QUALITY_BASIS, null);
     if (!"무기".equals(item.type())) return unsupported(change, item.name(), from, to);

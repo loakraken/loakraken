@@ -411,7 +411,7 @@ public class SpecUpKrakenScore {
     if (index == null || index < 0 || index >= loadout.equipment().size()) return false;
     var item = loadout.equipment().get(index);
     if (item == null || item.detail() == null || item.detail().refineLevel() == null) return false;
-    var key = PARTS.get(item.type());
+    var key = item.type() == null ? null : PARTS.get(item.type());
     var grade = SpecUpService.refineGrade(item.name());
     if (key == null || grade == null) return false;
     var family =

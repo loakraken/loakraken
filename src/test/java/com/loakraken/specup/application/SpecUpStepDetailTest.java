@@ -114,7 +114,13 @@ class SpecUpStepDetailTest {
                     "8레벨",
                     SpecUpCost.gem(335_003, null, true),
                     225_002L)));
-    var detail = stepTwo();
+    var detail = stepTwo(SpecUpGoalService.Pick.DELTA);
+    verify(goals)
+        .path(
+            anyString(),
+            org.mockito.ArgumentMatchers.eq(SpecUpGoalService.Pick.DELTA),
+            anyInt(),
+            any());
     assertThat(detail.candidate().cost().amount()).isEqualTo(225_002L);
     assertThat(detail.market()).hasSize(2);
     assertThat(detail.market().get(0).role()).isEqualTo("BUY");
@@ -156,6 +162,46 @@ class SpecUpStepDetailTest {
     assertThat(count("step_rows_dropped")).isZero();
   }
 
+  /** 두 읽기 사이에 캐릭터를 다시 불러왔지만 추천 순서를 한 번 다시 받으니 같은 장비면 줄을 만든다(코드 리뷰 #1208 P3). */
+  @Test
+  void 추천_순서를_다시_받아_장비가_같아지면_줄을_만든다() {
+    when(books.price("원한")).thenReturn(Optional.of(new RelicBookPriceService.Price(111_000, AT)));
+    var older = mock(CharacterResult.class, RETURNS_DEEP_STUBS);
+    when(older.fetchedAt()).thenReturn(LATER);
+    var same = mock(CharacterResult.class, RETURNS_DEEP_STUBS);
+    when(same.fetchedAt()).thenReturn(AT);
+    when(simulator.snapshot(anyString())).thenReturn(older, same);
+    var detail = stepTwo();
+    verify(goals, times(2)).path(anyString(), any(), anyInt(), any());
+    assertThat(detail.market()).hasSize(1);
+    assertThat(detail.market().getFirst().quantity()).isEqualTo(10);
+    assertThat(count("step_gear_changed")).isZero();
+  }
+
+  /**
+   * 거꾸로 시세(9레벨이 지금 8레벨보다 쌈): 전투력 우선의 9→10 단계 비용은 칸 누적 − 이미 낸 비용 = 600,000이지만 BUY 10 − SELL 9 =
+   * 610,000이라 같은 단계에 다른 합계를 보이지 않도록 줄을 비운다(계산 검증 #1208 판단). Δ·비용은 그대로다.
+   */
+  @Test
+  void 거꾸로_시세에서_줄_합계가_단계_비용과_다르면_줄을_비운다() {
+    when(auctions.cachedGems())
+        .thenReturn(List.of(cell(8, 400_000), cell(9, 390_000), cell(10, 1_000_000)));
+    when(goals.path(anyString(), any(), anyInt(), any()))
+        .thenReturn(
+            path(
+                gemStep(
+                    2,
+                    "GEM_LEVEL:0:10",
+                    "9레벨",
+                    "10레벨",
+                    SpecUpCost.gem(1_000_000, 400_000L, false),
+                    600_000L)));
+    var detail = stepTwo(SpecUpGoalService.Pick.DELTA);
+    assertThat(detail.candidate().cost().amount()).isEqualTo(600_000L);
+    assertThat(detail.market()).isNull();
+    assertThat(count("step_rows_dropped")).isEqualTo(1);
+  }
+
   @Test
   void 마지막_단계_뒤는_404다() {
     assertThatThrownBy(
@@ -166,7 +212,11 @@ class SpecUpStepDetailTest {
   }
 
   private SpecUpDetailService.Detail stepTwo() {
-    return details.stepDetail("캐릭터", SpecUpGoalService.Pick.EFFICIENCY, 30, Set.of(), 2);
+    return stepTwo(SpecUpGoalService.Pick.EFFICIENCY);
+  }
+
+  private SpecUpDetailService.Detail stepTwo(SpecUpGoalService.Pick pick) {
+    return details.stepDetail("캐릭터", pick, 30, Set.of(), 2);
   }
 
   private void snapshotAt(Instant at) {

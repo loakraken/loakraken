@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 public final class CombatPowerEquipmentModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-  private static final Pattern PERCENT = Pattern.compile("([\\d.]+)%");
+  private static final Pattern PERCENT = Pattern.compile("(\\d+(?:\\.\\d+)?)%");
   public static final String ADRENALINE = "아드레날린";
   public static final String ASSAULT_CAPTAIN = "돌격대장";
   public static final Set<String> ARMOR = Set.of("투구", "상의", "하의", "장갑", "어깨");

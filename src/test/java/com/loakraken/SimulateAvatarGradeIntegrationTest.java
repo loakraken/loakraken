@@ -220,6 +220,48 @@ class SimulateAvatarGradeIntegrationTest {
     assertThat(row.path("basis").asString()).contains("팔 보호구");
   }
 
+  /**
+   * 깨진 공식 툴팁 숫자(#1172, 보안 v0.3.17 조건 2): 적용 중인 상의 아바타 '+1.2.3%', 완갑 '기본 공격력 +,'는 검색이 500이 아니라
+   * 200이고, 아바타 등급 편집은 그 값을 읽지 못한 것으로 계산하지 않는다(UNSUPPORTED, 이유 문장).
+   */
+  @Test
+  void 깨진_아바타와_완갑_숫자는_500이_아니라_계산하지_않는다() throws Exception {
+    var avatarBody =
+        search(
+            raw(
+                avatars -> {
+                  for (var avatar : avatars)
+                    if (TOP.equals(avatar.path("Type").asString())
+                        && avatar.path("IsInner").asBoolean())
+                      ((ObjectNode) avatar)
+                          .put(
+                              "Tooltip",
+                              avatar.path("Tooltip").asString().replace("+2.00%", "+1.2.3%"));
+                }));
+    assertThat(mapper.readTree(avatarBody).at("/data/avatarGrades/2/grade").asString())
+        .as(avatarBody)
+        .isEqualTo("UNKNOWN");
+    var avatarRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
+    assertThat(avatarRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(avatarRow.path("basis").asString()).isNotBlank();
+    assertThat(avatarRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
+    var guardRaw = raw(avatars -> {});
+    int replaced = 0;
+    for (var item : guardRaw.path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString())) {
+        var tooltip = item.path("Tooltip").asString();
+        var broken = tooltip.replaceAll("기본 공격력 \\+\\d+(?![\\d.%])", "기본 공격력 +,");
+        if (!broken.equals(tooltip)) replaced++;
+        ((ObjectNode) item).put("Tooltip", broken);
+      }
+    assertThat(replaced).isEqualTo(1);
+    search(guardRaw);
+    var guardRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
+    assertThat(guardRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(guardRow.path("basis").asString()).contains("팔 보호구");
+    assertThat(guardRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
+  }
+
   @Test
   void 아바타_퍼센트를_읽지_못하면_계산하지_않는다() throws Exception {
     // 등급 글자도 없는 상의 아바타의 % 줄을 지우면 지금 %를 알 수 없다(추정 금지).

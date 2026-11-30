@@ -483,7 +483,7 @@ public final class KrakenScoreSupport {
   }
 
   private static final Pattern OPTION_STAT =
-      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+([\\d,]+(?:\\.\\d+)?)");
+      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+(\\d[\\d,]*(?:\\.\\d+)?)");
 
   private static JsonNode core(JsonNode e, String name) {
     for (var core : e.path("arkGrid").path("core"))

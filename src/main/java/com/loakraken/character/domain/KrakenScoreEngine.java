@@ -181,7 +181,7 @@ public final class KrakenScoreEngine {
         (equipment + accessories + bracelet + index) * (1 + avatar / 100 + pet / 100));
   }
 
-  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+([\\d,]+)");
+  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+(\\d[\\d,]*)");
 
   private static double braceletStats(JsonNode e) {
     double sum = 0;
@@ -283,7 +283,7 @@ public final class KrakenScoreEngine {
     return l + evolution.path("karmaRank").asDouble(0) * .01;
   }
 
-  private static final Pattern NECKLACE_ADD = Pattern.compile("^추가 피해 \\+([\\d.]+)");
+  private static final Pattern NECKLACE_ADD = Pattern.compile("^추가 피해 \\+(\\d+(?:\\.\\d+)?)");
 
   /** 추피: (무기 품질 + 목걸이 첫 '추가 피해' 줄 + 젬 추가 피해 + 혼돈의 해 코어 : 안정적인 공격) ÷ 100 + 1. */
   private static double additionalDamage(JsonNode e) {

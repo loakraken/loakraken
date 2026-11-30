@@ -19,9 +19,10 @@ public final class CombatPowerGemModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
   private static final Pattern GEM_KIND = Pattern.compile("(겁화|작열|광휘|멸화|홍염)의 보석");
-  private static final Pattern GEM_OPTION = Pattern.compile("기본 공격력 ([\\d.]+)% 증가");
-  private static final Pattern STONE_BONUS = Pattern.compile("\\[레벨 보너스\\] 기본 공격력 \\+([\\d.]+)%");
-  private static final Pattern ARM_GUARD_BONUS = Pattern.compile("^기본 공격력 \\+([\\d.]+)%$");
+  private static final Pattern GEM_OPTION = Pattern.compile("기본 공격력 (\\d+(?:\\.\\d+)?)% 증가");
+  private static final Pattern STONE_BONUS =
+      Pattern.compile("\\[레벨 보너스\\] 기본 공격력 \\+(\\d+(?:\\.\\d+)?)%");
+  private static final Pattern ARM_GUARD_BONUS = Pattern.compile("^기본 공격력 \\+(\\d+(?:\\.\\d+)?)%$");
   private static final Pattern ANY_BASE_ATTACK_PCT =
       Pattern.compile("기본 공격력[^\\d%]{0,8}[\\d.]+\\s*%");
   private static final String STONE = "어빌리티 스톤";

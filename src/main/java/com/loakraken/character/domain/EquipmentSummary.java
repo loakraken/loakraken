@@ -124,16 +124,17 @@ public record EquipmentSummary(
   private static final Pattern KARMA = Pattern.compile("(\\d+)랭크 (\\d+)레벨");
   private static final Pattern NODE = Pattern.compile("^(\\S+) (\\d+)티어 (.+?) Lv\\.(\\d+)$");
   private static final Pattern GEM_KIND = Pattern.compile("(겁화|작열|광휘|멸화|홍염)의 보석");
-  private static final Pattern GEM_BASE_ATTACK = Pattern.compile("기본 공격력 총합 : ([\\d.]+)%");
+  private static final Pattern GEM_BASE_ATTACK = Pattern.compile("기본 공격력 총합 : (\\d+(?:\\.\\d+)?)%");
   private static final Pattern WEAPON_ATTACK = Pattern.compile("^무기 공격력 \\+(\\d+)$");
-  private static final Pattern ADD_DAMAGE = Pattern.compile("^추가 피해 \\+([\\d.]+)%$");
-  private static final Pattern STONE_BONUS = Pattern.compile("\\[레벨 보너스\\] 기본 공격력 \\+([\\d.]+)%");
+  private static final Pattern ADD_DAMAGE = Pattern.compile("^추가 피해 \\+(\\d+(?:\\.\\d+)?)%$");
+  private static final Pattern STONE_BONUS =
+      Pattern.compile("\\[레벨 보너스\\] 기본 공격력 \\+(\\d+(?:\\.\\d+)?)%");
   private static final Pattern ELLA = Pattern.compile("엘라 부여\\s*(\\d+)\\s*단계");
   private static final Pattern ORB = Pattern.compile("최대 낙원력\\s*:\\s*(\\d[\\d,]*)");
   private static final Pattern CORE = Pattern.compile("^(질서|혼돈)의 (해|달|별) 코어");
   private static final Pattern CARD_SET =
       Pattern.compile("^(.+?)\\s+(\\d+)세트(?:\\s*\\((\\d+)각성합계\\))?$");
-  private static final Pattern ELEMENT = Pattern.compile("^[성암뇌토수화]속성 피해 \\+([\\d.]+)%$");
+  private static final Pattern ELEMENT = Pattern.compile("^[성암뇌토수화]속성 피해 \\+(\\d+(?:\\.\\d+)?)%$");
   private static final List<String> ARMOR = List.of("투구", "상의", "하의", "장갑", "어깨");
   private static final List<String> ACCESSORY = List.of("목걸이", "귀걸이", "반지");
 

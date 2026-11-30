@@ -101,7 +101,7 @@ public class ArkGridRealService {
     } catch (RuntimeException exception) {
       // 예상 못 한 입력 모양 — 조회는 막지 않고 실효율만 비운다(로그에 캐릭터 이름 없음).
       log.warn("event=ark_grid_real_failed type={}", exception.getClass().getSimpleName());
-      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "실 효율을 계산하지 못했습니다.");
+      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "실 효율을 계산하지 못했어요.");
     }
   }
 

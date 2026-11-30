@@ -78,7 +78,7 @@ public class CharacterController {
     } catch (RuntimeException exception) {
       log.warn("팔찌 실 효율을 계산하지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
       return com.loakraken.character.application.BraceletRealEfficiency.unsupported(
-          "UNAVAILABLE", "팔찌 효율을 계산하지 못했습니다.", null);
+          "UNAVAILABLE", "팔찌 효율을 계산하지 못했어요.", null);
     }
   }
 

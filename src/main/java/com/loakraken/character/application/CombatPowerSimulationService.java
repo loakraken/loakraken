@@ -350,7 +350,7 @@ public class CombatPowerSimulationService {
 
   private static final List<String> ASSUMPTIONS =
       List.of(
-          "현재 세팅은 캐릭터 캐시(수집 시각 fetchedAt)를 기준으로 해요.",
+          "현재 세팅은 마지막으로 불러온 캐릭터 정보를 기준으로 해요.",
           "before는 공식 전투력이에요. 계산식이 확정된 항목만 after에 반영하고, 나머지는 UNSUPPORTED로 값 없이 알려요.",
           "계산한 항목은 순서대로 적용해요. contributions[].delta의 합은 delta와 같아요.");
 
@@ -2663,7 +2663,7 @@ public class CombatPowerSimulationService {
       Map.of("LEGENDARY", "전설", "HERO", "영웅", "NONE", "없음");
 
   private static final String AVATAR_BASIS =
-      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수 mS(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했어요(전설 2%·영웅 1%, 부위마다).";
+      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했어요(전설 2%·영웅 1%, 부위마다).";
   static final String AVATAR_GRADE_OFF = "아바타 등급 전투력 계산은 아직 켜지 않아 계산하지 않았어요.";
   static final String AVATAR_UNREADABLE = "이 부위 아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았어요.";
   static final String AVATAR_LEGENDARY_ONE_PIECE = "전설 한벌 아바타의 효과는 아직 확인하지 않아 계산하지 않았어요.";
@@ -3232,7 +3232,7 @@ public class CombatPowerSimulationService {
             .toList(),
         List.of(
             "숫자 범위는 B단계에서 공식 근거로 확정해요(verified=false).",
-            "연마 수치(polishValues)는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이고, 확인하지 못한 칸은 null로 둬요.",
+            "연마 수치는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이에요. 확인하지 못한 칸은 비워 둬요.",
             "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"이에요. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않아요."),
         avatarGradeEnabled ? AVATAR_PARTS : List.of(),
         avatarGradeEnabled ? AVATAR_TARGET_GRADES : List.of());

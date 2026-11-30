@@ -73,7 +73,7 @@ public class BraceletRealService {
     } catch (RuntimeException exception) {
       // 예상 못 한 입력 모양 — 응답은 막지 않고 이 값만 비운다(로그에 캐릭터 이름 없음).
       log.warn("event=bracelet_real_failed type={}", exception.getClass().getSimpleName());
-      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 효율을 계산하지 못했습니다.", role);
+      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 효율을 계산하지 못했어요.", role);
     }
   }
 

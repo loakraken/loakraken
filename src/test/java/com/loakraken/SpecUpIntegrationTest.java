@@ -1217,6 +1217,116 @@ class SpecUpIntegrationTest {
     assertThat(missing.body()).contains("CHARACTER_NOT_CACHED");
   }
 
+  /**
+   * 목표 경로 단계 상세(PM 총괄 12-01, 추천 순서 단계 상세와 같은 규칙): 빈 칸을 채운 뒤 그 칸을 7레벨로 잇는 단계는 그 단계 값(BUY 7 + SELL 6
+   * = 10,000, 칸 누적 70,000이 아님), 전 = 앞 단계 후. 목표 경로와 같은 캐시에서 만든다.
+   */
+  @Test
+  void 목표_경로_단계_상세는_앞_단계를_적용한_상태_기준이다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells(true));
+    search("스펙목표단계");
+    var goalPath =
+        "/api/v1/characters/spec-up/goal?characterName="
+            + encode("스펙목표단계")
+            + "&targetCombatPower=5000";
+    var goal = mapper.readTree(get(goalPath).body()).path("data");
+    var steps = goal.path("steps");
+    var firstId = steps.get(0).path("candidateId").asText();
+    assertThat(firstId).matches("GEM_LEVEL:\\d+:6");
+    int chained = order(steps, firstId.replaceFirst(":6$", ":7"));
+    clearInvocations(simulator);
+
+    var response =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/"
+                + chained
+                + "?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=5000");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    ApiContractFixture.write("character-spec-up-goal-step.json", response.body());
+    SiteNames.assertAbsent(response.body());
+    var root = mapper.readTree(response.body());
+    assertThat(root.path("code").asText()).isEqualTo("SPEC_UP_GOAL_STEP_DETAIL_SUCCESS");
+    var data = root.path("data");
+    assertThat(data.path("fetchedAt")).isEqualTo(goal.path("fetchedAt"));
+    assertThat(data.path("pricesAt")).isEqualTo(goal.path("pricesAt"));
+    var row = steps.get(chained - 1);
+    var candidate = data.path("candidate");
+    assertThat(candidate.path("from").asText()).isEqualTo("6레벨");
+    assertThat(candidate.path("deltaCombatPower").decimalValue())
+        .isEqualByComparingTo(row.path("deltaCombatPower").decimalValue());
+    // 그 단계 비용은 차이 10,000(줄의 칸 누적 cost는 70,000).
+    assertThat(row.at("/cost/amount").asLong()).isEqualTo(70_000);
+    assertThat(candidate.at("/cost/amount").asLong())
+        .isEqualTo(row.path("extraCost").asLong())
+        .isEqualTo(10_000);
+    assertThat(data.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(steps.get(chained - 2).path("combatPowerAfter").decimalValue());
+    assertThat(data.path("combatPowerAfter").decimalValue())
+        .isEqualByComparingTo(row.path("combatPowerAfter").decimalValue());
+    assertThat(data.at("/stats/0/before").decimalValue()).isEqualByComparingTo("0.45");
+    assertThat(data.at("/stats/0/after").decimalValue()).isEqualByComparingTo("0.60");
+    assertThat(data.path("market").size()).isEqualTo(2);
+    assertThat(data.at("/market/0/itemName").asText()).startsWith("7레벨");
+    assertThat(data.at("/market/1/itemName").asText()).startsWith("6레벨");
+    // 같은 목표 경로 캐시에서 만든다.
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.anyList());
+
+    // 1단계: 빈 칸 채우기, 지금 전투력에서 시작, BUY 6 하나.
+    var first =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/goal/steps/1?characterName="
+                        + encode("스펙목표단계")
+                        + "&targetCombatPower=5000")
+                    .body())
+            .path("data");
+    assertThat(first.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(goal.path("combatPower").decimalValue());
+    assertThat(first.at("/candidate/emptySlot").asBoolean()).isTrue();
+    assertThat(first.path("market").size()).isEqualTo(1);
+
+    // 마지막 단계 뒤 404, 형식 400, 목표가 2배를 넘으면 목표 경로와 같은 400.
+    var past =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/"
+                + (steps.size() + 1)
+                + "?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=5000");
+    assertThat(past.statusCode()).isEqualTo(404);
+    ApiContractFixture.write("character-spec-up-goal-step-not-found.json", past.body());
+    assertThat(past.body()).contains("SPEC_UP_CANDIDATE_NOT_FOUND");
+    for (var bad : List.of("0", "31", "abc"))
+      assertThat(
+              get("/api/v1/characters/spec-up/goal/steps/"
+                      + bad
+                      + "?characterName="
+                      + encode("스펙목표단계")
+                      + "&targetCombatPower=5000")
+                  .statusCode())
+          .as(bad)
+          .isEqualTo(400);
+    assertThat(
+            get("/api/v1/characters/spec-up/goal/steps/1?characterName="
+                    + encode("스펙목표단계")
+                    + "&targetCombatPower=5000.123")
+                .statusCode())
+        .isEqualTo(400);
+    var far =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/1?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=7000");
+    assertThat(far.statusCode()).isEqualTo(400);
+    assertThat(far.body()).contains("SPEC_UP_GOAL_OUT_OF_RANGE");
+  }
+
   /** 추천 순서 steps에서 그 후보 id 단계의 order(1부터). 없으면 실패. */
   private static int order(JsonNode steps, String id) {
     for (var step : steps)

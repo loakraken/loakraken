@@ -277,12 +277,64 @@ public class SpecUpDetailService {
       Set<com.loakraken.specup.domain.FreeCurrency> free,
       int order) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
-    var path = goals.path(characterName, pick, limit, free);
-    // 줄은 추천 순서를 만든 장비로 만든다(코드 리뷰 #1208 P2): 두 읽기 사이에 캐릭터를 다시 불러왔으면 추천 순서를 한 번 다시 받는다(새 장비의
-    // 추천 순서). 그래도 다르면 그 장비의 줄을 만들지 않는다(단계 값만).
+    return stepDetail(
+        characterName,
+        free,
+        order,
+        () -> StepSource.of(goals.path(characterName, pick, limit, free)));
+  }
+
+  /**
+   * 목표 경로 n번째 단계 상세(추천 순서 단계 상세와 같은 규칙, PM 총괄 12-01): 같은 목표·0골드 재료의 목표 경로를 같은 캐시·계산 자리로 받는다(캐시가
+   * 지났으면 다시 계산, 목표 경로와 같은 오류).
+   */
+  public Detail goalStepDetail(
+      String characterName,
+      java.math.BigDecimal target,
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      int order) {
+    if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
+    return stepDetail(
+        characterName, free, order, () -> StepSource.of(goals.goal(characterName, target, free)));
+  }
+
+  /** 단계 상세가 읽는 경로 답(추천 순서 또는 목표 경로)의 몫. */
+  record StepSource(
+      String characterName,
+      BigDecimal combatPower,
+      Instant fetchedAt,
+      Instant pricesAt,
+      List<SpecUpGoalService.Step> steps) {
+    static StepSource of(SpecUpGoalService.Path path) {
+      return new StepSource(
+          path.characterName(),
+          path.combatPower(),
+          path.fetchedAt(),
+          path.pricesAt(),
+          path.steps());
+    }
+
+    static StepSource of(SpecUpGoalService.Goal goal) {
+      return new StepSource(
+          goal.characterName(),
+          goal.combatPower(),
+          goal.fetchedAt(),
+          goal.pricesAt(),
+          goal.steps());
+    }
+  }
+
+  private Detail stepDetail(
+      String characterName,
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      int order,
+      java.util.function.Supplier<StepSource> load) {
+    var path = load.get();
+    // 줄은 경로를 만든 장비로 만든다(코드 리뷰 #1208 P2): 두 읽기 사이에 캐릭터를 다시 불러왔으면 경로를 한 번 다시 받는다(새 장비의 경로). 그래도
+    // 다르면 그 장비의 줄을 만들지 않는다(단계 값만).
     var snapshot = simulator.snapshot(characterName);
     if (!java.util.Objects.equals(snapshot.fetchedAt(), path.fetchedAt())) {
-      path = goals.path(characterName, pick, limit, free);
+      path = load.get();
       snapshot = simulator.snapshot(characterName);
     }
     boolean sameGear = java.util.Objects.equals(snapshot.fetchedAt(), path.fetchedAt());

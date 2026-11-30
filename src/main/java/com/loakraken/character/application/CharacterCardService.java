@@ -370,4 +370,38 @@ public class CharacterCardService {
       int rosterCharacters,
       int observedCharacters,
       CardCollection.Result result) {}
+
+  /**
+   * 원정대 캐릭터마다 저장된 역할(DEALER·SUPPORT)을 붙인 목록. 역할은 관측 때 전투력 계산과 같은 CharacterPosition 판정으로 저장한 값이라 두
+   * 화면이 어긋나지 않는다. 서버마다 한 번 질의하고(공식 호출 없음), DB를 읽지 못하면 역할 없이 그대로(역할은 선택 정보라 응답을 막지 않는다). null이면
+   * null.
+   */
+  public List<com.loakraken.character.domain.CharacterSibling> withPositions(
+      List<com.loakraken.character.domain.CharacterSibling> siblings) {
+    if (siblings == null || siblings.isEmpty()) return siblings;
+    var byServer = new java.util.LinkedHashMap<String, LinkedHashSet<String>>();
+    for (var sibling : siblings)
+      if (sibling != null && sibling.serverName() != null && sibling.characterName() != null)
+        byServer
+            .computeIfAbsent(sibling.serverName(), key -> new LinkedHashSet<>())
+            .add(sibling.characterName());
+    var roles = new java.util.HashMap<String, java.util.Map<String, String>>();
+    try {
+      for (var entry : byServer.entrySet())
+        roles.put(entry.getKey(), cards.positions(entry.getKey(), entry.getValue()));
+    } catch (DataAccessException | TransactionException exception) {
+      log.warn("원정대 역할을 읽지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
+      return siblings;
+    }
+    var result = new java.util.ArrayList<com.loakraken.character.domain.CharacterSibling>();
+    for (var sibling : siblings) {
+      if (sibling == null) {
+        result.add(null);
+        continue;
+      }
+      var byName = roles.get(sibling.serverName());
+      result.add(sibling.withPosition(byName == null ? null : byName.get(sibling.characterName())));
+    }
+    return result;
+  }
 }

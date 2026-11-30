@@ -51,6 +51,9 @@ public interface CharacterCardPort {
   /** DEALER·SUPPORT 또는 null. */
   String position(String serverName, String characterName);
 
+  /** 한 서버 캐릭터들의 저장된 역할(이름 → DEALER·SUPPORT). 기록이 없거나 제외 목록 캐릭터는 빠진다. */
+  Map<String, String> positions(String serverName, Collection<String> characterNames);
+
   record Observation(
       String serverName,
       String characterName,

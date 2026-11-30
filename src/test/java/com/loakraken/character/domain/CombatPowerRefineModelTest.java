@@ -312,7 +312,7 @@ class CombatPowerRefineModelTest {
     assertThat(same).isEqualByComparingTo("1");
     // 전율 상의(순번 2)의 상급 재련은 계산하지 않는다.
     // E21: 전율 장비에는 상급 재련이 없다(공식 가이드·툴팁, 검증 표본 official-jeonyul-refine-stats).
-    assertThat(model.cannotSetAdvanced(2, 10)).isEqualTo("전율 장비에는 상급 재련이 없습니다.");
+    assertThat(model.cannotSetAdvanced(2, 10)).isEqualTo("전율 장비에는 상급 재련이 없어요.");
   }
 
   @Test

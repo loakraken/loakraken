@@ -202,7 +202,7 @@ class CombatPowerSimulationIntegrationTest {
     ApiContractFixture.write("character-combat-power-simulate-armor-refine.json", response.body());
     var data = mapper.readTree(response.body()).path("data");
     var contributions = data.path("contributions");
-    var armorReason = "방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.";
+    var armorReason = "방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.";
     for (int i = 0; i < 2; i++) {
       assertThat(contributions.get(i).path("status").asText()).isEqualTo("UNSUPPORTED");
       assertThat(contributions.get(i).path("delta").isNull()).isTrue();
@@ -761,7 +761,7 @@ class CombatPowerSimulationIntegrationTest {
             .path("data");
     assertThat(support.at("/contributions/0/status").asText()).isEqualTo("UNSUPPORTED");
     assertThat(support.at("/contributions/0/basis").asText())
-        .isEqualTo("서포터 전투력 계산식은 아직 적용하지 않았습니다.");
+        .isEqualTo("서포터 전투력 계산식은 아직 적용하지 않았어요.");
     assertThat(support.path("after").decimalValue()).isEqualByComparingTo("3345.24");
     var unknown =
         mapper
@@ -772,7 +772,7 @@ class CombatPowerSimulationIntegrationTest {
                     .body())
             .path("data");
     assertThat(unknown.at("/contributions/0/basis").asText())
-        .isEqualTo("딜러·서포터를 판정하지 못해 계산하지 않았습니다.");
+        .isEqualTo("딜러·서포터를 판정하지 못해 계산하지 않았어요.");
     var contributions =
         mapper
             .readTree(
@@ -938,12 +938,12 @@ class CombatPowerSimulationIntegrationTest {
     assertThat(contributions.at("/1/delta").isNull()).isTrue();
     assertThat(contributions.at("/1/reasonCode").asText()).isEqualTo("MODEL_UNCONFIRMED");
     assertThat(contributions.at("/1/basis").asText())
-        .isEqualTo("팔찌 힘·민첩·지능 줄의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.");
+        .isEqualTo("팔찌 힘·민첩·지능 줄의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.");
     // 완갑도 같은 경로라 계산하지 않는다.
     assertThat(contributions.at("/2/status").asText()).isEqualTo("UNSUPPORTED");
     assertThat(contributions.at("/2/reasonCode").asText()).isEqualTo("MODEL_UNCONFIRMED");
     assertThat(contributions.at("/2/basis").asText())
-        .isEqualTo("팔 보호구 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.");
+        .isEqualTo("팔 보호구 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.");
     assertThat(data.path("after").decimalValue()).isEqualByComparingTo("3257.54");
     assertThat(data.path("unsupportedCount").asInt()).isEqualTo(2);
   }

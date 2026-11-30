@@ -165,12 +165,12 @@ public final class CombatPowerGemModel {
     public String cannotSet(int slot, int level) {
       if (unsupportedReason != null) return unsupportedReason;
       var current = slots.get(slot);
-      if (current == null && !empty(slot)) return "보석 " + slot + "번 칸은 없습니다.";
+      if (current == null && !empty(slot)) return "보석 " + slot + "번 칸은 없어요.";
       var tier = current != null ? current.tier() : emptyTier;
-      if (tier == null) return "빈 칸에 끼울 보석 계수를 찾지 못했습니다.";
+      if (tier == null) return "빈 칸에 끼울 보석 계수를 찾지 못했어요.";
       var target = tier.level(level);
       if (target == null || target.baseAttackPct() == null)
-        return level + "레벨 보석의 기본 공격력 수치를 아직 확인하지 않았습니다.";
+        return level + "레벨 보석의 기본 공격력 수치를 아직 확인하지 않았어요.";
       return null;
     }
   }
@@ -189,7 +189,7 @@ public final class CombatPowerGemModel {
   public static Model of(Coefficients coefficients, CharacterLoadout loadout) {
     var slots = new LinkedHashMap<Integer, Slot>();
     var gems = loadout.gems();
-    if (!observed(gems)) return new Model(slots, BigDecimal.ZERO, "보석 정보를 받지 못했습니다.");
+    if (!observed(gems)) return new Model(slots, BigDecimal.ZERO, "보석 정보를 받지 못했어요.");
     // 보석이 하나도 없어도 모델을 만든다: 모든 칸이 0레벨(보석 없음)이고 빈 칸에 끼우는 변화를 계산할 수 있다(스펙업 빈 칸 후보).
     var emptyTier = coefficients.tierOf(EMPTY_SLOT_KIND);
     var options = new LinkedHashMap<Integer, String>();
@@ -200,16 +200,16 @@ public final class CombatPowerGemModel {
       if (gem == null || gem.slot() == null) continue;
       // 보석이 있는데 레벨을 읽지 못하면 빈 칸처럼 넘기지 않는다(그 보석이 빠진 값으로 OK가 나옴, 코드 리뷰 10-25).
       if (gem.level() == null)
-        return new Model(slots, BigDecimal.ZERO, "보석(" + gem.name() + ")의 레벨을 읽지 못했습니다.");
+        return new Model(slots, BigDecimal.ZERO, "보석(" + gem.name() + ")의 레벨을 읽지 못했어요.");
       var kind = match(GEM_KIND, gem.name());
       var tier = kind == null ? null : coefficients.tierOf(kind);
       if (tier == null)
-        return new Model(slots, BigDecimal.ZERO, "보석 종류(" + gem.name() + ")를 알 수 없습니다.");
+        return new Model(slots, BigDecimal.ZERO, "보석 종류(" + gem.name() + ")를 알 수 없어요.");
       if (!tier.supported())
-        return new Model(slots, BigDecimal.ZERO, tier.tier() + "티어 보석 계수는 아직 확인하지 않았습니다.");
+        return new Model(slots, BigDecimal.ZERO, tier.tier() + "티어 보석 계수는 아직 확인하지 않았어요.");
       var level = tier.level(gem.level());
       if (level == null || level.baseAttackPct() == null)
-        return new Model(slots, BigDecimal.ZERO, gem.level() + "레벨 보석의 기본 공격력 수치를 아직 확인하지 않았습니다.");
+        return new Model(slots, BigDecimal.ZERO, gem.level() + "레벨 보석의 기본 공격력 수치를 아직 확인하지 않았어요.");
       // 공식 표기와 계수표가 다르면 계수표를 믿지 않는다.
       var option = decimal(GEM_OPTION, options.get(gem.slot()));
       if (option == null || option.compareTo(level.baseAttackPct()) != 0)
@@ -222,7 +222,7 @@ public final class CombatPowerGemModel {
                 + (option == null ? "없음" : option.toPlainString() + "%")
                 + ")가 계수표("
                 + level.baseAttackPct().toPlainString()
-                + "%)와 달라 계산하지 않습니다.");
+                + "%)와 달라 계산하지 않아요.");
       slots.put(gem.slot(), new Slot(gem.slot(), gem.name(), tier, gem.level()));
     }
     var other = BigDecimal.ZERO;
@@ -242,7 +242,7 @@ public final class CombatPowerGemModel {
       if (ANY_BASE_ATTACK_PCT.matcher(text).find()) unknown.add(text.strip());
     if (!unknown.isEmpty())
       return new Model(
-          slots, other, "확인하지 않은 기본 공격력 % 효과(「" + unknown.getFirst() + "」)가 있어 보석 변화는 계산하지 않습니다.");
+          slots, other, "확인하지 않은 기본 공격력 % 효과(「" + unknown.getFirst() + "」)가 있어 보석 변화는 계산하지 않아요.");
     return new Model(slots, other, null, emptyTier);
   }
 

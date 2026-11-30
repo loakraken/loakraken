@@ -32,17 +32,17 @@ public class BraceletRealService {
     var input = result.krakenScoreInput();
     if (input == null || !input.isObject())
       return BraceletRealEfficiency.unsupported(
-          INPUT_PENDING, "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).", null);
+          INPUT_PENDING, "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).", null);
     var details = result.details();
     var position =
         CharacterPosition.judge(details.profile().className(), details.loadout().arkPassive());
     if (position.role() == null)
-      return BraceletRealEfficiency.unsupported(ROLE_UNKNOWN, "딜러·서포터를 판정하지 못해 계산하지 않았습니다.", null);
+      return BraceletRealEfficiency.unsupported(ROLE_UNKNOWN, "딜러·서포터를 판정하지 못해 계산하지 않았어요.", null);
     var role = position.role().name();
     var bangle = input.path("armory").path("accessory").path("bangle");
     // 원본은 팔찌가 없거나 티어·옵션이 비면 총배율 1을 돌려준다 — 그 값은 팔찌 효율이 아니라서 내지 않는다.
     if (!bangle.isObject() || bangle.path("option").isEmpty() || !bangle.path("tier").isNumber())
-      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 옵션이 없어 계산하지 않았습니다.", role);
+      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 옵션이 없어 계산하지 않았어요.", role);
     // 읽지 못한 부분만 이름 붙여 CHARACTER_DATA_UNREADABLE로(PM 총괄 11-30, #1180 코드 리뷰 P3).
     var unreadable = KrakenScoreService.unreadableParts(input);
     if (!unreadable.isEmpty())
@@ -54,14 +54,14 @@ public class BraceletRealService {
     var unparsed = KrakenScoreBracelet.unparsedOptions(input, tables);
     if (!unparsed.isEmpty())
       return BraceletRealEfficiency.unsupported(
-          UNAVAILABLE, "팔찌 옵션(" + String.join(", ", unparsed) + ")을 계산식에 넣지 못해 계산하지 않았습니다.", role);
+          UNAVAILABLE, "팔찌 옵션(" + String.join(", ", unparsed) + ")을 계산식에 넣지 못해 계산하지 않았어요.", role);
     try {
       boolean supporter = position.role() == CharacterPosition.Role.SUPPORT;
       double value = supporter ? support(input) : dealer(input, false);
       // '악마 피해' 설정은 원본에서 딜러만 받는다(서포터 팔찌 %는 설정과 무관).
       Double devil = supporter ? null : dealer(input, true);
       if (!Double.isFinite(value) || (devil != null && !Double.isFinite(devil)))
-        return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 효율을 계산하지 못했습니다.", role);
+        return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 효율을 계산하지 못했어요.", role);
       return new BraceletRealEfficiency(
           BraceletRealEfficiency.Status.OK,
           null,

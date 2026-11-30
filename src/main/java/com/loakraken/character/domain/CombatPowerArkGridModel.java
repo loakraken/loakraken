@@ -23,10 +23,10 @@ public final class CombatPowerArkGridModel {
   private static final BigDecimal BASIS = BigDecimal.valueOf(10_000);
   private static final String SEPARATOR = " : ";
   private static final String WEAPON_CORE = "혼돈의 별 코어 : 무기";
-  static final String CORE_UNREADABLE = "코어 이름·등급·포인트를 읽지 못해 계산하지 않았습니다.";
-  static final String WEAPON_CORE_REASON = "혼돈의 별 : 무기 코어는 무기 공격력으로 전투력에 들어가 아직 계산하지 않습니다.";
-  static final String CORE_UNCONFIRMED = "이 코어의 전투력 계수를 아직 확인하지 않아 계산하지 않았습니다.";
-  static final String GEM_UNREADABLE = "젬 옵션 레벨을 읽지 못해 계산하지 않았습니다.";
+  static final String CORE_UNREADABLE = "코어 이름·등급·포인트를 읽지 못해 계산하지 않았어요.";
+  static final String WEAPON_CORE_REASON = "혼돈의 별 : 무기 코어는 무기 공격력으로 전투력에 들어가 아직 계산하지 않아요.";
+  static final String CORE_UNCONFIRMED = "이 코어의 전투력 계수를 아직 확인하지 않아 계산하지 않았어요.";
+  static final String GEM_UNREADABLE = "젬 옵션 레벨을 읽지 못해 계산하지 않았어요.";
 
   private CombatPowerArkGridModel() {}
 
@@ -84,7 +84,7 @@ public final class CombatPowerArkGridModel {
     if (name.startsWith(WEAPON_CORE)) return new CoreValue(null, WEAPON_CORE_REASON);
     var cap = c.gradeCaps().get(slot.grade());
     if (cap == null)
-      return new CoreValue(null, "코어 등급(" + slot.grade() + ")의 상한을 확인하지 않아 계산하지 않았습니다.");
+      return new CoreValue(null, "코어 등급(" + slot.grade() + ")의 상한을 확인하지 않아 계산하지 않았어요.");
     int split = name.indexOf(SEPARATOR);
     var prefix = split < 0 ? name : name.substring(0, split).strip();
     var option = split < 0 ? "" : name.substring(split + SEPARATOR.length()).strip();
@@ -116,7 +116,7 @@ public final class CombatPowerArkGridModel {
       if (c.gemZeroOptions().contains(name)) continue;
       var coefficient = c.gemOptions().get(name);
       if (coefficient == null)
-        return new GemValue(gemText(parts), null, "확인하지 않은 젬 옵션(" + name + ")이 있어 계산하지 않았습니다.");
+        return new GemValue(gemText(parts), null, "확인하지 않은 젬 옵션(" + name + ")이 있어 계산하지 않았어요.");
       if (effect.level() == null || effect.level() < 0)
         return new GemValue(gemText(parts), null, GEM_UNREADABLE);
       long bp = (long) effect.level() * coefficient / c.gemLevelDivisor();

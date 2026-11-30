@@ -222,7 +222,7 @@ public class CharacterQueryService {
     try {
       return arkGridReal.compute(fetched.details(), fetched.krakenScoreInput());
     } catch (RuntimeException exception) {
-      return ArkGridRealEfficiency.unsupported(ArkGridRealService.UNAVAILABLE, "실 효율을 계산하지 못했습니다.");
+      return ArkGridRealEfficiency.unsupported(ArkGridRealService.UNAVAILABLE, "실 효율을 계산하지 못했어요.");
     }
   }
 

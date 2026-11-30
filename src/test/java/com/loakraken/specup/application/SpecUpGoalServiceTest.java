@@ -11,6 +11,7 @@ import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.domain.CharacterLoadout;
 import com.loakraken.character.domain.CharacterProfile;
+import com.loakraken.character.domain.CombatPowerGemModel;
 import com.loakraken.market.application.MarketAuctionService;
 import com.loakraken.market.application.RefiningMaterialPriceService;
 import com.loakraken.market.application.RelicBookPriceService;
@@ -215,6 +216,7 @@ class SpecUpGoalServiceTest {
     var path = service.path("목표테스트", SpecUpGoalService.Pick.DELTA, 30);
     assertThat(path.steps()).isEmpty();
     assertThat(path.stopReasonCode()).isEqualTo("NO_CANDIDATE");
+    assertThat(path.stopReason()).isEqualTo("시세가 있는 항목 가운데 전투력이 오르는 것을 모두 골랐어요.");
     assertThat(path.finalCombatPower()).isEqualByComparingTo(path.combatPower());
     assertThat(path.unpriced()).hasSize(4); // 보석 칸 4개(1 → 2레벨)
     assertThat(path.unpriced())
@@ -369,7 +371,7 @@ class SpecUpGoalServiceTest {
     // 비용을 모두 알면 아는 합 = 합계, 모르는 단계 0(PM 총괄 11-19).
     assertThat(path.knownCostTotal()).isEqualTo(480_000L);
     assertThat(path.unknownCostSteps()).isZero();
-    assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v7");
+    assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v8");
 
     when(specUp.armGuardEnabled()).thenReturn(false);
     var off = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
@@ -1116,6 +1118,9 @@ class SpecUpGoalServiceTest {
     var gems = new java.util.ArrayList<CharacterLoadout.Gem>();
     for (int slot = 0; slot < 4; slot++)
       gems.add(new CharacterLoadout.Gem(slot, "1레벨 겁화의 보석", null, 1, "고대"));
+    // 나머지 칸은 10레벨(더 올릴 단계 없음): 빈 칸 채우기 단계 없이 네 칸의 이어 올리기만 본다.
+    for (int slot = 4; slot < CombatPowerGemModel.SLOT_COUNT; slot++)
+      gems.add(new CharacterLoadout.Gem(slot, "10레벨 겁화의 보석", null, 10, "고대"));
     var loadout =
         new CharacterLoadout(
             equipment,

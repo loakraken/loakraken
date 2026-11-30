@@ -161,7 +161,8 @@ class SpecUpGoalGemCostTest {
   }
 
   /**
-   * 추천 순서 단계 비용(PM 총괄 11-19, 비교 기준과 같음): 귀속 보석·빈 칸은 단계마다 새 레벨 가격 전부, 거래 가능한 보석은 앞 단계와의 차이(0 미만은 0).
+   * 추천 순서 단계 비용(PM 총괄 11-19, 비교 기준과 같음): 귀속 보석은 단계마다 새 레벨 가격 전부, 거래 가능한 보석은 앞 단계와의 차이(0 미만은 0). 빈
+   * 칸은 처음 넣는 단계만 전부이고, 거기에 산 보석을 이어 올리는 단계는 차이다(계산 검증 12-01 합의: 산 보석은 거래할 수 있음).
    */
   @Test
   void 귀속_보석은_단계마다_새_레벨_가격_전부이고_거래_가능하면_앞_단계_품목과의_차이다() {
@@ -172,13 +173,18 @@ class SpecUpGoalGemCostTest {
             SpecUpGoalService.paidCost(
                 option("GEM_LEVEL:0", SpecUpCost.gem(900_000, null, true)), held))
         .isEqualTo(900_000L);
-    // 빈 칸(지금 보석 없음): 전부.
+    // 빈 칸(지금 보석 없음)에 처음 넣는 단계: 전부.
+    var first = new java.util.HashMap<String, Long>();
+    assertThat(
+            SpecUpGoalService.paidCost(
+                option("GEM_LEVEL:0", SpecUpCost.gem(900_000, null, false)), first))
+        .isEqualTo(900_000L);
+    // 빈 칸에 앞 단계에서 산 보석(80,000)을 이어 올리는 단계: 차이 900,000 − 80,000.
     assertThat(
             SpecUpGoalService.paidCost(
                 option("GEM_LEVEL:0", SpecUpCost.gem(900_000, null, false)), held))
-        .isEqualTo(900_000L);
+        .isEqualTo(820_000L);
     // 거래 가능, 그 칸의 첫 단계: 처음 보석과의 차이(목록 비용 그대로). Lv7 100 → Lv8 80이면 0.
-    var first = new java.util.HashMap<String, Long>();
     assertThat(
             SpecUpGoalService.paidCost(
                 option("GEM_LEVEL:0", SpecUpCost.gem(80_000, 100_000L, false)), first))

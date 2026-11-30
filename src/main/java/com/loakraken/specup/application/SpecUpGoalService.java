@@ -5,6 +5,7 @@ import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.application.CombatPowerSimulationService.Change;
 import com.loakraken.character.application.CombatPowerSimulationService.Kind;
 import com.loakraken.character.domain.CharacterLoadout;
+import com.loakraken.character.domain.CombatPowerGemModel;
 import com.loakraken.character.domain.CombatPowerReasons;
 import com.loakraken.common.api.BusinessException;
 import com.loakraken.market.application.MarketAuctionService;
@@ -47,7 +48,7 @@ public class SpecUpGoalService {
    * v3: 목표 경로도 추천 순서와 같은 단계 종류(어빌리티 스톤 목표 조합, 완갑 스위치)를 고른다(계산 검증 11-09: 스톤으로만 닿는 목표가 '더 올릴 수
    * 없음'이었다).
    */
-  public static final String RULE_VERSION = "spec-up-goal-v5";
+  public static final String RULE_VERSION = "spec-up-goal-v6";
 
   static final int MAX_STEPS = 30;
   static final Duration TIME_LIMIT = Duration.ofSeconds(2);
@@ -199,7 +200,8 @@ public class SpecUpGoalService {
   }
 
   // v2: 완갑(팔 보호구) 재련 단계를 고른다. v3: 어빌리티 스톤 목표 조합(각인 둘을 한 단계에), 단계 changes.
-  public static final String PATH_RULE_VERSION = "spec-up-path-v7";
+  // v8: 빈 보석 칸을 6레벨부터 채우는 단계(목표 경로 v6도 같음), 빈 칸에 산 보석의 이어 올리는 단계 비용은 차이.
+  public static final String PATH_RULE_VERSION = "spec-up-path-v8";
   static final int PATH_MAX_STEPS = 30;
   static final int SOLVE_MAX_CONCURRENT = 2;
   static final Duration PATH_RETRY_AFTER = Duration.ofSeconds(2);
@@ -1103,8 +1105,9 @@ public class SpecUpGoalService {
     // 편집)을
     // 적용해 다시 잰다. 작열(쿨) 보석 칸은 목록 KRAKEN 기본처럼 뺀다(PM 총괄 11-15 (d) C).
     var loadout = snapshot.details().loadout();
+    // 빈 보석 칸도 뺀다: 넣을 스킬이 정해지지 않아 점수 모델이 Δ를 내지 않는다(목록 KRAKEN_SCORE_EMPTY_GEM_SLOT과 같음).
     var krakenExcluded =
-        kraken == null ? java.util.Set.<String>of() : SpecUpService.cooldownGemSlots(loadout);
+        kraken == null ? java.util.Set.<String>of() : SpecUpService.krakenExcludedGemSlots(loadout);
     var appliedEdits = new HashMap<String, SpecUpKrakenScore.Edit>();
     Double scoreNow = kraken == null ? null : kraken.before();
     // 추천 순서와 목표 경로 모두 어빌리티 스톤 목표 조합도 고른다(목표 경로 v3).
@@ -1648,7 +1651,10 @@ public class SpecUpGoalService {
     var amount = option.cost() == null ? null : option.cost().amount();
     if (amount == null) return null;
     if ("ABILITY_STONE".equals(option.kind()) || !slotCost(option)) return amount;
-    if (FULL_EACH_STEP.contains(option.cost().code())) return amount;
+    // 빈 칸에 산 보석(GEM_BUY)은 거래할 수 있으므로 그 칸의 이어 올리는 단계는 차이로 잰다(계산 검증 12-01 합의). 귀속은 그대로 단계마다 전부.
+    boolean boughtEarlier =
+        "GEM_BUY".equals(option.cost().code()) && held.containsKey(option.slot());
+    if (FULL_EACH_STEP.contains(option.cost().code()) && !boughtEarlier) return amount;
     // 거래 가능: 그 칸의 첫 단계는 처음 품목과의 차이(목록 비용 그대로), 이어 바꾸는 단계는 새 품목 가격 − 앞 단계에서 산 품목 가격(0 미만은 0).
     if (!held.containsKey(option.slot())) return amount;
     var previous = held.get(option.slot());
@@ -1745,6 +1751,16 @@ public class SpecUpGoalService {
    * 한 칸의 목표 단계들. jumps면 다음 단계부터 끝(max)까지 하나하나가 후보(레벨 점프, 비교 기준과 같음: 계산 검증 11-20 22:21), 아니면 다음 한
    * 단계만.
    */
+  /** 보석 칸 다음 레벨들. 빈 칸(0)은 목록 '보석 장착' 후보처럼 6레벨부터(레벨 점프가 없으면 6 하나). */
+  static List<Integer> gemTargets(int level, boolean jumps) {
+    if (level > 0) return targets(level, 10, jumps);
+    int first = SpecUpService.EMPTY_SLOT_MIN_LEVEL;
+    if (!jumps) return List.of(first);
+    var result = new ArrayList<Integer>();
+    for (int target = first; target <= 10; target++) result.add(target);
+    return result;
+  }
+
   static List<Integer> targets(int current, int max, boolean jumps) {
     if (current >= max) return List.of();
     if (!jumps) return List.of(current + 1);
@@ -1865,8 +1881,10 @@ public class SpecUpGoalService {
               step.changes().subList(1, step.changes().size())));
     }
     for (var gem : state.gems().values())
-      for (int next : targets(gem.level(), 10, jumps)) {
-        String label = gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
+      for (int next : gemTargets(gem.level(), jumps)) {
+        boolean empty = gem.level() == 0;
+        String label =
+            empty ? "빈 칸" : gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
         String target =
             gem.skill() == null ? "보석 " + gem.slot() + "번 · " + label : gem.skill() + " · " + label;
         result.add(
@@ -1874,8 +1892,8 @@ public class SpecUpGoalService {
                 "GEM_LEVEL:" + gem.slot(),
                 "GEM_LEVEL:" + gem.slot() + ":" + next,
                 target,
-                gem.level() + "레벨",
-                next + "레벨",
+                empty ? "빈 칸" : gem.level() + "레벨",
+                empty ? next + "레벨 " + gem.kind() : next + "레벨",
                 gem.icon(),
                 gem.grade(),
                 gem.skill(),
@@ -2458,6 +2476,25 @@ public class SpecUpGoalService {
                   gem.icon(),
                   gem.grade()));
         }
+        // 빈 보석 칸(계산 검증 12-01 P1, PM 총괄): 목록의 '보석 장착' 후보처럼 겁화 6레벨부터 넣는 단계를 칸마다 둔다(레벨 0 = 빈 칸). 넣은
+        // 뒤에는 다른
+        // 보석처럼 다음 레벨로 잇는다. 보석 정보를 받지 못했으면 빈 칸인지 모르므로 넣지 않는다.
+        if (CombatPowerGemModel.observed(loadout.gems()))
+          for (int slot = 0; slot < CombatPowerGemModel.SLOT_COUNT; slot++) {
+            if (occupied(loadout.gems(), slot)) continue;
+            gems.put(
+                slot,
+                new GemSlot(
+                    slot,
+                    CombatPowerGemModel.EMPTY_SLOT_KIND,
+                    CombatPowerGemModel.EMPTY_SLOT_KIND,
+                    0,
+                    0,
+                    false,
+                    null,
+                    null,
+                    null));
+          }
       }
       var refines = new LinkedHashMap<Integer, Item>();
       var advanced = new LinkedHashMap<Integer, Item>();
@@ -2526,6 +2563,13 @@ public class SpecUpGoalService {
         }
       }
       return new State(gems, refines, advanced, quality, engravings, guard, stoneState, null);
+    }
+
+    /** 그 칸에 보석이 있는지(레벨을 모르는 보석도 있는 것으로 센다). */
+    static boolean occupied(CharacterLoadout.Gems gems, int slot) {
+      for (var gem : gems.items())
+        if (gem != null && gem.slot() != null && gem.slot() == slot) return true;
+      return false;
     }
 
     /** option 단계를 적용한 다음 상태. 끝 단계에 닿은 칸은 뺀다. */

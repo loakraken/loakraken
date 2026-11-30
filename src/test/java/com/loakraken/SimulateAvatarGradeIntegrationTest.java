@@ -521,7 +521,7 @@ class SimulateAvatarGradeIntegrationTest {
         .isEqualByComparingTo(before.multiply(ratio, MATH).setScale(2, RoundingMode.HALF_UP));
     var row = result.at("/contributions/0");
     assertThat(row.path("kind").asString()).isEqualTo("AVATAR_GRADE");
-    assertThat(row.path("basis").asString()).contains("mS");
+    assertThat(row.path("basis").asString()).contains("주스탯 배수(1 + 펫 1% 가정").doesNotContain("mS");
     if (target != null) assertThat(row.path("target").asString()).isEqualTo(target);
     if (from != null) assertThat(row.path("from").asString()).isEqualTo(from);
     if (to != null) assertThat(row.path("to").asString()).isEqualTo(to);

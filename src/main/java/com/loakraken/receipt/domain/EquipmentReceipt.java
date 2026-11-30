@@ -186,8 +186,7 @@ public final class EquipmentReceipt {
     for (var item : items) {
       if (item == null || item.type() == null) continue;
       if (ARM_GUARD.equals(item.type())) {
-        excluded.add(
-            new Excluded(item.type(), item.name(), Reason.ARM_GUARD, "완갑은 1차 산정에서 제외합니다."));
+        excluded.add(new Excluded(item.type(), item.name(), Reason.ARM_GUARD, "완갑은 1차 산정에서 제외해요."));
         continue;
       }
       if (!WEAPON.equals(item.type()) && !ARMOR.contains(item.type())) continue;
@@ -204,7 +203,7 @@ public final class EquipmentReceipt {
         // 단계를 모르면 +10 이하(비용 0)로 보지 않는다.
         excluded.add(
             new Excluded(
-                item.type(), item.name(), Reason.UNSUPPORTED_STAGE, "재련 단계를 읽지 못해 산정하지 않았습니다."));
+                item.type(), item.name(), Reason.UNSUPPORTED_STAGE, "재련 단계를 읽지 못해 산정하지 않았어요."));
         complete = false;
         continue;
       }
@@ -217,7 +216,7 @@ public final class EquipmentReceipt {
       if (target == null) {
         excluded.add(
             new Excluded(
-                item.type(), item.name(), Reason.UNSUPPORTED_STAGE, "재련 규칙이 지원하지 않는 단계입니다."));
+                item.type(), item.name(), Reason.UNSUPPORTED_STAGE, "재련 규칙이 지원하지 않는 단계예요."));
         complete = false;
         continue;
       }
@@ -250,8 +249,7 @@ public final class EquipmentReceipt {
       }
       if (!priced) {
         excluded.add(
-            new Excluded(
-                item.type(), item.name(), Reason.PRICE_UNAVAILABLE, "재련 재료 시세를 찾지 못했습니다."));
+            new Excluded(item.type(), item.name(), Reason.PRICE_UNAVAILABLE, "재련 재료 시세를 찾지 못했어요."));
         complete = false;
         continue;
       }
@@ -277,7 +275,7 @@ public final class EquipmentReceipt {
                         + next
                         + "단계 성장 비용은 확인한 값이 엇갈려("
                         + String.format("%,d", growthStage.get().shard())
-                        + " 파편 또는 0) 게임 확인 전까지 빼고 계산했습니다."));
+                        + " 파편 또는 0) 게임 확인 전까지 빼고 계산했어요."));
         }
       // 방어구 한계 해방 비용은 성장 비용 표에 들어 있다(2026-10-25). 무기는 공식 확인 전이라 따로 알린다.
       if (grade == RefiningRules.Grade.JEONYUL
@@ -291,7 +289,7 @@ public final class EquipmentReceipt {
                 Reason.LIMIT_BREAK_UNPRICED,
                 "「"
                     + item.name()
-                    + "」: 무기 21단계 한계 해방 비용(고통의 가시·해방 비용)은 공식 수치를 확인하기 전이라 산정하지 않았습니다."));
+                    + "」: 무기 21단계 한계 해방 비용(고통의 가시·해방 비용)은 공식 수치를 확인하기 전이라 산정하지 않았어요."));
     }
     // 상급 재련: 공식 Tooltip "[상급 재련] N단계"(equipment-tooltip-v5)로 부위마다 알린다. 단계를 모르는 이전 캐시 부위가 있으면
     // 캐릭터마다 한 줄로 알린다. 비용은 재련 v2 전까지 산정하지 않는다.
@@ -307,11 +305,11 @@ public final class EquipmentReceipt {
                 item.type(),
                 item.name(),
                 Reason.ADVANCED_REFINING,
-                "「" + item.name() + "」 상급 재련 " + level + "단계: 아직 산정하지 않습니다(재련 v2 준비 중)."));
+                "「" + item.name() + "」 상급 재련 " + level + "단계: 아직 산정하지 않아요(재련 v2 준비 중)."));
     }
     if (unknownAdvanced)
       excluded.add(
-          new Excluded(null, null, Reason.ADVANCED_REFINING, "상급 재련은 아직 산정하지 않습니다(재련 v2 준비 중)."));
+          new Excluded(null, null, Reason.ADVANCED_REFINING, "상급 재련은 아직 산정하지 않아요(재련 v2 준비 중)."));
     var gold = parts.stream().map(Part::gold).reduce(BigDecimal.ZERO, BigDecimal::add);
     return new Result(List.copyOf(parts), List.copyOf(excluded), gold, complete);
   }
@@ -415,7 +413,7 @@ public final class EquipmentReceipt {
   /** 그 부위 장비 이름으로 알린다(고정 예시를 쓰지 않는다, PM-백엔드 10-10 11:06 P2). */
   static String unsupportedGradeMessage(CharacterLoadout.Equipment item) {
     String name = item.name() == null || item.name().isBlank() ? item.type() : item.name();
-    return "「" + name + "」: 업화·전율 장비가 아니라 산정하지 않습니다.";
+    return "「" + name + "」: 업화·전율 장비가 아니라 산정하지 않아요.";
   }
 
   /** 이름으로 등급을 정한다. 4티어가 아니면 null. */

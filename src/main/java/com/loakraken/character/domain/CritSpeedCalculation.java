@@ -395,7 +395,18 @@ public final class CritSpeedCalculation {
       CritEffectTable.Target target,
       String skill,
       BigDecimal value,
-      String text) {
+      String text,
+      String condition) {
+    NodeBonus(
+        String name,
+        Axis axis,
+        CritEffectTable.Target target,
+        String skill,
+        BigDecimal value,
+        String text) {
+      this(name, axis, target, skill, value, text, null);
+    }
+
     boolean appliesTo(CharacterLoadout.Skill skill) {
       return switch (target) {
         case BACK_ATTACK -> skill.attackType() == CharacterLoadout.AttackType.BACK_ATTACK;
@@ -405,7 +416,15 @@ public final class CritSpeedCalculation {
     }
   }
 
-  public record SkillTripod(String name, BigDecimal value, String text) {}
+  /**
+   * condition: 스킬을 쓰는 방법으로 플레이어가 맞추는 조건이 있으면 그 조건(예: "퍼펙트 존 성공 시", "차지 완료 가정") — 더하되 화면이 조건을 말할 수
+   * 있게 붙인다(PM 총괄 11-30 G3). 조건이 없으면 null.
+   */
+  public record SkillTripod(String name, BigDecimal value, String text, String condition) {
+    public SkillTripod(String name, BigDecimal value, String text) {
+      this(name, value, text, null);
+    }
+  }
 
   /**
    * 켜고 끄는 효과 하나(PM 총괄 23:24). key는 요청 assumptions.toggles의 키다. coreState(직업 핵심 상태·자기 버프)는 기본 켬, 그
@@ -492,7 +511,7 @@ public final class CritSpeedCalculation {
     }
     equipmentSources(loadout, sources);
     cardSources(loadout, sources);
-    gridCoreSources(loadout, input, sources, toggles, unclassified, conditionalRate);
+    gridCoreSources(loadout, input, sources, toggles, unclassified, conditionalRate, skillBonuses);
     braceletToggles(loadout, input, sources, toggles, conditionalRate, conditional);
     classBuffSources(profile, loadout, input, sources, toggles);
     berserkerFrenzy(profile, loadout, input, sources, toggles, limitations);
@@ -564,7 +583,20 @@ public final class CritSpeedCalculation {
             skillBonuses,
             input,
             skillToggles);
-    var mainSkill = mainSkill(skills, sources, toggles);
+    // 주력 스킬(가장 흔한 스킬별 값)은 예전처럼 레벨을 올린 스킬로만 고른다 — 늘 Lv.1인 각성기·초각성기 줄(G1)이 늘어 기준이 바뀌지 않게.
+    var levelOne = new java.util.HashSet<String>();
+    if (loadout.skills() != null)
+      for (var skill : loadout.skills())
+        if (skill != null
+            && skill.name() != null
+            && skill.level() != null
+            && skill.level() < 2
+            && alwaysLevelOne(skill)) levelOne.add(skill.name());
+    var mainSkill =
+        mainSkill(
+            skills.stream().filter(skill -> !levelOne.contains(skill.name())).toList(),
+            sources,
+            toggles);
     // 목표는 주력 스킬 치명타 적중률(2자리)로 잰다. 스킬을 모르면 totalRate(#5, 계산 검증 11-09).
     var targetBase = mainSkill == null ? totalCrit : mainSkill.rate();
     var targetNonStat = targetBase.subtract(critFromStat);
@@ -931,8 +963,9 @@ public final class CritSpeedCalculation {
     // 기본 켬 조건별로 걸린 트라이포드(토글 하나로 묶는다).
     var coreHits = new java.util.LinkedHashMap<CoreCondition, List<SkillTripod>>();
     for (var skill : loadout.skills()) {
-      if (skill == null || skill.name() == null || skill.level() == null || skill.level() < 2)
-        continue;
+      if (skill == null || skill.name() == null || skill.level() == null) continue;
+      // 각성기·초각성기(SkillType 1·100·101)는 늘 Lv.1이라 레벨로 거르지 않는다(계산 검증 11-30 G1).
+      if (skill.level() < 2 && !alwaysLevelOne(skill)) continue;
       var counted = new ArrayList<SkillTripod>();
       var conditional = new ArrayList<SkillTripod>();
       boolean known = true;
@@ -946,7 +979,9 @@ public final class CritSpeedCalculation {
         while (matcher.find()) {
           var value = signed(matcher.group(2), matcher.group(3));
           var entry = new SkillTripod(tripod.name(), scale(value), tripod.effect());
-          if (matcher.group(1) != null) conditional.add(entry);
+          // '…의 치명타 적중률'은 다른 대상(다른 효과·버프)이라 조건부다. 다만 '스킬 및 스택트 효과의'는 이 스킬 자신이라 더한다(계산 검증 11-30 G2).
+          if (matcher.group(1) != null && !ownSkillSubject(tripod.effect(), matcher.start()))
+            conditional.add(entry);
           else if (conditionalClause(tripod.effect(), matcher.start())) {
             var core = coreCondition(tripod.effect(), matcher.start());
             if (core != null)
@@ -955,8 +990,16 @@ public final class CritSpeedCalculation {
                   .add(
                       new SkillTripod(
                           skill.name() + " · " + tripod.name(), entry.value(), entry.text()));
-            if (core != null && input.on(core.key(), true)) counted.add(entry);
-            else conditional.add(entry);
+            if (core != null && input.on(core.key(), true))
+              counted.add(new SkillTripod(entry.name(), entry.value(), entry.text(), core.label()));
+            else if (core == null) {
+              // 스킬을 쓰는 방법으로 맞추는 조건('퍼펙트 존 성공 시'·'…적중 시')은 모두 같은 규칙으로 더하고 조건을 붙인다. 스킬 밖 조건(생명력·파티)은
+              // 조건부로 둔다(PM 총괄 11-30 G3).
+              var played = playedCondition(tripod.effect(), matcher.start());
+              if (played != null)
+                counted.add(new SkillTripod(entry.name(), entry.value(), entry.text(), played));
+              else conditional.add(entry);
+            } else conditional.add(entry);
           } else counted.add(entry);
         }
       }
@@ -975,7 +1018,8 @@ public final class CritSpeedCalculation {
       var damageNodes = new ArrayList<SkillTripod>();
       for (var bonus : bonuses) {
         if (!bonus.appliesTo(skill)) continue;
-        var entry = new SkillTripod(bonus.name(), scale(bonus.value()), bonus.text());
+        var entry =
+            new SkillTripod(bonus.name(), scale(bonus.value()), bonus.text(), bonus.condition());
         if (bonus.axis() == Axis.CRIT) nodes.add(entry);
         else damageNodes.add(entry);
       }
@@ -1017,6 +1061,40 @@ public final class CritSpeedCalculation {
     }
     if (missingTooltip) limitations.add("갱신 전 캐시(최대 5분)라 트라이포드 효과를 읽지 못한 스킬은 스킬별 치명타 적중률을 비워 둡니다.");
     return List.copyOf(result);
+  }
+
+  /** 공식 SkillType 중 늘 Lv.1인 각성기(1)·초각성기(100·101). */
+  static boolean alwaysLevelOne(CharacterLoadout.Skill skill) {
+    var type = skill.skillType();
+    return type != null && (type == 1 || type == 100 || type == 101);
+  }
+
+  /** '…의 치명타 적중률'의 대상이 이 스킬 자신인지("스킬 및 스택트 효과의"). */
+  static boolean ownSkillSubject(String text, int matchStart) {
+    return sentencePrefix(text, matchStart).strip().endsWith("스킬 및 스택트 효과");
+  }
+
+  /** 스킬 밖 조건(생명력·체력 문턱, 파티·아군 버프)은 플레이로 맞추는 조건이 아니다. */
+  private static final Pattern OUTSIDE_CONDITION = Pattern.compile("생명력|체력|파티|아군");
+
+  private static final Pattern PLAYED_CONDITION = Pattern.compile("(?:^|\\s)시[ ,]");
+
+  /**
+   * 일치 위치가 속한 문장 앞쪽 조건이 스킬을 쓰는 방법으로 맞추는 '…시' 조건이면 그 조건 구(마지막 쉼표 뒤, 예: "퍼펙트 존 성공 시"), 아니면
+   * null('…상태에서'·'…일 때'·스킬 밖 조건).
+   */
+  static String playedCondition(String text, int matchStart) {
+    var prefix = sentencePrefix(text, matchStart);
+    var trigger = PLAYED_CONDITION.matcher(prefix);
+    if (!trigger.find() || OUTSIDE_CONDITION.matcher(prefix).find()) return null;
+    var clause = prefix.substring(0, trigger.start() + trigger.group().stripTrailing().length());
+    // 앞 절과는 쉼표나 '…하며'·'…하고'로 이어진다 — 그 뒤만 조건이다.
+    int start = clause.lastIndexOf(',') + 1;
+    for (var joint : List.of("며 ", "고 ")) {
+      int at = clause.lastIndexOf(joint);
+      if (at >= 0) start = Math.max(start, at + joint.length());
+    }
+    return clause.substring(start).strip();
   }
 
   /** 일치 위치가 속한 문장 앞쪽에 "…시"·"…상태에서"·"…일 때" 조건이 있는지. */
@@ -1342,7 +1420,8 @@ public final class CritSpeedCalculation {
       List<Source> sources,
       List<ToggleState> toggles,
       List<String> unclassified,
-      List<String> conditionalRate) {
+      List<String> conditionalRate,
+      List<NodeBonus> skillBonuses) {
     if (loadout.arkGrid() == null) return;
     for (var slot : loadout.arkGrid().slots()) {
       if (slot == null || slot.name() == null || slot.core() == null || slot.point() == null)
@@ -1374,7 +1453,8 @@ public final class CritSpeedCalculation {
       if (slot.name().endsWith("재빠른 공격")) commonCoreSpeed(slot, sources);
       classCoreSpeed(slot, input, sources, toggles);
       if (CritEffectTable.COMMON_CORES.keySet().stream().noneMatch(slot.name()::endsWith))
-        classCoreSources(slot, input, sources, toggles, unclassified, conditionalRate);
+        classCoreSources(
+            slot, input, sources, toggles, unclassified, conditionalRate, skillBonuses);
     }
   }
 
@@ -1385,7 +1465,8 @@ public final class CritSpeedCalculation {
       List<Source> sources,
       List<ToggleState> toggles,
       List<String> unclassified,
-      List<String> conditionalRate) {
+      List<String> conditionalRate,
+      List<NodeBonus> skillBonuses) {
     var rule = CritEffectTable.classCore(slot.name());
     if (rule == null) {
       boolean crit =
@@ -1424,6 +1505,22 @@ public final class CritSpeedCalculation {
       return;
     }
     if (rule.decision() != CritEffectTable.CoreDecision.INCLUDE) return;
+    // 스킬 이름이 붙은 '운명' 치명타 적중률("'운명: 연파' : 연환파신권의 치명타 적중률이 100.0% 증가")은 기본이 아니라 그 스킬에만 더하고, 운명
+    // 효과를 조건으로 붙인다 — 다른 스킬을 쓰면 얻는 스킬 운용 상태라 플레이로 맞추는 조건이다(PM 총괄 11-30 G3·G4).
+    for (var option : slot.core().options()) {
+      if (option == null || option.text() == null || option.threshold() > slot.point()) continue;
+      var skillFate = CORE_SKILL_FATE.matcher(option.text());
+      while (skillFate.find())
+        skillBonuses.add(
+            new NodeBonus(
+                slot.name() + " " + option.threshold() + "P",
+                Axis.CRIT,
+                CritEffectTable.Target.SKILL,
+                skillFate.group(2).strip(),
+                new BigDecimal(skillFate.group(3)),
+                option.text(),
+                "'" + skillFate.group(1) + "' 효과 중"));
+    }
     for (var axis : List.of(Axis.CRIT, Axis.CRIT_DAMAGE)) {
       var pattern = axis == Axis.CRIT ? CORE_RATE_ONLY : CORE_DAMAGE_ONLY;
       var total = BigDecimal.ZERO;
@@ -1455,7 +1552,8 @@ public final class CritSpeedCalculation {
 
   /**
    * 직업 코어(INCLUDE)의 달성 구간 문구. 대상이 스킬 분류 전체인 "일반 스킬의"·"충격 스킬의"는 비교 기준처럼 기본에 더한다(M40 R1·R3). 스킬 이름이
-   * 붙은 문구(예: "섬열란아 치명타 피해량", "연환파신권의 치명타 적중률")는 맞지 않아 더하지 않는다.
+   * 붙은 문구(예: "섬열란아 치명타 피해량", "연환파신권의 치명타 적중률")는 맞지 않아 기본에 더하지 않는다('운명' 스킬 한정 치명타 적중률은
+   * CORE_SKILL_FATE로 그 스킬에만).
    */
   private static final String CORE_SKILL_CATEGORY = "(?:(?:일반|충격) 스킬의\\s*)?";
 
@@ -1467,6 +1565,10 @@ public final class CritSpeedCalculation {
   /** 직업 코어 '운명' 상태의 치명타 적중률: "'운명: 불완전 연소' : 치명타 적중률이 10.0% 증가하고, …" */
   private static final Pattern CORE_RATE_FATE =
       Pattern.compile("'운명: [^']+'\\s*:\\s*치명타 적중률이\\s*" + NUMBER + "%\\s*증가(?:한다\\.|하고)");
+
+  /** 직업 코어 '운명' 상태의 스킬 한정 치명타 적중률: "'운명: 연파' : 연환파신권의 치명타 적중률이 100.0% 증가하고, …" */
+  private static final Pattern CORE_SKILL_FATE =
+      Pattern.compile("'(운명: [^']+)'\\s*:\\s*([^'.:]+?)의 치명타 적중률이\\s*" + NUMBER + "%\\s*증가");
 
   /** 직업 코어의 급소 노출: "급소 노출 효과가 적용되어, 대상이 자신 및 파티원에게 받는 치명타 저항률이 … X% 감소" */
   private static final Pattern CORE_WEAK_POINT =

@@ -508,7 +508,8 @@ public final class CritEffectTable {
           new ClassCore("초순환", CoreDecision.INCLUDE, null),
           // 배틀마스터 질서의 별 "파천격" 18~20P "일반 스킬의 치명타 피해량이 0.5% 증가한다." (14P 섬열란아는 스킬 한정이라 더하지 않음)
           new ClassCore("파천격", CoreDecision.INCLUDE, null),
-          // 인파이터 질서의 해 "충격파" 18~20P "충격 스킬의 치명타 피해량이 0.4% 증가한다." (17P 연환파신권은 스킬 한정이라 더하지 않음)
+          // 인파이터 질서의 해 "충격파" 18~20P "충격 스킬의 치명타 피해량이 0.4% 증가한다." (17P '운명: 연파' 연환파신권 +100은 기본이 아니라
+          // 그 스킬에만 조건을 붙여 더함, PM 총괄 11-30 G4)
           new ClassCore("충격파", CoreDecision.INCLUDE, null));
 
   static ClassCore classCore(String slotName) {

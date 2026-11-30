@@ -611,14 +611,19 @@ public record CharacterLoadoutResponse(
                           new CoreOptionResponse(
                               option.threshold(), option.text(), option.threshold() <= point))
                   .toList();
+      // 활성 젬 하나라도 필요 의지력을 읽지 못하면(정보 없음·숫자 넘침) 일부만 더한 합 대신 null — 시뮬레이터의 젬 읽기 규칙과 같다(코드 리뷰
+      // #1181 P2).
       Integer used = null;
       if (core != null && core.supplyWillpower() != null) {
         used = 0;
-        for (var gem : value.gems())
-          if (gem != null
-              && Boolean.TRUE.equals(gem.active())
-              && gem.detail() != null
-              && gem.detail().requiredWillpower() != null) used += gem.detail().requiredWillpower();
+        for (var gem : value.gems()) {
+          if (gem == null || !Boolean.TRUE.equals(gem.active())) continue;
+          if (gem.detail() == null || gem.detail().requiredWillpower() == null) {
+            used = null;
+            break;
+          }
+          used += gem.detail().requiredWillpower();
+        }
       }
       return new GridSlotResponse(
           value.index(),

@@ -347,8 +347,8 @@ public final class CombatPowerRefineModel {
       var pct = officialAvatarPct(avatar);
       if (pct == null) pct = table;
       if (pct == null) {
-        // 등급 글자도 없고 툴팁 %도 읽지 못하면 캐릭터 정보를 읽지 못한 것(CHARACTER_DATA_UNREADABLE). 등급은 있는데 표에 없으면(희귀 등) 계산식
-        // 확인 전(MODEL_UNCONFIRMED).
+        // 등급 글자도 없고 툴팁 %도 읽지 못하면 캐릭터 정보를 읽지 못한 것(CHARACTER_DATA_UNREADABLE).
+        // 등급은 있는데 표에 없으면(희귀 등) 계산식 확인 전(MODEL_UNCONFIRMED).
         if (reason == null)
           reason =
               avatar.grade() == null

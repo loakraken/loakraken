@@ -187,6 +187,35 @@ class ArkGridRealServiceTest {
         .isEqualTo("CHARACTER_DATA_UNREADABLE");
   }
 
+  /**
+   * 읽지 못한 칸 표시(unparsed)도 부분 이름으로 말한다(#1181 표시): 스톤 보너스 → '어빌리티 스톤', Type 없는 장비 → '장비 종류', 카르마 →
+   * '아크 패시브'. '와/과'는 바로 앞 이름의 받침을 따른다. 정수 넘침처럼 어느 부분인지 모르는 표시가 하나라도 있으면 '캐릭터 정보를 …'.
+   */
+  @Test
+  void 읽지_못한_칸_표시도_부분_이름으로_말한다() throws IOException {
+    var raw = read("l01").path("raw");
+    var input = KrakenScoreInputMapper.from(raw);
+    // 실제 원문에는 표시가 없다(비면 칸 자체가 없을 수 있음) — 빈 목록을 만들고 하나씩 더한다.
+    assertThat(input.path("unparsed").isEmpty()).isTrue();
+    var unparsed = ((tools.jackson.databind.node.ObjectNode) input).putArray("unparsed");
+    unparsed.add("abilityStone.attackbonus");
+    var stone = SERVICE.compute(details(raw), input);
+    assertThat(stone.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(stone.reason()).isEqualTo("어빌리티 스톤 정보를 읽지 못해 계산하지 않았습니다.");
+    unparsed.add(KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT);
+    assertThat(SERVICE.compute(details(raw), input).reason())
+        .isEqualTo("어빌리티 스톤과 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    unparsed.add("arkPassive.evolution.karma");
+    unparsed.add(KrakenScoreInputMapper.UNPARSED_EQUIPMENT_TYPE);
+    assertThat(SERVICE.compute(details(raw), input).reason())
+        .isEqualTo("아크 패시브, 어빌리티 스톤, 팔 보호구와 장비 종류 정보를 읽지 못해 계산하지 않았습니다.");
+    unparsed.add(KrakenScoreInputMapper.UNPARSED_NUMBER_OVERFLOW);
+    var overflow = SERVICE.compute(details(raw), input);
+    assertThat(overflow.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(overflow.reason()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(overflow.percent()).isNull();
+  }
+
   @Test
   void 젬_효과_수치가_비면_0퍼센트_대신_계산하지_않는다() throws IOException {
     // 코드 리뷰 10-25: 젬 효과가 비면 그 옵션이 0%로 나왔다(실제 예: 공격력 Lv.28 = 1.02%).

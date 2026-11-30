@@ -2,6 +2,7 @@ package com.loakraken.character.application;
 
 import com.loakraken.character.domain.CharacterPosition;
 import com.loakraken.character.domain.KrakenScoreEngine;
+import com.loakraken.character.domain.KrakenScoreInputMapper;
 import com.loakraken.character.domain.KrakenScoreSupport;
 import com.loakraken.character.domain.KrakenScoreTier;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -162,8 +163,8 @@ public class KrakenScoreService {
   static final String CHARACTER = "캐릭터";
 
   /**
-   * '무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.'(셋이면 'A, B와 C'). '와' 바로 앞 이름에 받침이 있으면 '과'(예: '무기와 어빌리티 스톤'은 '와', '어빌리티
-   * 스톤과 팔 보호구'는 '과').
+   * '무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.'(셋이면 'A, B와 C'). '와' 바로 앞 이름에 받침이 있으면 '과'(예: '무기와 어빌리티 스톤'은
+   * '와', '어빌리티 스톤과 팔 보호구'는 '과').
    */
   public static String unreadableSentence(List<String> parts) {
     String names =

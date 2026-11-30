@@ -1383,9 +1383,21 @@ public class StatsQueryService {
     // 하므로 지울 시점을 알 수 없어, 캐시를 쓸 때마다 한 번 확인한다.
     if (hit.isPresent() && !(hit.get() instanceof ListsCharacters rows && stopListed(rows)))
       return hit.get();
-    var value = guard(loader);
-    cache.save(key, value);
-    return value;
+    // 저장할 열쇠의 목록 값과 집계를 한 스냅숏에서 읽는다(코드 리뷰 보안 #864 P3 후속): 위에서 읽은 값과 집계 사이에 목록이 바뀌면(빼고 다시
+    // 넣기 포함) 새 목록으로 센 값이 옛 목록 열쇠에 10분 남던 창을 닫는다.
+    var fresh =
+        guard(() -> snapshot.read(() -> new Revised<>(stats.exclusionRevision(), loader.get())));
+    cache.save(baseKey + ":x" + fresh.revision(), fresh.value());
+    return fresh.value();
+  }
+
+  private record Revised<T>(String revision, T value) {}
+
+  private StatsSnapshot snapshot = StatsSnapshot.DIRECT;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void snapshot(StatsSnapshot snapshot) {
+    this.snapshot = snapshot;
   }
 
   private boolean stopListed(ListsCharacters rows) {

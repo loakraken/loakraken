@@ -192,8 +192,7 @@ class KrakenScoreInputMapperTest {
     var overflow = base.deepCopy();
     for (var point : overflow.path("ArkPassive").path("Points"))
       if ("깨달음".equals(point.path("Name").asString("")))
-        ((tools.jackson.databind.node.ObjectNode) point)
-            .put("Description", "6랭크 99999999999레벨");
+        ((tools.jackson.databind.node.ObjectNode) point).put("Description", "6랭크 99999999999레벨");
     var overflowInput = KrakenScoreInputMapper.from(overflow);
     assertThat(overflowInput.path("unparsed").toString()).contains("number.overflow");
     assertThat(com.loakraken.character.application.KrakenScoreService.scorable(overflowInput))

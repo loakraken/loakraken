@@ -97,8 +97,8 @@ public final class KrakenScoreInputMapper {
   public static final String UNPARSED_VAMBRACE_COUNT = "armory.equipment.vambrace.count";
 
   /**
-   * 읽지 못한 칸 값: 공식 글의 정수가 int·long을 넘음(#1179). 그 칸은 null이 되고 엔진은 0으로 읽으므로 크라켄 점수·딜러 전투력을 내지 않는다(코드 리뷰
-   * #1181 P1: 낮은 점수를 OK로 내지 않음).
+   * 읽지 못한 칸 값: 공식 글의 정수가 int·long을 넘음(#1179). 그 칸은 null이 되고 엔진은 0으로 읽으므로 크라켄 점수·딜러 전투력을 내지 않는다(코드
+   * 리뷰 #1181 P1: 낮은 점수를 OK로 내지 않음).
    */
   public static final String UNPARSED_NUMBER_OVERFLOW = "number.overflow";
 
@@ -106,7 +106,8 @@ public final class KrakenScoreInputMapper {
   public static final String UNPARSED_EQUIPMENT_TYPE = "armory.equipment.type";
 
   /** from() 한 번 안에서 정수 넘침이 있었는지(intNode·longNode가 표시, unparsed가 읽음). */
-  private static final ThreadLocal<boolean[]> OVERFLOW = ThreadLocal.withInitial(() -> new boolean[1]);
+  private static final ThreadLocal<boolean[]> OVERFLOW =
+      ThreadLocal.withInitial(() -> new boolean[1]);
 
   /** 공식 원문의 직업·아크 패시브 효과 설명으로 딜러·서포터 판정(CharacterPosition과 같은 규칙). 근거가 없으면 role null. */
   public static CharacterPosition position(JsonNode raw, String className) {

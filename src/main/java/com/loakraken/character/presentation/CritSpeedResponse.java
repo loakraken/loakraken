@@ -72,7 +72,10 @@ public record CritSpeedResponse(
                 crit.damage().observed(),
                 crit.damage().total(),
                 crit.damage().assumed(),
-                crit.damage().skillLimited()),
+                crit.damage().skillLimited(),
+                crit.damage().skillUnconfirmed().stream()
+                    .map(CritSpeedSkillTripodResponse::from)
+                    .toList()),
             crit.unavailableReason(),
             crit.mainSkillRate(),
             crit.mainSkillCount(),
@@ -165,10 +168,24 @@ public record CritSpeedResponse(
       @Schema(description = "합산한 스킬 한정 노드(공식 문구 포함)") List<CritSpeedSkillTripodResponse> nodes,
       @Schema(
               description =
-                  "이 스킬의 치명타 피해(%): 기본 치명타 피해(crit.damage.total) + 이 스킬에만 붙는 노드(예: 분노의 망치 → 해방 스킬)")
+                  "이 스킬의 치명타 피해(%): 기본 치명타 피해 + 이 스킬에만 붙는 노드·코어(예: 분노의 망치 → 해방 스킬, 일격 → 방향성 공격 스킬) + damageTripod(트라이포드 문구를 못 읽었으면 트라이포드 몫 없이)")
           BigDecimal damage,
-      @Schema(description = "합산한 스킬 한정 치명타 피해 노드(공식 문구 포함)")
-          List<CritSpeedSkillTripodResponse> damageNodes) {
+      @Schema(description = "합산한 스킬 한정 치명타 피해 노드·코어(공식 문구 포함)")
+          List<CritSpeedSkillTripodResponse> damageNodes,
+      @Schema(description = "합산한 선택 트라이포드 치명타 피해 합. 갱신 전 캐시라 트라이포드 문구가 없으면 null")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal damageTripod,
+      @Schema(
+              description =
+                  "합산한 트라이포드 치명타 피해(스킬을 쓰는 방법으로 맞추는 조건이면 condition, 보스 대상 가정은 그 가정). 없으면 빈 목록")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> damageTripods,
+      @Schema(
+              description =
+                  "조건부라 합산하지 않은 트라이포드 치명타 피해(확률로 걸리는 효과, 다른 대상, '…상태에서'·'…일 때' 등). condition에 조건이 늘 있다")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> damageConditional) {
     static CritSpeedSkillResponse from(CritSpeedCalculation.SkillCrit skill) {
       return new CritSpeedSkillResponse(
           skill.name(),
@@ -183,13 +200,17 @@ public record CritSpeedResponse(
           skill.node(),
           skill.nodes().stream().map(CritSpeedSkillTripodResponse::from).toList(),
           skill.damage(),
-          skill.damageNodes().stream().map(CritSpeedSkillTripodResponse::from).toList());
+          skill.damageNodes().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageTripod(),
+          skill.damageTripods().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageConditional().stream().map(CritSpeedSkillTripodResponse::from).toList());
     }
   }
 
   public record CritSpeedSkillTripodResponse(
       String name,
-      @Schema(description = "치명타 적중률 증가(%)") BigDecimal value,
+      @Schema(description = "증가 값(%): 치명타 적중률 행이면 적중률, 치명타 피해 행(damage*·skillUnconfirmed)이면 치명타 피해")
+          BigDecimal value,
       @Schema(description = "공식 트라이포드 효과 문구") String text,
       @Schema(
               description =
@@ -262,7 +283,12 @@ public record CritSpeedResponse(
       @Schema(description = "켠 스킬 한정 치명타 피해 토글 합(total에 포함). 없으면 null")
           @NullableResponse
           @OptionalResponse
-          BigDecimal skillLimited) {}
+          BigDecimal skillLimited,
+      @Schema(
+              description =
+                  "소속 스킬을 공식 자료로 가릴 수 없는 분류(포격 스킬, 핸드건 및 라이플 스킬)의 치명타 피해: 어느 스킬에도 넣지 않았고 condition에 이유를 담는다. 없으면 빈 목록")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> skillUnconfirmed) {}
 
   public record CritSpeedBluntThornResponse(
       @Schema(description = "EQUIPPED_NODE: 장착 노드 공식 문구, REFERENCE_LEVEL_2: 미장착이라 공식 Lv.2 문구 기준")

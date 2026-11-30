@@ -40,7 +40,8 @@ public final class CritEffectTable {
           // 0. 공통(진화)
           new NodeRule("예리한 감각", Decision.INCLUDE, null),
           new NodeRule("혼신의 강타", Decision.INCLUDE, null),
-          new NodeRule("일격", Decision.INCLUDE, Decision.EXCLUDE),
+          // 치명타 피해는 방향성 공격 스킬에만(스킬별, PM 총괄 12-01 판정 (2))
+          new NodeRule("일격", Decision.INCLUDE, Decision.SKILL),
           new NodeRule("달인", Decision.INCLUDE, null),
           // 1. 직업 각인
           new NodeRule("격분", null, Decision.INCLUDE),
@@ -51,7 +52,9 @@ public final class CritEffectTable {
           new NodeRule("곡예사", null, Decision.SKILL),
           new NodeRule("그림자 맹수", Decision.SKILL, Decision.EXCLUDE),
           new NodeRule("영혼친화력", Decision.INCLUDE, null),
-          new NodeRule("어둠의 장송곡", null, Decision.EXCLUDE),
+          new NodeRule("어둠의 장송곡", null, Decision.SKILL),
+          new NodeRule("숙련된 힘", null, Decision.SKILL),
+          new NodeRule("치명적인 베기", null, Decision.SKILL),
           // "마력 해방 중 치명타 적중률이 30.0% 증가한다." · "마력 해방 중 … 치명타 피해가 55.0% 증가한다." 비교 기준은 합계·주력기·스킬별 어디에도
           // 더하지 않는다(계산 검증 11-16) → 마력 해방 상태 토글, 기본 끔(PM 총괄 11-16 치적·공속 표 C).
           new NodeRule("점화의 불씨", Decision.TOGGLE, null),
@@ -119,11 +122,15 @@ public final class CritEffectTable {
     return NODES.get(nodeName.replaceFirst("\\s+Lv\\.\\d+$", "").strip());
   }
 
-  /** 스킬 한정 효과의 대상. SKILL은 스킬 이름, CATEGORY는 공식 스킬 Tooltip 제목의 분류("[해방 스킬]"), BACK_ATTACK은 공격 타입. */
+  /**
+   * 스킬 한정 효과의 대상. SKILL은 스킬 이름, CATEGORY는 공식 스킬 Tooltip 제목의 분류("[해방 스킬]"), BACK_ATTACK은 공격 타입,
+   * DIRECTIONAL은 '방향성 공격 스킬'(공식 공격 타입 백 어택·헤드 어택, PM 총괄 12-01 판정 (2)).
+   */
   public enum Target {
     SKILL,
     CATEGORY,
-    BACK_ATTACK
+    BACK_ATTACK,
+    DIRECTIONAL
   }
 
   /**
@@ -174,7 +181,62 @@ public final class CritEffectTable {
               "급습 스킬",
               1,
               true,
+              null),
+          // 스킬별 치명타 피해(PM 총괄 12-01, 계산 검증 범위 기록 M40 나머지). "방향성 공격 스킬의 치명타 피해가 32.0% 증가"(공식 범위만, 판정
+          // (2))
+          new SkillBonus(
+              "일격",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.DIRECTIONAL,
+              null,
+              1,
+              false,
+              null),
+          // "사신화 상태에서 사용 시 적에게 주는 치명타 피해량이 45.0% 증가" — 직업 상태(사신화) 가정과 함께
+          new SkillBonus(
+              "어둠의 장송곡",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.SKILL,
+              "데스 피날레",
+              1,
+              true,
+              null),
+          // "플레임 블레이드의 피해량이 30.0% 증가하고, 치명타 피해가 90.0% 증가하며, …"
+          new SkillBonus(
+              "숙련된 힘",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.SKILL,
+              "플레임 블레이드",
+              1,
+              false,
+              null),
+          // "난무 스킬 치명타 피해량이 8.0% 증가" — 공식 Tooltip 분류 '[난무 스킬]'(계산 검증 12-01 확인)
+          new SkillBonus(
+              "치명적인 베기",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.CATEGORY,
+              "난무 스킬",
+              1,
+              false,
               null));
+
+  /** 소속 스킬을 공식 자료로 가릴 수 없는 분류의 치명타 피해 노드(PM 총괄 12-01 판정 (5)): 노드 이름과 분류. */
+  public record UnsourcedGroup(String node, String group) {}
+
+  private static final List<UnsourcedGroup> UNSOURCED_GROUPS =
+      List.of(
+          // "포격 스킬의 치명타 피해량이 8.0% 증가한다." — 포격 스킬을 가리는 공식 분류 표시가 없다(계산 검증 12-01).
+          new UnsourcedGroup("신속 포격", "포격 스킬"),
+          // "핸드건 및 라이플 스킬의 치명타 피해가 4.5% 증가한다." — Tooltip에 스탠스만 있고 무기 구분이 없다.
+          new UnsourcedGroup("급소 전문가", "핸드건 및 라이플 스킬"));
+
+  /** "신속 포격 Lv.2" → 그 분류. 없으면 null. */
+  public static UnsourcedGroup unsourcedGroup(String nodeName) {
+    if (nodeName == null) return null;
+    var base = nodeName.replaceFirst("\\s+Lv\\.\\d+$", "").strip();
+    for (var group : UNSOURCED_GROUPS) if (group.node().equals(base)) return group;
+    return null;
+  }
 
   static SkillBonus skillBonus(String base, CritSpeedCalculation.Axis axis) {
     for (var bonus : SKILL_BONUSES)
@@ -486,7 +548,9 @@ public final class CritEffectTable {
   public enum CoreDecision {
     INCLUDE,
     WEAK_POINT,
-    SITUATIONAL
+    SITUATIONAL,
+    /** 스킬 이름이 붙은 치명타 피해 문구만 그 스킬에 더한다(기본·합계에는 아무것도 더하지 않음, 스킬별 치명타 피해 PM 총괄 12-01). */
+    SKILL_ONLY
   }
 
   public record ClassCore(String core, CoreDecision decision, String label) {}
@@ -510,7 +574,13 @@ public final class CritEffectTable {
           new ClassCore("파천격", CoreDecision.INCLUDE, null),
           // 인파이터 질서의 해 "충격파" 18~20P "충격 스킬의 치명타 피해량이 0.4% 증가한다." (17P '운명: 연파' 연환파신권 +100은 기본이 아니라
           // 그 스킬에만 조건을 붙여 더함, PM 총괄 11-30 G4)
-          new ClassCore("충격파", CoreDecision.INCLUDE, null));
+          new ClassCore("충격파", CoreDecision.INCLUDE, null),
+          // 스킬 이름이 붙은 치명타 피해만(스킬별, 계산 검증 12-01 범위 기록·Q1): 기상술사 "광역 낙뢰" 10P 가디언의 낙뢰 +10, 기공사 "불영세"
+          // 17P
+          // 무상신권 +20, 슬레이어 "회오리" '운명: 회오리' 허리케인 소드 +60(17P에서 다시 나와도 한 번).
+          new ClassCore("광역 낙뢰", CoreDecision.SKILL_ONLY, null),
+          new ClassCore("불영세", CoreDecision.SKILL_ONLY, null),
+          new ClassCore("회오리", CoreDecision.SKILL_ONLY, null));
 
   static ClassCore classCore(String slotName) {
     if (slotName == null) return null;

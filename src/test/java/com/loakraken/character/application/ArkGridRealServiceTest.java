@@ -172,7 +172,8 @@ class ArkGridRealServiceTest {
     ((tools.jackson.databind.node.ObjectNode) input.path("arkGrid").path("gemEffects").path(0))
         .putNull("effect");
     var missing = SERVICE.compute(details(raw), input);
-    assertThat(missing.reasonCode()).isEqualTo("UNAVAILABLE");
+    // 캐릭터 공식 정보(젬 효과 수치)를 읽지 못함: CHARACTER_DATA_UNREADABLE(프론트 11-30, 이 한 경우만). 코어 없음 등은 UNAVAILABLE 그대로.
+    assertThat(missing.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
     assertThat(missing.percent()).isNull();
   }
 }

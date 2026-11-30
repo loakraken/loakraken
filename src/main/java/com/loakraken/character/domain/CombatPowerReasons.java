@@ -66,6 +66,14 @@ public final class CombatPowerReasons {
   public static final Reason GAME_UPDATE_UNSUPPORTED =
       new Reason("GAME_UPDATE_UNSUPPORTED", "게임 업데이트로 바뀐 장비 정보라 아직 계산하지 않아요");
 
+  /**
+   * 캐릭터 자신의 공식 정보(툴팁 숫자·줄)를 읽지 못해 계산하지 않음(QA v0.3.17 P2-2, PM 총괄 11-30 (A)): 완갑 기본 공격력 +N, 아바타 %,
+   * 주스탯·무기 공격력·기본 공격력·카르마·아크 패시브·아크 그리드·팔찌 줄 등. 계산식이 확인 중(MODEL_UNCONFIRMED)인 것과 다르다. 원래 문장은 basis에
+   * 그대로 준다. 무기 추가 피해는 기존 코드(WEAPON_ADD_DAMAGE_UNREADABLE) 그대로.
+   */
+  public static final Reason CHARACTER_DATA_UNREADABLE =
+      new Reason("CHARACTER_DATA_UNREADABLE", "캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+
   /** 시뮬레이터 이유 문장 → 코드. 모르는 문장은 MODEL_UNCONFIRMED로 둔다(계산하지 않았다는 뜻은 같음). */
   public static Reason classify(String simulatorReason) {
     if (simulatorReason == null) return MODEL_UNCONFIRMED;
@@ -85,6 +93,8 @@ public final class CombatPowerReasons {
     if (simulatorReason.contains("각인 정보가 없어")) return ENGRAVING_MISSING;
     if (simulatorReason.contains("각인 설명값이 계수표와 달라")) return ENGRAVING_MISMATCH;
     if (simulatorReason.contains("레벨 조합의 각인 수치")) return ENGRAVING_LEVEL_UNCONFIRMED;
+    // 위의 구체적인 코드에 들지 않은 '…을 읽지 못해 …'·'…을 읽지 못했습니다'는 모두 캐릭터 공식 정보를 읽지 못한 경우다.
+    if (simulatorReason.contains("읽지 못")) return CHARACTER_DATA_UNREADABLE;
     return MODEL_UNCONFIRMED;
   }
 }

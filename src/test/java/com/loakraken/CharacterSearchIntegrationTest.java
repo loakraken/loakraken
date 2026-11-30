@@ -42,6 +42,7 @@ class CharacterSearchIntegrationTest {
   @Autowired private StringRedisTemplate redis;
   @Autowired private JsonMapper mapper;
   @Autowired private JdbcClient jdbc;
+  @Autowired private com.loakraken.character.application.CharacterCardPort cardPort;
   @MockitoBean private CharacterDetailsPort detailsPort;
 
   @BeforeEach
@@ -310,6 +311,107 @@ class CharacterSearchIntegrationTest {
         mapper.readTree(request("/api/v1/characters/search?characterName=" + encode(NAME)).body());
     assertThat(search.at("/data/siblings/0/position").asText()).isEqualTo("SUPPORT");
     assertThat(search.at("/data/siblings/1/position").isNull()).isTrue();
+  }
+
+  /**
+   * 제외 목록 캐릭터는 저장된 역할이 있어도 원정대 응답에 역할이 없다(#1201 코드 리뷰 P3): 서버를 정한 항목과 모든 서버 항목 둘 다, 원정대 조회와 검색 응답 둘
+   * 다. 제외 목록에 없는 캐릭터는 그대로 붙는다.
+   */
+  @Test
+  void 제외_목록_캐릭터는_저장된_역할이_있어도_원정대_역할이_없다() throws Exception {
+    var oneServer = NAME + "정지일";
+    var allServers = NAME + "정지모두";
+    var names = List.of(NAME, oneServer, allServers);
+    try {
+      var siblings =
+          List.of(
+              new com.loakraken.character.domain.CharacterSibling(
+                  NAME, "루페온", "바드", 70, new BigDecimal("1700.5")),
+              new com.loakraken.character.domain.CharacterSibling(
+                  oneServer, "루페온", "홀리나이트", 70, new BigDecimal("1690")),
+              new com.loakraken.character.domain.CharacterSibling(
+                  allServers, "루페온", "도화가", 70, new BigDecimal("1680")));
+      when(detailsPort.fetchSiblings(NAME)).thenReturn(siblings);
+      for (var name : names)
+        jdbc.sql(
+                """
+            INSERT INTO characters (character_id, character_name, server_name, class_name, item_level,
+              last_synced_at, profile_refreshed_at, position, position_observed_at)
+            VALUES (:id, :n, '루페온', '바드', 1700, :at, :at, 'SUPPORT', :at)
+            """)
+            .param("id", java.util.UUID.randomUUID())
+            .param("n", name)
+            .param("at", java.time.OffsetDateTime.now())
+            .update();
+      jdbc.sql(
+              "INSERT INTO public_exclusion (character_name, server_name, reason_code) VALUES (:n, '루페온', 'PRIVACY_STOP')")
+          .param("n", oneServer)
+          .update();
+      jdbc.sql(
+              "INSERT INTO public_exclusion (character_name, server_name, reason_code) VALUES (:n, NULL, 'PRIVACY_STOP')")
+          .param("n", allServers)
+          .update();
+      var roster =
+          mapper.readTree(
+              request("/api/v1/characters/siblings?characterName=" + encode(NAME)).body());
+      assertThat(roster.at("/data/siblings/0/position").asText()).isEqualTo("SUPPORT");
+      assertThat(roster.at("/data/siblings/1/characterName").asText()).isEqualTo(oneServer);
+      assertThat(roster.at("/data/siblings/1/position").isNull()).isTrue();
+      assertThat(roster.at("/data/siblings/2/characterName").asText()).isEqualTo(allServers);
+      assertThat(roster.at("/data/siblings/2/position").isNull()).isTrue();
+      var fetched = profile();
+      when(detailsPort.fetch(NAME))
+          .thenReturn(
+              new FetchedCharacter(
+                  com.loakraken.CharacterTestFixture.details(
+                      fetched.details().profile(), fetched.details().loadout(), siblings),
+                  "{}",
+                  "[]"));
+      var search =
+          mapper.readTree(
+              request("/api/v1/characters/search?characterName=" + encode(NAME)).body());
+      assertThat(search.at("/data/siblings/0/position").asText()).isEqualTo("SUPPORT");
+      assertThat(search.at("/data/siblings/1/position").isNull()).isTrue();
+      assertThat(search.at("/data/siblings/2/position").isNull()).isTrue();
+    } finally {
+      jdbc.sql("DELETE FROM public_exclusion WHERE character_name IN (:names)")
+          .param("names", names)
+          .update();
+      jdbc.sql("DELETE FROM characters WHERE character_name IN (:names)")
+          .param("names", names)
+          .update();
+    }
+  }
+
+  /**
+   * 역할 질의 하나가 묶는 이름 수에는 상한이 있다(#1201 코드 리뷰 P3). 상한을 넘는 이름은 원정대 차례로 앞에서부터 상한까지만 읽고, 나머지는 관측한 적 없는
+   * 캐릭터처럼 역할이 없다.
+   */
+  @Test
+  void 역할_질의는_이름을_상한까지만_묶는다() {
+    int cap = com.loakraken.character.application.CharacterCardPort.MAX_POSITION_NAMES;
+    var names = new java.util.ArrayList<String>();
+    for (int i = 0; i <= cap; i++) names.add("역할상한" + i);
+    try {
+      for (var name : names)
+        jdbc.sql(
+                """
+            INSERT INTO characters (character_id, character_name, server_name, class_name, item_level,
+              last_synced_at, profile_refreshed_at, position, position_observed_at)
+            VALUES (:id, :n, '루페온', '바드', 1700, :at, :at, 'SUPPORT', :at)
+            """)
+            .param("id", java.util.UUID.randomUUID())
+            .param("n", name)
+            .param("at", java.time.OffsetDateTime.now())
+            .update();
+      var roles = cardPort.positions("루페온", new java.util.LinkedHashSet<>(names));
+      assertThat(roles).hasSize(cap);
+      assertThat(roles).containsKey(names.getFirst()).doesNotContainKey(names.getLast());
+    } finally {
+      jdbc.sql("DELETE FROM characters WHERE character_name IN (:names)")
+          .param("names", names)
+          .update();
+    }
   }
 
   @Test

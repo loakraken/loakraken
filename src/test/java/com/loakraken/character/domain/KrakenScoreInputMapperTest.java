@@ -117,6 +117,67 @@ class KrakenScoreInputMapperTest {
         .isEqualTo(doc.path("expectedScore").asDouble());
   }
 
+  /**
+   * 완갑이 둘이면(#1175, 재련 모델 #1171과 같은 규칙) 크라켄 점수와 딜러 전투력을 내지 않는다: 완갑 칸을 비우고 읽지 못한 칸(unparsed)에 남겨, 점수
+   * 가능 여부(scorable)와 딜러 전투력 입력 확인(complete)이 모두 막는다. 완갑 하나는 그대로.
+   */
+  @Test
+  void 완갑이_둘이면_점수와_딜러_전투력을_내지_않는다() throws IOException {
+    var raw = read("l01").path("raw").deepCopy();
+    var single = KrakenScoreInputMapper.from(raw);
+    assertThat(single.path("unparsed").toString()).doesNotContain("vambrace");
+    assertThat(single.at("/armory/equipment/vambrace/baseAtkFlat").isNumber()).isTrue();
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(single)).isTrue();
+    JsonNode guard = null;
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString(""))) guard = item;
+    assertThat(guard).isNotNull();
+    ((tools.jackson.databind.node.ArrayNode) raw.path("ArmoryEquipment")).add(guard.deepCopy());
+    var twice = KrakenScoreInputMapper.from(raw);
+    assertThat(twice.path("unparsed").toString()).contains("armory.equipment.vambrace.count");
+    assertThat(twice.at("/armory/equipment/vambrace/baseAtkFlat").isNumber()).isFalse();
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(twice)).isFalse();
+    assertThat(DealerCombatPower.complete(twice)).isFalse();
+  }
+
+  /**
+   * 완갑이 있는데 기본 공격력 +N을 읽지 못하면(줄 없음·숫자 없음·'+,'·툴팁 빔) 엔진이 0으로 계산하므로 점수를 내지 않는다(계산 검증 11-30 16:42: 실제
+   * 원문 3,803.49가 OK 3,697.37·3,310.58로 나오던 모양). 실제 원문(중립 이름)에서 그 토큰만 바꿨다.
+   */
+  @Test
+  void 완갑_칸을_하나라도_읽지_못하면_점수를_내지_않는다() throws IOException {
+    var original =
+        MAPPER.readTree(
+            new ClassPathResource("combat-power/avatar-grade-mid-20261129.json")
+                .getContentAsString(StandardCharsets.UTF_8));
+    assertThat(
+            com.loakraken.character.application.KrakenScoreService.scorable(
+                KrakenScoreInputMapper.from(original)))
+        .isTrue();
+    var shapes = new java.util.LinkedHashMap<String, java.util.function.UnaryOperator<String>>();
+    shapes.put("줄 없음", t -> t.replace("<BR>기본 공격력 +5980", ""));
+    shapes.put("숫자 없음", t -> t.replace("기본 공격력 +5980", "기본 공격력 +"));
+    shapes.put("'+,'", t -> t.replace("기본 공격력 +5980", "기본 공격력 +,"));
+    shapes.put("툴팁 빔", t -> "");
+    for (var shape : shapes.entrySet()) {
+      var raw = original.deepCopy();
+      int changed = 0;
+      for (var item : raw.path("ArmoryEquipment"))
+        if ("완갑".equals(item.path("Type").asString(""))) {
+          var before = item.path("Tooltip").asString("");
+          var after = shape.getValue().apply(before);
+          if (!after.equals(before)) changed++;
+          ((tools.jackson.databind.node.ObjectNode) item).put("Tooltip", after);
+        }
+      assertThat(changed).as(shape.getKey()).isEqualTo(1);
+      var input = KrakenScoreInputMapper.from(raw);
+      assertThat(com.loakraken.character.application.KrakenScoreService.scorable(input))
+          .as(shape.getKey())
+          .isFalse();
+      assertThat(DealerCombatPower.complete(input)).as(shape.getKey()).isFalse();
+    }
+  }
+
   @Test
   void 빈_원문이나_모르는_모양이어도_예외_없이_빈_입력을_만든다() throws IOException {
     for (var raw :

@@ -2,6 +2,7 @@ package com.loakraken.character.application;
 
 import com.loakraken.character.domain.CharacterPosition;
 import com.loakraken.character.domain.KrakenScoreEngine;
+import com.loakraken.character.domain.KrakenScoreInputMapper;
 import com.loakraken.character.domain.KrakenScoreSupport;
 import com.loakraken.character.domain.KrakenScoreTier;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -113,6 +114,16 @@ public class KrakenScoreService {
    */
   public static boolean scorable(JsonNode input) {
     var arkPassive = input.path("arkPassive");
+    // 완갑이 둘이면 어느 값인지 몰라 점수를 내지 않는다(#1175).
+    for (var unparsed : input.path("unparsed"))
+      if (KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT.equals(unparsed.asString("")))
+        return false;
+    // 완갑이 있는데 주스탯·무기 공격력·기본 공격력 +N·기본 공격력 %를 하나라도 읽지 못하면 엔진이 0으로 계산하므로 점수를 내지 않는다(계산 검증
+    // 11-30 16:42, 재련 모델 #1171과 같은 규칙).
+    var vambrace = input.path("armory").path("equipment").path("vambrace");
+    if (vambrace.isObject())
+      for (var field : List.of("stat", "weaponAtkFlat", "baseAtkFlat", "baseAtkPercent"))
+        if (!vambrace.path(field).isNumber()) return false;
     return input.path("armory").path("equipment").path("weapon").path("stat").isNumber()
         && arkPassive.path("evolution").path("points").isNumber()
         && arkPassive.path("enlightenment").path("points").isNumber()

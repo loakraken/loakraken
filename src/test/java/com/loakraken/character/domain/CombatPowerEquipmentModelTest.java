@@ -221,6 +221,23 @@ class CombatPowerEquipmentModelTest {
         .isTrue();
   }
 
+  /**
+   * 깨진 % 값('1.10.30%'·'.10.30%')은 다른 숫자로 읽지 않고(뒤쪽 '10.30'을 잡지 않음) 읽지 못한 값이라 공식 설명과 같지 않다(예외도 아님, PM
+   * 총괄 11-30: #1178 코드 리뷰 P3를 #1175에).
+   */
+  @Test
+  void 깨진_퍼센트_값은_다른_숫자로_읽지_않는다() {
+    for (var description : List.of("적에게 주는 피해가 1.10.30% 증가한다.", "적에게 주는 피해가 .10.30% 증가한다.")) {
+      var engraving = engraving("기습의 대가", 4, 1, description);
+      org.assertj.core.api.Assertions.assertThatCode(
+              () ->
+                  assertThat(CombatPowerEquipmentModel.matchesOfficial(COEFFICIENTS, engraving))
+                      .as(description)
+                      .isFalse())
+          .doesNotThrowAnyException();
+    }
+  }
+
   private static CharacterLoadout.PassiveEngraving engraving(
       String name, int book, int stone, String description) {
     return new CharacterLoadout.PassiveEngraving(stone, "유물", book, name, description);

@@ -278,6 +278,15 @@ public class SpecUpDetailService {
       int order) {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
     var path = goals.path(characterName, pick, limit, free);
+    // 줄은 추천 순서를 만든 장비로 만든다(코드 리뷰 #1208 P2): 두 읽기 사이에 캐릭터를 다시 불러왔으면 추천 순서를 한 번 다시 받는다(새 장비의
+    // 추천 순서). 그래도 다르면 그 장비의 줄을 만들지 않는다(단계 값만).
+    var snapshot = simulator.snapshot(characterName);
+    if (!java.util.Objects.equals(snapshot.fetchedAt(), path.fetchedAt())) {
+      path = goals.path(characterName, pick, limit, free);
+      snapshot = simulator.snapshot(characterName);
+    }
+    boolean sameGear = java.util.Objects.equals(snapshot.fetchedAt(), path.fetchedAt());
+    if (!sameGear) mismatch("step_gear_changed");
     SpecUpGoalService.Step step = null;
     SpecUpGoalService.Step previous = null;
     for (var each : path.steps()) {
@@ -287,9 +296,9 @@ public class SpecUpDetailService {
     if (step == null) throw new BusinessException(SpecUpErrorCode.SPEC_UP_CANDIDATE_NOT_FOUND);
     var before = order == 1 ? path.combatPower() : previous.combatPowerAfter();
     var cost = stepCost(step);
-    var loadout = simulator.snapshot(characterName).details().loadout();
+    var loadout = snapshot.details().loadout();
     var parts = step.candidateId().split(":");
-    Integer from = leadingNumber(step.from());
+    Integer from = sameGear ? leadingNumber(step.from()) : null;
     List<Stat> stats = List.of();
     List<Material> materialRows = null;
     BigDecimal goldFee = null;
@@ -298,19 +307,31 @@ public class SpecUpDetailService {
     BigDecimal pctFrom = null;
     BigDecimal pctTo = null;
     String gemType = null;
+    boolean emptySlot = false;
     switch (step.kind()) {
       case "GEM_LEVEL" -> {
-        var gem = gem(loadout, Integer.parseInt(parts[1]));
+        int slot = Integer.parseInt(parts[1]);
+        var gem = gem(loadout, slot);
         int to = Integer.parseInt(parts[2]);
-        if (gem != null && from != null) {
-          var kind = gemKind(gem);
-          var tier = kind == null ? null : specUp.gemCoefficients().tierOf(kind);
-          pctFrom = SpecUpService.baseAttackPct(tier, from);
+        // 지금 장비에 보석이 없는 칸은 빈 칸이다: 그 칸을 채우는 단계("빈 칸"에서)와 앞 단계에서 채운 보석을 이어 올리는 단계는 목록 '보석 장착'과
+        // 같은 겁화 시세·계수로 만든다(계산 검증 #1208 메모).
+        if (sameGear && gem == null && EMPTY_FROM.equals(step.from())) from = 0;
+        if (from != null) {
+          var kind = gem == null ? CombatPowerGemModel.EMPTY_SLOT_KIND : gemKind(gem);
+          var priceKind =
+              gem == null ? CombatPowerGemModel.EMPTY_SLOT_KIND : priceKind(loadout, gem);
+          var coefficients = specUp.gemCoefficients();
+          var tier = kind == null || coefficients == null ? null : coefficients.tierOf(kind);
+          emptySlot = from == 0;
+          pctFrom = emptySlot ? BigDecimal.ZERO : SpecUpService.baseAttackPct(tier, from);
           pctTo = SpecUpService.baseAttackPct(tier, to);
-          gemType = SpecUpService.gemType(kind, SpecUpService.gemEffects(loadout).get(gem.slot()));
+          gemType =
+              gem == null
+                  ? "DAMAGE"
+                  : SpecUpService.gemType(kind, SpecUpService.gemEffects(loadout).get(slot));
           if (pctFrom != null && pctTo != null)
             stats = List.of(new Stat("기본 공격력", pctFrom, pctTo, "%"));
-          market = gemMarket(priceKind(loadout, gem), from, to, cost);
+          market = stepGemMarket(priceKind, from, to, cost);
           if (!matches(cost, gemTotal(market))) market = stepRowsDropped(null);
         }
       }
@@ -366,7 +387,7 @@ public class SpecUpDetailService {
             null,
             null,
             null,
-            "GEM_LEVEL".equals(step.kind()) ? Boolean.FALSE : null,
+            "GEM_LEVEL".equals(step.kind()) ? Boolean.valueOf(emptySlot) : null,
             pctFrom,
             pctTo,
             step.deltaKrakenScore(),
@@ -412,6 +433,55 @@ public class SpecUpDetailService {
   private <T> T stepRowsDropped(T empty) {
     mismatch("step_rows_dropped");
     return empty;
+  }
+
+  /** 빈 보석 칸을 채우는 단계의 from 라벨(목록 '보석 장착' 후보와 같음). */
+  static final String EMPTY_FROM = "빈 칸";
+
+  /**
+   * 단계 보석 시세 줄: to 레벨 BUY, 단계 비용이 BUY 값보다 작으면(앞 단계에서 산 보석·처음 보석을 빼는 단계) from 레벨 SELL. 어느 쪽인지는 그 단계
+   * 비용이 정한다(추천 순서 기준마다 귀속 칸의 이어 올리기 비용이 다름: 효율은 단계마다 전부, 전투력 우선은 차이 — 계산 검증 #1208 메모). 빈 칸(from 0)은
+   * BUY만.
+   */
+  List<Market> stepGemMarket(String kind, int from, int to, SpecUpCost cost) {
+    if (kind == null) return null;
+    var cells = new HashMap<String, MarketAuctionService.GemCell>();
+    for (var cell : auctions.cachedGems()) cells.put(cell.kind() + ":" + cell.level(), cell);
+    var buy = cells.get(kind + ":" + to);
+    if (buy == null || buy.cell() == null || buy.cell().minBuyPrice() == null) return null;
+    long buyPrice = buy.cell().minBuyPrice();
+    var rows = new ArrayList<Market>();
+    rows.add(
+        new Market(
+            "BUY",
+            buy.itemName(),
+            null,
+            null,
+            buyPrice,
+            1,
+            null,
+            null,
+            buy.cell().totalCount(),
+            buy.cell().observedAt()));
+    boolean credit = from >= 1 && cost != null && cost.amount() != null && cost.amount() < buyPrice;
+    if (credit) {
+      var sell = cells.get(kind + ":" + from);
+      if (sell == null || sell.cell() == null || sell.cell().minBuyPrice() == null) return null;
+      long price = sell.cell().minBuyPrice();
+      rows.add(
+          new Market(
+              "SELL",
+              sell.itemName(),
+              null,
+              null,
+              price,
+              1,
+              price - SpecUpCost.exchangeSaleFee(price),
+              SpecUpCost.exchangeSaleFee(price),
+              sell.cell().totalCount(),
+              sell.cell().observedAt()));
+    }
+    return List.copyOf(rows);
   }
 
   /** "7레벨"·"+19" 같은 단계 라벨의 앞 숫자(없으면 null). */

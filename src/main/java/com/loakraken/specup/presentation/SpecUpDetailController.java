@@ -114,9 +114,9 @@ public class SpecUpDetailController {
       summary = "스펙업 추천 순서 단계 상세(앞 단계 적용 기준, 공식 호출 없음)",
       description =
           "추천 순서(/spec-up/path)의 order번째 단계를 후보 줄 상세와 같은 모양으로 줍니다. 그 줄을 받은 추천 순서 요청과 같은 sort·limit·freeCurrencies를 주세요. "
-              + "앞 단계를 모두 적용한 상태 기준입니다: candidate는 그 단계(id·from·to·deltaCombatPower·cost·combatPowerPer10kGold가 추천 순서 줄과 같음), "
+              + "앞 단계를 모두 적용한 상태 기준입니다: candidate는 그 단계(id·from·to·deltaCombatPower·combatPowerPer10kGold가 추천 순서 줄과 같음)이고, candidate.cost.amount는 그 단계 비용(추천 순서 줄의 extraCost와 같은 금액. 줄의 cost는 보석 칸이면 처음 보석부터의 누적), "
               + "combatPowerBefore는 앞 단계의 combatPowerAfter(1단계는 추천 순서 combatPower), combatPowerAfter는 그 단계 값입니다. "
-              + "stats·market·materials·refine은 그 단계의 from→to로 만듭니다(앞 단계에서 올린 레벨·단계부터). 줄로 다시 구한 금액이 단계 비용과 다르면(추천 순서 캐시 뒤 시세 갱신) 그 줄은 null입니다. "
+              + "stats·market·materials·refine은 그 단계의 from→to로 만듭니다(앞 단계에서 올린 레벨·단계부터). 줄로 다시 구한 금액이 단계 비용과 다르거나(추천 순서 캐시 뒤 시세 갱신) 추천 순서를 만든 뒤 캐릭터를 다시 불러왔으면 그 줄은 null(stats는 빈 목록)입니다. "
               + "fetchedAt·pricesAt은 같은 추천 순서 응답의 값과 같습니다. 다르면 추천 순서가 다시 계산된 것이니 추천 순서를 다시 부르세요. "
               + "추천 순서와 같은 10분 캐시를 쓰고, 캐시가 지났으면 추천 순서를 다시 계산합니다(같은 계산 자리, 같은 오류). "
               + "kind·cost.code·role·priceStatus·breath는 문자열이며 값이 늘 수 있습니다.")

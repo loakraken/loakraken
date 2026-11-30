@@ -41,7 +41,8 @@ class SpecUpDetailMismatchTest {
           auctions,
           mock(RelicBookPriceService.class),
           mock(RefiningMaterialPriceService.class),
-          meters);
+          meters,
+          mock(SpecUpGoalService.class));
 
   SpecUpDetailMismatchTest() {
     when(specUp.enabled()).thenReturn(true);

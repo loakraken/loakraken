@@ -182,9 +182,77 @@ public class SpecUpDetailController {
                 order)));
   }
 
+  @GetMapping(
+      value = "/api/v1/characters/spec-up/goal/steps/{order}",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "스펙업 목표 경로 단계 상세(앞 단계 적용 기준, 공식 호출 없음)",
+      description =
+          "목표 경로(/spec-up/goal)의 order번째 단계를 후보 줄 상세와 같은 모양으로 줍니다. 그 줄을 받은 목표 경로 요청과 같은 targetCombatPower·freeCurrencies를 주세요. "
+              + "규칙은 추천 순서 단계 상세(/spec-up/path/steps/{order})와 같습니다: 앞 단계를 모두 적용한 상태 기준, candidate.cost.amount는 그 단계 비용(목표 경로 줄의 extraCost와 같은 금액), "
+              + "combatPowerBefore는 앞 단계의 combatPowerAfter(1단계는 목표 경로 combatPower), stats·market·materials·refine은 그 단계의 from→to로 만듭니다. "
+              + "시세 줄로 다시 구한 금액이 단계 비용과 다르면 market·materials·goldFee만 null이고 stats·refine은 그대로입니다. 목표 경로를 만든 뒤 캐릭터를 다시 불러왔으면 market·materials·goldFee·refine은 null, stats는 빈 목록입니다(단계 값만). "
+              + "fetchedAt·pricesAt은 같은 목표 경로 응답의 값과 같습니다. 다르면 목표 경로를 다시 부르세요. "
+              + "목표 경로와 같은 10분 캐시를 쓰고, 캐시가 지났으면 목표 경로를 다시 계산합니다(같은 계산 자리, 같은 오류). "
+              + "kind·cost.code·role·priceStatus·breath는 문자열이며 값이 늘 수 있습니다.")
+  @ApiResponses({
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "200",
+        description = "SPEC_UP_GOAL_STEP_DETAIL_SUCCESS"),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "400",
+        description =
+            "INVALID_REQUEST: 캐릭터명·order·목표 형식(0 초과, 소수 둘째 자리까지) · SPEC_UP_GOAL_OUT_OF_RANGE: 목표가 지금 전투력의 2배 초과",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "404",
+        description =
+            "SPEC_UP_CANDIDATE_NOT_FOUND: 목표 경로에 그 단계가 없음(마지막 단계 뒤) · SPEC_UP_DISABLED: 기능이 꺼져 있음 · CHARACTER_NOT_CACHED: 캐릭터를 먼저 검색해야 함",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "429",
+        description =
+            "CLIENT_RATE_LIMITED: 요청이 많음(Retry-After 초) · SPEC_UP_BUSY: 목표 경로를 다시 계산할 자리가 모두 차 있거나 이 클라이언트가 이미 계산 중(Retry-After 초 뒤 다시)",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "503",
+        description = "CHARACTER_STORAGE_UNAVAILABLE",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse")))
+  })
+  public ApiResponse<SpecUpDetailResponse> goalStep(
+      @Parameter(description = "목표 경로 단계 order(1부터)", example = "2")
+          @PathVariable
+          @jakarta.validation.constraints.Min(1)
+          @jakarta.validation.constraints.Max(30)
+          int order,
+      @Parameter(description = "캐릭터명", required = true)
+          @RequestParam
+          @Size(min = 1, max = 16)
+          @Pattern(regexp = "\\s*[\\p{L}\\p{N}]+\\s*")
+          String characterName,
+      @Parameter(description = "목표 경로 요청과 같은 목표 전투력(0 초과, 소수 둘째 자리까지)", required = true)
+          @RequestParam
+          @jakarta.validation.constraints.DecimalMin(value = "0", inclusive = false)
+          @jakarta.validation.constraints.Digits(integer = 9, fraction = 2)
+          BigDecimal targetCombatPower,
+      @Parameter(description = "목표 경로 요청과 같은 값. " + SpecUpController.FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = SpecUpController.FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
+    return ApiResponse.of(
+        SpecUpDetailSuccessCode.SPEC_UP_GOAL_STEP_DETAIL_SUCCESS,
+        SpecUpDetailResponse.from(
+            details.goalStepDetail(
+                characterName,
+                targetCombatPower,
+                SpecUpController.freeCurrencies(freeCurrencies),
+                order)));
+  }
+
   enum SpecUpDetailSuccessCode implements SuccessCode {
     SPEC_UP_DETAIL_SUCCESS("스펙업 후보 상세 조회에 성공했습니다."),
-    SPEC_UP_PATH_STEP_DETAIL_SUCCESS("스펙업 추천 순서 단계 상세 조회에 성공했습니다.");
+    SPEC_UP_PATH_STEP_DETAIL_SUCCESS("스펙업 추천 순서 단계 상세 조회에 성공했습니다."),
+    SPEC_UP_GOAL_STEP_DETAIL_SUCCESS("스펙업 목표 경로 단계 상세 조회에 성공했습니다.");
 
     private final String message;
 

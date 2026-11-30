@@ -239,6 +239,8 @@ services:
       # 아크 그리드 젬 가공 순위 API(/combat-power/gem-ranking, #1095). 기본 끔(꺼져 있으면 경로 없음 = 404). web GEM_RANKING보다 먼저 켠다.
       # 젬 시세 예열(#1119)도 이 스위치를 따른다: MARKET_WARMUP_ENABLED가 켜진 인스턴스에서 켜야 예열이 돈다(켜진 동안 하루 약 290 공식 호출).
       GEM_RANKING_ENABLED: ${GEM_RANKING_ENABLED:-false}
+      # 젬 순위 계산 자리 GEM_RANKING_MAX_CONCURRENT는 여기서 넘기지 않아 기본 2다. 주소당 자리는 하나라 2 이상이어야 한 주소가 다른 사용자를 막지
+      # 못한다 — 1로 낮추면 그 문제(보안 리드: 한 주소가 자리를 모두 쥠)가 돌아온다.
       # 시뮬레이터 아바타 등급 편집(AVATAR_GRADE). 기본 끔(옵션·검색 응답 avatarGrades 빈 목록, 줄은 UNSUPPORTED). 웹 계약 동기화 뒤 켠다. 공식 호출 없음.
       COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:-false}
       # 2부 대비(#1125 · #1127): 원본 형태 검사 결과로 전투력 화면을 막기. 기본 끔(세기만). 검사 실패 수가 사흘 0인 뒤, web이 422 문구를 받은 판에서 켠다.

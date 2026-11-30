@@ -128,6 +128,16 @@ public class GemRankingService {
   private final ArkGridGemProcessing processing =
       new ArkGridGemProcessing(ArkGridGemProcessing.rules());
   private final Semaphore seats;
+
+  /**
+   * 지금 계산 자리를 쥔 주소 키(ClientLimiter.addressKey). 한 주소는 자리 하나만 — 한 주소가 인스턴스 자리를 모두 쥐어 다른 사용자가 429만 받는
+   * 것을 막는다(보안 v0.3.18 리드: 젬 순위 자리에 주소별 몫이 없음). 검색봇 표시('bot:')는 떼어 같은 주소로 센다. 클라이언트 키가 없는 요청(내부 호출)은
+   * 인스턴스 자리만 센다(스펙업 자리와 같다).
+   */
+  private final Set<String> seatHolders = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  private final java.util.function.Supplier<String> client;
+  private final io.micrometer.core.instrument.MeterRegistry registry;
   private final io.micrometer.core.instrument.Counter cacheHits;
   private final io.micrometer.core.instrument.Counter cacheMisses;
 
@@ -160,14 +170,32 @@ public class GemRankingService {
         }
       };
 
+  @org.springframework.beans.factory.annotation.Autowired
   public GemRankingService(
       CombatPowerSimulationService simulator,
       ArkGridGemPriceService prices,
       @Value("${combat-power-sim.gem-ranking.max-concurrent:2}") int maxConcurrent,
       io.micrometer.core.instrument.MeterRegistry registry) {
+    this(
+        simulator,
+        prices,
+        maxConcurrent,
+        registry,
+        com.loakraken.common.lostark.ClientLimiter::currentClient);
+  }
+
+  /** 시험용: 지금 요청의 클라이언트 키를 넣는다. */
+  GemRankingService(
+      CombatPowerSimulationService simulator,
+      ArkGridGemPriceService prices,
+      int maxConcurrent,
+      io.micrometer.core.instrument.MeterRegistry registry,
+      java.util.function.Supplier<String> client) {
     this.simulator = simulator;
     this.prices = prices;
     this.seats = new Semaphore(Math.max(1, maxConcurrent));
+    this.client = client;
+    this.registry = registry;
     this.cacheHits =
         io.micrometer.core.instrument.Counter.builder("loakraken.gem_ranking.cache")
             .tag("outcome", "hit")
@@ -189,6 +217,24 @@ public class GemRankingService {
   @org.springframework.beans.factory.annotation.Autowired
   void guard(com.loakraken.character.application.CombatPowerGuard guard) {
     this.guard = guard;
+  }
+
+  /**
+   * 계산 자리를 받는다. 받으면 null, 못 받으면 지표 outcome 값(client_busy: 그 주소가 이미 자리를 쥠, busy: 인스턴스 자리가 모두 참). 둘 다
+   * 기다리지 않고 429 GEM_RANKING_BUSY. 인스턴스 자리를 못 받으면 잡았던 주소 자리를 바로 돌려준다.
+   */
+  private String takeSeat(String holder) {
+    var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
+    if (seat != null && !seatHolders.add(seat)) return "client_busy";
+    if (seats.tryAcquire()) return null;
+    if (seat != null) seatHolders.remove(seat);
+    return "busy";
+  }
+
+  private void releaseSeat(String holder) {
+    seats.release();
+    var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
+    if (seat != null) seatHolders.remove(seat);
   }
 
   public Result rank(Query query) {
@@ -240,8 +286,12 @@ public class GemRankingService {
     }
     if (ranked != null) cacheHits.increment();
     else {
-      if (!seats.tryAcquire())
+      var holder = client.get();
+      var refusal = takeSeat(holder);
+      if (refusal != null) {
+        registry.counter("loakraken.gem_ranking.busy", "outcome", refusal).increment();
         throw new BusinessException(SpecUpErrorCode.GEM_RANKING_BUSY, RETRY_AFTER);
+      }
       try {
         cacheMisses.increment();
         var all = compute(query, result, gemPrice);
@@ -249,7 +299,7 @@ public class GemRankingService {
             new Ranked(
                 pricesAt, List.copyOf(all.subList(0, Math.min(MAX_ROWS, all.size()))), all.size());
       } finally {
-        seats.release();
+        releaseSeat(holder);
       }
       synchronized (cache) {
         cache.put(key, ranked);

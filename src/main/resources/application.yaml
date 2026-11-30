@@ -237,6 +237,7 @@ combat-power-sim:
   # 젬 교체 순위(M49 2단계, POST /api/v1/characters/combat-power/gem-ranking): 웹 화면이 붙을 때 켠다. 꺼져 있으면 404.
   gem-ranking:
     enabled: ${GEM_RANKING_ENABLED:false}
+    # 인스턴스 계산 자리. 주소당 하나라 2 이상으로 둔다(1이면 한 주소가 자리를 모두 쥘 수 있음).
     max-concurrent: ${GEM_RANKING_MAX_CONCURRENT:2}
   # 아바타 등급 편집(AVATAR_GRADE): 기본 끔. 꺼져 있으면 options의 avatarParts·avatarTargetGrades와 검색 응답 avatarGrades는 빈 목록이고
   # AVATAR_GRADE 줄은 UNSUPPORTED(400 아님). 웹 계약 동기화 뒤 켠다.

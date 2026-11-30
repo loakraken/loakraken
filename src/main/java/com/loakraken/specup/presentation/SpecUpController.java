@@ -614,7 +614,7 @@ public class SpecUpController {
           boolean cooldownGemsIncluded,
       @Schema(
               description =
-                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·SCORE_UNAVAILABLE·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
+                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보를 읽지 못함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String krakenSortUnavailableReason,

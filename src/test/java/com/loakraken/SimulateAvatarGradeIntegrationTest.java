@@ -244,7 +244,7 @@ class SimulateAvatarGradeIntegrationTest {
     var avatarRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
     assertThat(avatarRow.path("status").asString()).isEqualTo("UNSUPPORTED");
     assertThat(avatarRow.path("basis").asString()).isNotBlank();
-    assertThat(avatarRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
+    assertThat(avatarRow.path("reasonCode").asString()).isEqualTo("CHARACTER_DATA_UNREADABLE");
     var guardRaw = raw(avatars -> {});
     int replaced = 0;
     for (var item : guardRaw.path("ArmoryEquipment"))
@@ -259,7 +259,7 @@ class SimulateAvatarGradeIntegrationTest {
     var guardRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
     assertThat(guardRow.path("status").asString()).isEqualTo("UNSUPPORTED");
     assertThat(guardRow.path("basis").asString()).contains("팔 보호구");
-    assertThat(guardRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
+    assertThat(guardRow.path("reasonCode").asString()).isEqualTo("CHARACTER_DATA_UNREADABLE");
   }
 
   /**

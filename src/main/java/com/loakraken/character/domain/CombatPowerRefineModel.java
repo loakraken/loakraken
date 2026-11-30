@@ -347,8 +347,13 @@ public final class CombatPowerRefineModel {
       var pct = officialAvatarPct(avatar);
       if (pct == null) pct = table;
       if (pct == null) {
+        // 등급 글자도 없고 툴팁 %도 읽지 못하면 캐릭터 정보를 읽지 못한 것(CHARACTER_DATA_UNREADABLE).
+        // 등급은 있는데 표에 없으면(희귀 등) 계산식 확인 전(MODEL_UNCONFIRMED).
         if (reason == null)
-          reason = "아바타 등급(" + avatar.grade() + ")의 능력치 효과를 아직 확인하지 않아 계산하지 않았습니다.";
+          reason =
+              avatar.grade() == null
+                  ? "아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았어요."
+                  : "아바타 등급(" + avatar.grade() + ")의 능력치 효과를 아직 확인하지 않아 계산하지 않았습니다.";
         continue;
       }
       if (TOP.equals(avatar.type()) && table != null && pct.compareTo(table) > 0) {

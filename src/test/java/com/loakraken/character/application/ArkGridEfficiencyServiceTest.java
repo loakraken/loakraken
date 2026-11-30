@@ -176,7 +176,9 @@ class ArkGridEfficiencyServiceTest {
     assertThat(value.status()).isEqualTo(Status.UNSUPPORTED);
     assertThat(value.percent()).isNull();
     assertThat(value.coresPercent()).isNull();
-    assertThat(value.reasonCode()).isEqualTo("MODEL_UNCONFIRMED");
+    // 읽지 못한 코어 정보는 CHARACTER_DATA_UNREADABLE, 계산식 확인 중은 MODEL_UNCONFIRMED(QA v0.3.17 P2-2).
+    assertThat(value.reason()).contains("읽지 못");
+    assertThat(value.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
     assertThat(value.lines()).hasSize(5);
     assertThat(value.lines().get(0).status()).isEqualTo(Status.OK);
     assertThat(value.lines().get(0).percent()).isEqualByComparingTo("9.00");
@@ -185,7 +187,10 @@ class ArkGridEfficiencyServiceTest {
       assertThat(line.status()).as(line.text()).isEqualTo(Status.UNSUPPORTED);
       assertThat(line.percent()).isNull();
       assertThat(line.reason()).isNotBlank();
-      assertThat(line.reasonCode()).isEqualTo("MODEL_UNCONFIRMED");
+      assertThat(line.reasonCode())
+          .as(line.reason())
+          .isEqualTo(
+              line.reason().contains("읽지 못") ? "CHARACTER_DATA_UNREADABLE" : "MODEL_UNCONFIRMED");
     }
     assertThat(value.lines().get(2).reason()).contains("무기 코어");
   }

@@ -736,7 +736,7 @@ class CombatPowerRefineModelTest {
 
   /**
    * 팔 보호구 기본 공격력 +N 읽기의 시험 공백(#1171 코드 리뷰 P3): 맞는 줄과 숫자 없는 줄이 섞이면 계산하지 않고, 천 단위 쉼표 값(+5,980)은
-   * 5980으로 읽는다. 이유 코드는 기존 MODEL_UNCONFIRMED.
+   * 5980으로 읽는다. 이유 코드는 CHARACTER_DATA_UNREADABLE(캐릭터 정보를 읽지 못함).
    */
   @Test
   void 팔_보호구_기본_공격력은_섞인_줄을_막고_쉼표_값을_읽는다() {
@@ -751,7 +751,8 @@ class CombatPowerRefineModelTest {
             List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +5980", "기본 공격력 +", "기본 공격력 +3.00%")));
     var flat = CombatPowerRefineModel.armGuardFlat(withEquipment(base, mixed));
     assertThat(flat.reason()).contains("팔 보호구");
-    assertThat(CombatPowerReasons.classify(flat.reason()).code()).isEqualTo("MODEL_UNCONFIRMED");
+    assertThat(CombatPowerReasons.classify(flat.reason()).code())
+        .isEqualTo("CHARACTER_DATA_UNREADABLE");
     var comma = new ArrayList<>(base.equipment());
     comma.set(
         6,

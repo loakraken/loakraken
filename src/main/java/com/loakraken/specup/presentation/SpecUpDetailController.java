@@ -107,8 +107,84 @@ public class SpecUpDetailController {
                 SpecUpController.freeCurrencies(freeCurrencies))));
   }
 
+  @GetMapping(
+      value = "/api/v1/characters/spec-up/path/steps/{order}",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "스펙업 추천 순서 단계 상세(앞 단계 적용 기준, 공식 호출 없음)",
+      description =
+          "추천 순서(/spec-up/path)의 order번째 단계를 후보 줄 상세와 같은 모양으로 줍니다. 그 줄을 받은 추천 순서 요청과 같은 sort·limit·freeCurrencies를 주세요. "
+              + "앞 단계를 모두 적용한 상태 기준입니다: candidate는 그 단계(id·from·to·deltaCombatPower·combatPowerPer10kGold가 추천 순서 줄과 같음)이고, candidate.cost.amount는 그 단계 비용(추천 순서 줄의 extraCost와 같은 금액. 줄의 cost는 보석 칸이면 처음 보석부터의 누적), "
+              + "combatPowerBefore는 앞 단계의 combatPowerAfter(1단계는 추천 순서 combatPower), combatPowerAfter는 그 단계 값입니다. "
+              + "stats·market·materials·refine은 그 단계의 from→to로 만듭니다(앞 단계에서 올린 레벨·단계부터). 줄로 다시 구한 금액이 단계 비용과 다르거나(추천 순서 캐시 뒤 시세 갱신) 추천 순서를 만든 뒤 캐릭터를 다시 불러왔으면 그 줄은 null(stats는 빈 목록)입니다. "
+              + "fetchedAt·pricesAt은 같은 추천 순서 응답의 값과 같습니다. 다르면 추천 순서가 다시 계산된 것이니 추천 순서를 다시 부르세요. "
+              + "추천 순서와 같은 10분 캐시를 쓰고, 캐시가 지났으면 추천 순서를 다시 계산합니다(같은 계산 자리, 같은 오류). "
+              + "kind·cost.code·role·priceStatus·breath는 문자열이며 값이 늘 수 있습니다.")
+  @ApiResponses({
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "200",
+        description = "SPEC_UP_PATH_STEP_DETAIL_SUCCESS"),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "400",
+        description = "INVALID_REQUEST: 캐릭터명·order·sort·limit 형식",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "404",
+        description =
+            "SPEC_UP_CANDIDATE_NOT_FOUND: 추천 순서에 그 단계가 없음(마지막 단계 뒤, 막힌 추천 순서) · SPEC_UP_DISABLED: 기능이 꺼져 있음 · CHARACTER_NOT_CACHED: 캐릭터를 먼저 검색해야 함",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "429",
+        description =
+            "CLIENT_RATE_LIMITED: 요청이 많음(Retry-After 초) · SPEC_UP_BUSY: 추천 순서를 다시 계산할 자리가 모두 차 있거나 이 클라이언트가 이미 계산 중(Retry-After 초 뒤 다시)",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "503",
+        description = "CHARACTER_STORAGE_UNAVAILABLE",
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse")))
+  })
+  public ApiResponse<SpecUpDetailResponse> pathStep(
+      @Parameter(description = "추천 순서 단계 order(1부터)", example = "2")
+          @PathVariable
+          @jakarta.validation.constraints.Min(1)
+          @jakarta.validation.constraints.Max(30)
+          int order,
+      @Parameter(description = "캐릭터명", required = true)
+          @RequestParam
+          @Size(min = 1, max = 16)
+          @Pattern(regexp = "\\s*[\\p{L}\\p{N}]+\\s*")
+          String characterName,
+      @Parameter(description = "추천 순서 요청과 같은 값: EFFICIENCY(기본)·DELTA·KRAKEN")
+          @RequestParam(required = false)
+          @Pattern(regexp = "EFFICIENCY|DELTA|KRAKEN")
+          String sort,
+      @Parameter(description = "추천 순서 요청과 같은 단계 수(1~30, 주지 않으면 추천 순서 기본 30)")
+          @RequestParam(required = false)
+          @jakarta.validation.constraints.Min(1)
+          @jakarta.validation.constraints.Max(30)
+          Integer limit,
+      @Parameter(description = "추천 순서 요청과 같은 값. " + SpecUpController.FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = SpecUpController.FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
+    var pick =
+        sort == null
+            ? com.loakraken.specup.application.SpecUpGoalService.Pick.EFFICIENCY
+            : com.loakraken.specup.application.SpecUpGoalService.Pick.valueOf(sort);
+    return ApiResponse.of(
+        SpecUpDetailSuccessCode.SPEC_UP_PATH_STEP_DETAIL_SUCCESS,
+        SpecUpDetailResponse.from(
+            details.stepDetail(
+                characterName,
+                pick,
+                limit == null ? 30 : limit,
+                SpecUpController.freeCurrencies(freeCurrencies),
+                order)));
+  }
+
   enum SpecUpDetailSuccessCode implements SuccessCode {
-    SPEC_UP_DETAIL_SUCCESS("스펙업 후보 상세 조회에 성공했습니다.");
+    SPEC_UP_DETAIL_SUCCESS("스펙업 후보 상세 조회에 성공했습니다."),
+    SPEC_UP_PATH_STEP_DETAIL_SUCCESS("스펙업 추천 순서 단계 상세 조회에 성공했습니다.");
 
     private final String message;
 

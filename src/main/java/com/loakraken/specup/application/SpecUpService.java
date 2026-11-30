@@ -113,6 +113,11 @@ public class SpecUpService {
     return environment.getProperty("spec-up.arm-guard.enabled", Boolean.class, true);
   }
 
+  /** 보석 계수표(목록 후보의 기본 공격력 %와 같은 표, 추천 순서 단계 상세가 쓴다). */
+  CombatPowerGemModel.Coefficients gemCoefficients() {
+    return gemCoefficients;
+  }
+
   /**
    * 상급 재련 기대 비용(#1081, spec-up.advanced-refine-cost.enabled, 기본 끔, 요청마다 읽음). 꺼져 있으면 상급 재련 줄·단계의 비용은
    * #1081 전과 같이 REFINE_COST_UNCONFIRMED이고 기대 비용 계산(풀이)을 하지 않는다. 계산 검증 판정과 요청 시간 측정 뒤 켠다(코덱스 #1081

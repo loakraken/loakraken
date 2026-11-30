@@ -183,6 +183,89 @@ class GemRankingSeatTest {
     }
   }
 
+  /**
+   * 인스턴스 자리가 차서(busy) 거절되면 잡았던 주소 자리를 바로 돌려준다: 자리 하나짜리 서비스에서 A가 계산 중일 때 B는 두 번 모두 busy(주소 자리가 새면 두
+   * 번째가 client_busy), A가 끝나면 B가 계산한다. 거절 예외는 Retry-After 2초를 싣는다(코드 리뷰 #1195 선택 시험).
+   */
+  @Test
+  void 인스턴스_자리가_차서_거절되면_주소_자리를_돌려준다() throws Exception {
+    var single =
+        new GemRankingService(
+            simulator, mock(ArkGridGemPriceService.class), 1, meters, current::get);
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var snap = snapshot();
+    when(simulator.snapshot(any())).thenReturn(snap);
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), any()))
+        .thenAnswer(
+            invocation -> {
+              if ("holder".equals(Thread.currentThread().getName())) {
+                entered.countDown();
+                if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("놓아주기 시간 초과");
+              }
+              return null;
+            });
+    var holder =
+        new Thread(
+            () -> {
+              current.set("a1b2c3d4");
+              single.rank(query("1000"));
+            },
+            "holder");
+    holder.start();
+    try {
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      current.set("e5f6a7b8");
+      for (int i = 0; i < 2; i++)
+        assertThatThrownBy(() -> single.rank(query("2000")))
+            .isInstanceOf(BusinessException.class)
+            .satisfies(
+                e -> {
+                  var busy = (BusinessException) e;
+                  assertThat(busy.errorCode()).isEqualTo(SpecUpErrorCode.GEM_RANKING_BUSY);
+                  assertThat(busy.retryAfter()).contains(java.time.Duration.ofSeconds(2));
+                });
+      assertThat(meters.counter("loakraken.gem_ranking.busy", "outcome", "busy").count())
+          .isEqualTo(2);
+      assertThat(meters.counter("loakraken.gem_ranking.busy", "outcome", "client_busy").count())
+          .isZero();
+    } finally {
+      release.countDown();
+      holder.join(10_000);
+    }
+    assertThat(single.rank(query("2000")).status()).isEqualTo("OK");
+  }
+
+  /** 클라이언트 키가 없는 요청(내부 호출)은 주소 자리를 세지 않고 인스턴스 자리만 쓴다(스펙업 자리와 같다, 보안 닫는 조건). */
+  @Test
+  void 클라이언트_키가_없으면_인스턴스_자리만_센다() throws Exception {
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var snap = snapshot();
+    when(simulator.snapshot(any())).thenReturn(snap);
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), any()))
+        .thenAnswer(
+            invocation -> {
+              if ("holder".equals(Thread.currentThread().getName())) {
+                entered.countDown();
+                if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("놓아주기 시간 초과");
+              }
+              return null;
+            });
+    // 키 없는 계산이 자리 하나를 쥔 동안에도 키 없는 다른 계산은 남은 인스턴스 자리로 끝난다(주소 자리로 막지 않음).
+    var holder = new Thread(() -> service.rank(query("1000")), "holder");
+    holder.start();
+    try {
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      current.remove();
+      assertThat(service.rank(query("2000")).status()).isEqualTo("OK");
+      assertThat(meters.find("loakraken.gem_ranking.busy").counters()).isEmpty();
+    } finally {
+      release.countDown();
+      holder.join(10_000);
+    }
+  }
+
   private static GemRankingService.Query query(String pheonGold) {
     return new GemRankingService.Query(
         "자리시험",

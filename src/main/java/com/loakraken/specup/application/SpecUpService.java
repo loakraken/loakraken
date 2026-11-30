@@ -754,6 +754,7 @@ public class SpecUpService {
     if (allRefineStages)
       return seated(
           deadline,
+          GUIDE_VIEW_ROW,
           () ->
               build(
                   snapshot,
@@ -783,6 +784,7 @@ public class SpecUpService {
               var built =
                   seated(
                       deadline,
+                      GUIDE_VIEW_LIST,
                       () ->
                           build(
                               snapshot,
@@ -948,6 +950,11 @@ public class SpecUpService {
   static final java.time.Duration GUIDE_CACHE_TTL = java.time.Duration.ofSeconds(60);
 
   static final int GUIDE_CACHE_MAX = 256;
+
+  /** loakraken.spec_up.guide_build의 view 태그(고정 값 둘): 목록 만들기와 줄 상세(allRefineStages) 만들기. */
+  static final String GUIDE_VIEW_LIST = "list";
+
+  static final String GUIDE_VIEW_ROW = "row";
 
   /** 새로 만드는 목록·줄 상세 동시 수(인스턴스) 기본: 처리기 수의 절반, 최소 1(운영 2개 → 1, 나머지 하나는 다른 요청 몫). */
   static int defaultGuideConcurrency() {
@@ -1118,9 +1125,10 @@ public class SpecUpService {
   /**
    * 계산 자리 안에서 만든다. 주소마다 하나, 인스턴스는 spec-up.list.max-concurrent개. 둘을 합쳐 최대 0.8초 기다리고(공유 주소), 그래도 없으면
    * 429 SPEC_UP_LIST_BUSY(Retry-After 1초) — 같은 주소면 client_busy, 인스턴스가 차면 busy. 주소 키가 없으면(내부 호출·같은
-   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간 loakraken.spec_up.guide_build.
+   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간
+   * loakraken.spec_up.guide_build{view}. view는 고정 값 둘(list·row)뿐 — 캐릭터·경로는 태그에 넣지 않는다.
    */
-  private Guide seated(long deadline, java.util.function.Supplier<Guide> build) {
+  private Guide seated(long deadline, String view, java.util.function.Supplier<Guide> build) {
     var holder = com.loakraken.common.lostark.ClientLimiter.currentClient();
     var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
     if (seat != null)
@@ -1148,9 +1156,11 @@ public class SpecUpService {
     try {
       return build.get();
     } finally {
-      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포).
+      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포). 목록(list)과 줄 상세(row)를 따로 본다(보안
+      // v0.3.17 리드: 줄 상세는 캐시가 없고 두 번 만들 수 있음, PM 총괄 11-30).
       io.micrometer.core.instrument.Timer.builder("loakraken.spec_up.guide_build")
           .description("스펙업 목록·줄 상세를 새로 만든 시간(캐시 밖, 자리 안)")
+          .tag("view", view)
           .publishPercentileHistogram()
           .register(meters)
           .record(java.time.Duration.ofNanos(System.nanoTime() - started));

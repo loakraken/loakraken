@@ -22,8 +22,6 @@ class CombatPowerReasonsTextTest {
    */
   @Test
   void 캐릭터_정보를_읽지_못한_이유는_따로_코드를_준다() {
-    assertThat(CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code())
-        .isEqualTo("CHARACTER_DATA_UNREADABLE");
     for (var sentence :
         java.util.List.of(
             // 완갑 기본 공격력 +N(상세 없음·줄 없음·'+,'·완갑 둘, #1171·#1172)

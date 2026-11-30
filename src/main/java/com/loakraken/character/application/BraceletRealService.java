@@ -43,8 +43,13 @@ public class BraceletRealService {
     // 원본은 팔찌가 없거나 티어·옵션이 비면 총배율 1을 돌려준다 — 그 값은 팔찌 효율이 아니라서 내지 않는다.
     if (!bangle.isObject() || bangle.path("option").isEmpty() || !bangle.path("tier").isNumber())
       return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 옵션이 없어 계산하지 않았습니다.", role);
-    if (!KrakenScoreService.scorable(input))
-      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "무기나 아크 패시브 정보가 없어 계산하지 않았습니다.", role);
+    // 읽지 못한 부분만 이름 붙여 CHARACTER_DATA_UNREADABLE로(PM 총괄 11-30, #1180 코드 리뷰 P3).
+    var unreadable = KrakenScoreService.unreadableParts(input);
+    if (!unreadable.isEmpty())
+      return BraceletRealEfficiency.unsupported(
+          com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
+          KrakenScoreService.unreadableSentence(unreadable),
+          role);
     // 계산식이 알아보지 못하는 팔찌 줄은 배율 1로 지나가 효율이 낮게 나온다 — 그 값을 내지 않는다(코드 리뷰 10-25).
     var unparsed = KrakenScoreBracelet.unparsedOptions(input, tables);
     if (!unparsed.isEmpty())

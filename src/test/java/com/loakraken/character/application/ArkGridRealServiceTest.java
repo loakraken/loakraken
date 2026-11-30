@@ -162,6 +162,33 @@ class ArkGridRealServiceTest {
     assertThat(SERVICE.compute(details(raw), empty).reasonCode()).isEqualTo("UNAVAILABLE");
   }
 
+  /**
+   * 점수 입력을 읽지 못한 이유는 실패한 부분만 이름 붙이고 CHARACTER_DATA_UNREADABLE(PM 총괄 11-30, #1180 코드 리뷰 P3): 완갑 칸 하나 → '팔 보호구
+   * 정보를 …', 무기도 → '무기와 팔 보호구 정보를 …'. 예전 문장('무기나 아크 패시브 정보가 없어')은 완갑이 원인일 때 틀렸다.
+   */
+  @Test
+  void 점수_입력을_읽지_못하면_실패한_부분만_이름_붙인다() throws IOException {
+    var raw = read("l01").path("raw");
+    var input = KrakenScoreInputMapper.from(raw);
+    ((tools.jackson.databind.node.ObjectNode) input.at("/armory/equipment/vambrace"))
+        .putNull("baseAtkFlat");
+    var guard = SERVICE.compute(details(raw), input);
+    assertThat(guard.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(guard.reason()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(guard.percent()).isNull();
+    ((tools.jackson.databind.node.ObjectNode) input.at("/armory/equipment/weapon"))
+        .putNull("stat");
+    assertThat(SERVICE.compute(details(raw), input).reason())
+        .isEqualTo("무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    ((tools.jackson.databind.node.ObjectNode) input.at("/arkPassive/leap")).putNull("points");
+    assertThat(SERVICE.compute(details(raw), input).reason())
+        .isEqualTo("무기, 아크 패시브와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    // 그 이유 문장은 전투력 이유 분류에서도 같은 코드로 읽힌다.
+    assertThat(
+            com.loakraken.character.domain.CombatPowerReasons.classify(guard.reason()).code())
+        .isEqualTo("CHARACTER_DATA_UNREADABLE");
+  }
+
   @Test
   void 젬_효과_수치가_비면_0퍼센트_대신_계산하지_않는다() throws IOException {
     // 코드 리뷰 10-25: 젬 효과가 비면 그 옵션이 0%로 나왔다(실제 예: 공격력 Lv.28 = 1.02%).

@@ -112,21 +112,74 @@ public class KrakenScoreService {
    * 두어 낮은 점수·등급이 나온다(코드 리뷰 10-25: 3977.02 GOLD가 2149.74 BRONZE).
    */
   public static boolean scorable(JsonNode input) {
+    return unreadableParts(input).isEmpty();
+  }
+
+  /**
+   * 점수를 내지 못하게 하는 읽지 못한 부분(순서: 무기·아크 패시브·팔 보호구). 비어 있으면 점수를 낼 수 있다. 이유 문장은 실패한 부분만 이름 붙인다(PM 총괄
+   * 11-30, #1180 코드 리뷰 P3).
+   */
+  public static List<String> unreadableParts(JsonNode input) {
+    var parts = new java.util.ArrayList<String>();
+    if (!input.path("armory").path("equipment").path("weapon").path("stat").isNumber())
+      parts.add("무기");
     var arkPassive = input.path("arkPassive");
-    // 완갑이 둘이면 어느 값인지 몰라 점수를 내지 않는다(#1175).
+    if (!arkPassive.path("evolution").path("points").isNumber()
+        || !arkPassive.path("enlightenment").path("points").isNumber()
+        || !arkPassive.path("leap").path("points").isNumber()) parts.add("아크 패시브");
     // 원문에 있는데 읽지 못한 칸(unparsed: 완갑 둘·정수 넘침·Type 없는 장비·카르마·스톤 보너스)이 하나라도 있으면 엔진이 그 칸을 0이나 ×1로
-    // 계산해 낮은 점수가 되므로 내지 않는다(#1179, 코드 리뷰 #1181 P1, PM 총괄 11-30: 실제 원문 54명 표시 0).
-    if (!input.path("unparsed").isEmpty()) return false;
+    // 계산해 낮은 점수가 되므로 내지 않는다(#1179, 코드 리뷰 #1181 P1, PM 총괄 11-30: 실제 원문 54명 표시 0). 완갑이 둘이면 어느 값인지
+    // 모른다(#1175). 정수 넘침처럼 어느 부분인지 모르는 표시는 부분 이름 대신 캐릭터 전체로 말한다.
+    boolean vambraceUnread = false;
+    boolean stoneUnread = false;
+    boolean equipmentUnread = false;
+    boolean unknownUnread = false;
+    for (var unparsed : input.path("unparsed")) {
+      var marker = unparsed.asString("");
+      if (KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT.equals(marker)) vambraceUnread = true;
+      else if (KrakenScoreInputMapper.UNPARSED_EQUIPMENT_TYPE.equals(marker))
+        equipmentUnread = true;
+      else if (marker.startsWith("arkPassive.") && marker.endsWith(".karma")) {
+        if (!parts.contains("아크 패시브")) parts.add("아크 패시브");
+      } else if ("abilityStone.attackbonus".equals(marker)) stoneUnread = true;
+      else unknownUnread = true;
+    }
+    if (stoneUnread) parts.add("어빌리티 스톤");
     // 완갑이 있는데 주스탯·무기 공격력·기본 공격력 +N·기본 공격력 %를 하나라도 읽지 못하면 엔진이 0으로 계산하므로 점수를 내지 않는다(계산 검증
     // 11-30 16:42, 재련 모델 #1171과 같은 규칙).
     var vambrace = input.path("armory").path("equipment").path("vambrace");
     if (vambrace.isObject())
       for (var field : List.of("stat", "weaponAtkFlat", "baseAtkFlat", "baseAtkPercent"))
-        if (!vambrace.path(field).isNumber()) return false;
-    return input.path("armory").path("equipment").path("weapon").path("stat").isNumber()
-        && arkPassive.path("evolution").path("points").isNumber()
-        && arkPassive.path("enlightenment").path("points").isNumber()
-        && arkPassive.path("leap").path("points").isNumber();
+        if (!vambrace.path(field).isNumber()) vambraceUnread = true;
+    if (vambraceUnread) parts.add("팔 보호구");
+    if (equipmentUnread) parts.add("장비 종류");
+    // 어느 부분인지 모르면 부분 이름을 늘어놓지 않고 캐릭터 전체로(정수 넘침·알 수 없는 표시).
+    if (unknownUnread) return List.of(CHARACTER);
+    return List.copyOf(parts);
+  }
+
+  /** 어느 부분인지 모르는 읽지 못한 칸의 이름. */
+  static final String CHARACTER = "캐릭터";
+
+  /**
+   * '무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.'(셋이면 'A, B와 C'). '와' 바로 앞 이름에 받침이 있으면 '과'(예: '무기와 어빌리티 스톤'은 '와', '어빌리티
+   * 스톤과 팔 보호구'는 '과').
+   */
+  public static String unreadableSentence(List<String> parts) {
+    String names =
+        parts.size() <= 1
+            ? String.join("", parts)
+            : String.join(", ", parts.subList(0, parts.size() - 1))
+                + (hasFinalConsonant(parts.get(parts.size() - 2)) ? "과 " : "와 ")
+                + parts.getLast();
+    return names + " 정보를 읽지 못해 계산하지 않았습니다.";
+  }
+
+  /** 한글 마지막 글자에 받침이 있는지(한글이 아니면 없음으로 본다). */
+  private static boolean hasFinalConsonant(String word) {
+    if (word.isEmpty()) return false;
+    char last = word.charAt(word.length() - 1);
+    return last >= '가' && last <= '힣' && (last - '가') % 28 != 0;
   }
 
   /** 2부 대비 막기(검색 카드): 점수를 내지 않는다. 기능이 꺼져 있으면 꺼짐(DISABLED) 모양 그대로. */

@@ -226,6 +226,65 @@ class SkillCritDamageTest {
             tuple("허리케인 소드", "60", "'운명: 회오리' 효과 중"));
   }
 
+  /** 소속 출처 없는 분류의 알림 문장(PM 총괄 12-01 모양), 화면에 그대로 보인다. */
+  @Test
+  void 출처_없는_분류_알림은_줄_이름_분류_값을_담은_한_문장이다() {
+    assertThat(
+            CritSpeedCalculation.unconfirmedGroupSentence(
+                "신속 포격 Lv.2", "포격 스킬", new BigDecimal("8.0")))
+        .isEqualTo("신속 포격의 포격 스킬 치명타 피해 +8%는 어떤 스킬이 해당하는지 공식 자료로 확인하지 못해 넣지 않았어요.");
+    assertThat(
+            CritSpeedCalculation.unconfirmedGroupSentence(
+                "급소 전문가 Lv.1", "핸드건 및 라이플 스킬", new BigDecimal("4.5")))
+        .isEqualTo("급소 전문가의 핸드건 및 라이플 스킬 치명타 피해 +4.5%는 어떤 스킬이 해당하는지 공식 자료로 확인하지 못해 넣지 않았어요.");
+  }
+
+  /** 스킬 이름 치명타 피해인데 그 스킬이 스킬 목록에 없으면(불영세 → 무상신권) 알림 줄을 남긴다. 목록에 있으면 남기지 않는다. */
+  @Test
+  void 스킬_목록에_없는_스킬의_치명타_피해는_알림으로_남긴다() {
+    var notes = new ArrayList<CritSpeedCalculation.SkillTripod>();
+    CritSpeedCalculation.missingSkillDamage(
+        loadout(skill("섬열란아", AttackType.NONE)),
+        List.of(
+            new CritSpeedCalculation.NodeBonus(
+                "질서의 별 코어 : 불영세 17P",
+                CritSpeedCalculation.Axis.CRIT_DAMAGE,
+                CritEffectTable.Target.SKILL,
+                "무상신권",
+                new BigDecimal("20.0"),
+                "무상신권의 피해량이 16.0%, 치명타 피해량이 20.0% 증가한다."),
+            new CritSpeedCalculation.NodeBonus(
+                "질서의 별 코어 : 파천격 14P",
+                CritSpeedCalculation.Axis.CRIT_DAMAGE,
+                CritEffectTable.Target.SKILL,
+                "섬열란아",
+                new BigDecimal("25.0"),
+                "섬열란아 치명타 피해량이 25.0% 증가한다.")),
+        notes);
+    assertThat(notes)
+        .singleElement()
+        .satisfies(
+            note -> {
+              assertThat(note.value()).isEqualByComparingTo("20");
+              assertThat(note.condition())
+                  .isEqualTo("불영세 17P의 무상신권 치명타 피해 +20%는 이 캐릭터의 스킬 목록에 무상신권이 없어 넣지 않았어요.");
+            });
+    assertThat(CritSpeedCalculation.subjectParticle("허리케인 소드")).isEqualTo("가");
+  }
+
+  /** 코어의 대상 구('적에게 주는 치명타 피해량')는 스킬 이름이 아니라 넣지 않는다(코드 리뷰 #1216 P3). */
+  @Test
+  void 코어의_대상_구는_스킬_이름으로_읽지_않는다() {
+    var bonuses = new ArrayList<CritSpeedCalculation.NodeBonus>();
+    CritSpeedCalculation.namedCoreDamage(
+        core(
+            "질서의 해 코어 : 가상",
+            17,
+            new CharacterLoadout.CoreOption(17, "적에게 주는 치명타 피해량이 12.0% 증가한다.")),
+        bonuses);
+    assertThat(bonuses).isEmpty();
+  }
+
   private static CharacterLoadout.GridSlot core(
       String name, int point, CharacterLoadout.CoreOption... options) {
     return new CharacterLoadout.GridSlot(

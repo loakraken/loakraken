@@ -507,7 +507,7 @@ public final class CritSpeedCalculation {
                     name,
                     scale(value),
                     effect.effect(),
-                    group.group() + "에 어느 스킬이 해당하는지 공식 자료로 확인하지 못해 넣지 않았어요."));
+                    unconfirmedGroupSentence(name, group.group(), value)));
         }
         if (effect.description() != null && effect.description().contains(BLUNT_THORN)) {
           equippedThorn = bluntThorn(effect, limitations);
@@ -642,6 +642,9 @@ public final class CritSpeedCalculation {
                 targetNonStat,
                 critStat,
                 input.critPet()));
+    // 스킬 이름이 붙은 치명타 피해인데 그 스킬이 이 캐릭터 스킬 목록에 없으면(불영세 → 무상신권) 어디에도 붙지 않으니 그 사실만 알린다(PM 총괄
+    // 12-01, 계산 검증 #1216 P3).
+    missingSkillDamage(loadout, skillBonuses, skillUnconfirmed);
     var crit =
         new Crit(
             critStat,
@@ -1412,6 +1415,59 @@ public final class CritSpeedCalculation {
             + ")");
   }
 
+  /** PM 총괄 12-01 문장 모양: '<줄 이름>의 <분류> 치명타 피해 +N%는 …'(화면에 그대로 보인다). */
+  static String unconfirmedGroupSentence(String name, String group, BigDecimal value) {
+    return lineName(name)
+        + "의 "
+        + group
+        + " 치명타 피해 +"
+        + plain(scale(value))
+        + "%는 어떤 스킬이 해당하는지 공식 자료로 확인하지 못해 넣지 않았어요.";
+  }
+
+  /** 스킬 이름 치명타 피해 가운데 그 스킬이 스킬 목록에 없는 것을 알림 줄로 남긴다. */
+  static void missingSkillDamage(
+      CharacterLoadout loadout, List<NodeBonus> bonuses, List<SkillTripod> notes) {
+    var names = new java.util.HashSet<String>();
+    if (loadout.skills() != null)
+      for (var skill : loadout.skills())
+        if (skill != null && skill.name() != null) names.add(skill.name());
+    for (var bonus : bonuses) {
+      if (bonus.axis() != Axis.CRIT_DAMAGE
+          || bonus.target() != CritEffectTable.Target.SKILL
+          || names.contains(bonus.skill())) continue;
+      notes.add(
+          new SkillTripod(
+              bonus.name(),
+              scale(bonus.value()),
+              bonus.text(),
+              lineName(bonus.name())
+                  + "의 "
+                  + bonus.skill()
+                  + " 치명타 피해 +"
+                  + plain(scale(bonus.value()))
+                  + "%는 이 캐릭터의 스킬 목록에 "
+                  + bonus.skill()
+                  + subjectParticle(bonus.skill())
+                  + " 없어 넣지 않았어요."));
+    }
+  }
+
+  /** 화면 문장용 줄 이름: 노드 레벨("숙련된 힘 Lv.3" → "숙련된 힘")과 코어 앞머리("질서의 별 코어 : 불영세 17P" → "불영세 17P")를 뗀다. */
+  static String lineName(String name) {
+    var line = name.replaceFirst("\\s+Lv\\.\\d+$", "").strip();
+    int colon = line.lastIndexOf(" : ");
+    return colon >= 0 ? line.substring(colon + 3).strip() : line;
+  }
+
+  /** 받침이 있으면 '이', 없으면 '가'(한글이 아니면 '이(가)'). */
+  static String subjectParticle(String word) {
+    if (word == null || word.isEmpty()) return "이(가)";
+    char last = word.charAt(word.length() - 1);
+    if (last < '가' || last > '힣') return "이(가)";
+    return (last - '가') % 28 == 0 ? "가" : "이";
+  }
+
   private static String plain(BigDecimal value) {
     return value.stripTrailingZeros().toPlainString();
   }
@@ -1576,7 +1632,12 @@ public final class CritSpeedCalculation {
       var matcher = CORE_SKILL_DAMAGE.matcher(option.text());
       while (matcher.find()) {
         var skill = matcher.group(2).strip();
-        if (skill.isEmpty() || skill.endsWith("스킬") || skill.contains(" 시 ")) continue;
+        // 분류 전체('…스킬'), 조건 구('… 시 '), 대상 구('적에게 주는')는 스킬 이름이 아니다(코드 리뷰 #1216 P3).
+        if (skill.isEmpty()
+            || skill.endsWith("스킬")
+            || skill.contains(" 시 ")
+            || skill.contains("적에게")
+            || skill.endsWith("주는")) continue;
         var fate = matcher.group(1);
         var value = new BigDecimal(matcher.group(3));
         var key = (fate == null ? option.threshold() + "P" : fate) + "|" + skill;

@@ -205,18 +205,21 @@ public class SpecUpService {
     return kraken.chainedScore(context, loadout, slots, edits);
   }
 
-  /** 작열(쿨) 보석 칸의 추천 순서 칸 이름(GEM_LEVEL:slot). 목록 KRAKEN 기본과 같이 KRAKEN 순서에서 뺀다(PM 총괄 11-15 (d) C). */
-  /** 추천 순서 KRAKEN에서 빼는 보석 칸: 작열(쿨) 칸과 빈 칸(점수 모델이 빈 칸 Δ를 내지 않음). */
+  /** chainedKrakenScore와 같고, 빈 보석 칸 채우기에 점수가 가정한 스킬도 준다. */
+  SpecUpKrakenScore.Scored chainedKrakenScored(
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, SpecUpKrakenScore.Edit> edits) {
+    return kraken.chainedScored(context, loadout, slots, edits);
+  }
+
+  /**
+   * 추천 순서 KRAKEN에서 빼는 보석 칸: 작열(쿨) 칸(목록 KRAKEN 기본과 같이, PM 총괄 11-15 (d) C). 빈 칸은 점수가 넣을 스킬을 골라 셈하므로
+   * 빼지 않는다(계산 검증 범위 기록 12-01, 점수를 낼 수 없으면 그 단계만 빠짐).
+   */
   static java.util.Set<String> krakenExcludedGemSlots(CharacterLoadout loadout) {
-    var result = cooldownGemSlots(loadout);
-    if (loadout.gems() != null && CombatPowerGemModel.observed(loadout.gems()))
-      for (int slot = 0; slot < CombatPowerGemModel.SLOT_COUNT; slot++) {
-        final int each = slot;
-        if (loadout.gems().items().stream()
-            .noneMatch(gem -> gem != null && gem.slot() != null && gem.slot() == each))
-          result.add("GEM_LEVEL:" + slot);
-      }
-    return result;
+    return cooldownGemSlots(loadout);
   }
 
   static java.util.Set<String> cooldownGemSlots(CharacterLoadout loadout) {

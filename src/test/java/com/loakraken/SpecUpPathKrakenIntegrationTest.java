@@ -481,6 +481,68 @@ class SpecUpPathKrakenIntegrationTest {
     return node.isNull() || node.isMissingNode();
   }
 
+  /**
+   * KRAKEN은 빈 보석 칸도 채운다(계산 검증 범위 기록 '크라켄 점수 빈 보석 칸 채우기 범위' 12-01): 점수는 그 보석을 공식 보석 스킬 옵션 가운데 점수가 가장
+   * 큰 스킬에 넣는다고 보고 셈하고, 그 단계에 krakenScoreNote로 알린다. 다른 단계는 null.
+   */
+  @Test
+  void KRAKEN은_빈_보석_칸을_채우고_점수가_가정한_스킬을_알린다() throws Exception {
+    var at = Instant.parse("2026-11-15T05:00:00Z");
+    var cells = new ArrayList<MarketAuctionService.GemCell>();
+    for (int level = 1; level <= 10; level++)
+      cells.add(
+          new MarketAuctionService.GemCell(
+              "겁화",
+              level,
+              level + "레벨 겁화의 보석",
+              new com.loakraken.market.application.AuctionPort.AuctionCell(
+                  10_000L * level * level, 5, at),
+              null,
+              MarketAuctionService.Status.READY));
+    when(auctions.cachedGems()).thenReturn(cells);
+    when(auctions.polishPrice(anyString(), anyList(), any()))
+        .thenReturn(
+            new MarketAuctionService.PolishPrice(
+                MarketAuctionService.PolishStatus.OK, 50_000_000L, at));
+    // 피해 보석 두 개를 빼서 빈 칸을 만든다(보석·효과 줄 둘 다).
+    search(
+        tooltip -> tooltip,
+        input -> {},
+        raw -> {
+          var gem = raw.path("ArmoryGem");
+          var removed = new java.util.HashSet<Integer>();
+          var skills = (tools.jackson.databind.node.ArrayNode) gem.path("Effects").path("Skills");
+          for (int i = skills.size() - 1; i >= 0 && removed.size() < 2; i--) {
+            var description = String.join(" ", skills.get(i).path("Description").toString());
+            if (description.contains("재사용")) continue;
+            removed.add(skills.get(i).path("GemSlot").asInt());
+            skills.remove(i);
+          }
+          var gems = (tools.jackson.databind.node.ArrayNode) gem.path("Gems");
+          for (int i = gems.size() - 1; i >= 0; i--)
+            if (removed.contains(gems.get(i).path("Slot").asInt())) gems.remove(i);
+          assertThat(removed).hasSize(2);
+        });
+    var response = get("/api/v1/characters/spec-up/path?sort=KRAKEN&characterName=" + encode(NAME));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    var kraken = mapper.readTree(response.body()).path("data");
+    assertThat(kraken.path("sort").asText()).isEqualTo("KRAKEN");
+    JsonNode fill = null;
+    JsonNode plain = null;
+    for (var step : kraken.path("steps")) {
+      if (fill == null && "빈 칸".equals(step.path("from").asText())) fill = step;
+      if (plain == null && !"GEM_LEVEL".equals(step.path("kind").asText())) plain = step;
+    }
+    assertThat(fill).as(kraken.path("steps").toString()).isNotNull();
+    assertThat(fill.path("deltaKrakenScore").decimalValue()).isPositive();
+    assertThat(fill.path("krakenScoreNote").asText())
+        .matches(
+            "크라켄 점수는 이 보석을 .+에 넣는다고 보고 셈해요\\.|크라켄 점수는 남은 피해 보석 자리가 없어 이 보석의 기본 공격력 효과만 셈해요\\.");
+    if (plain != null) assertThat(plain.path("krakenScoreNote").isNull()).isTrue();
+    ApiContractFixture.write("character-spec-up-path-kraken-fill.json", response.body());
+    SiteNames.assertAbsent(response.body());
+  }
+
   private void search() throws Exception {
     search(tooltip -> tooltip);
   }

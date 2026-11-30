@@ -825,7 +825,54 @@ public class SpecUpGoalService {
       List<Change> changes,
       BigDecimal deltaKrakenScore,
       BigDecimal krakenScoreAfter,
-      BigDecimal krakenScorePer100kGold) {
+      BigDecimal krakenScorePer100kGold,
+      String krakenScoreNote) {
+    /** 점수 가정 알림 없는 단계. */
+    Step(
+        int order,
+        String candidateId,
+        String kind,
+        String target,
+        String from,
+        String to,
+        String icon,
+        String grade,
+        String skillName,
+        Change change,
+        BigDecimal deltaCombatPower,
+        BigDecimal combatPowerAfter,
+        SpecUpCost cost,
+        Long cumulativeCost,
+        BigDecimal combatPowerPer10kGold,
+        Long extraCost,
+        List<Change> changes,
+        BigDecimal deltaKrakenScore,
+        BigDecimal krakenScoreAfter,
+        BigDecimal krakenScorePer100kGold) {
+      this(
+          order,
+          candidateId,
+          kind,
+          target,
+          from,
+          to,
+          icon,
+          grade,
+          skillName,
+          change,
+          deltaCombatPower,
+          combatPowerAfter,
+          cost,
+          cumulativeCost,
+          combatPowerPer10kGold,
+          extraCost,
+          changes,
+          deltaKrakenScore,
+          krakenScoreAfter,
+          krakenScorePer100kGold,
+          null);
+    }
+
     /** 점수 필드 없는 단계(KRAKEN이 아닌 순서·목표 경로). */
     Step(
         int order,
@@ -863,6 +910,7 @@ public class SpecUpGoalService {
           combatPowerPer10kGold,
           extraCost,
           changes,
+          null,
           null,
           null,
           null);
@@ -1084,7 +1132,24 @@ public class SpecUpGoalService {
    * pricedOnly면 비용(더 드는 비용)을 모르는 단계는 고르지 않는다. 같은 입력이면 같은 사슬이다(같으면 id 순).
    */
   /** KRAKEN 한 라운드 후보(점수로 고른 뒤 전투력을 잰다). */
-  private record KrakenCandidate(Option option, Long marginal, double score) {}
+  /**
+   * KRAKEN 단계가 빈 보석 칸을 채우거나 채운 칸을 올리면, 점수가 그 보석을 어느 스킬에 넣는다고 보고 셈했는지 알리는 문장(계산 검증 범위 기록 12-01). 그
+   * 밖에는 null.
+   */
+  static String fillNote(Option best, List<SpecUpKrakenScore.Fill> fills) {
+    var change = best.change();
+    if (change == null || change.kind() != Kind.GEM_LEVEL || change.slot() == null) return null;
+    for (var fill : fills)
+      if (fill.slot() == change.slot())
+        return fill.skill() == null
+            ? "크라켄 점수는 남은 피해 보석 자리가 없어 이 보석의 기본 공격력 효과만 셈해요."
+            : "크라켄 점수는 이 보석을 " + fill.skill() + "에 넣는다고 보고 셈해요.";
+    return null;
+  }
+
+  /** fills: 이 후보까지 적용한 상태에서 빈 보석 칸 채우기에 점수가 가정한 스킬. */
+  private record KrakenCandidate(
+      Option option, Long marginal, double score, List<SpecUpKrakenScore.Fill> fills) {}
 
   private Chain chain(
       CharacterResult snapshot,
@@ -1168,6 +1233,7 @@ public class SpecUpGoalService {
       Option best = null;
       Long bestMarginal = null;
       Double bestScore = null;
+      List<SpecUpKrakenScore.Fill> bestFills = List.of();
       boolean bestCpNull = false;
       // 레벨 점프는 추천 순서 KRAKEN·EFFICIENCY만(비교 기준 경로와 같음). DELTA·목표 경로는 다음 한 단계.
       var round = options(state, gems, refinePrices, pricesAt, polish, baseline);
@@ -1222,9 +1288,10 @@ public class SpecUpGoalService {
           if (polishStep != null && polishStep.kraken() != null)
             trialEdits.put(option.slot(), polishStep.kraken());
           else trialEdits.remove(option.slot());
-          score = specUp.chainedKrakenScore(kraken, loadout, trial, trialEdits);
+          var scoredKraken = specUp.chainedKrakenScored(kraken, loadout, trial, trialEdits);
+          score = scoredKraken == null ? null : scoredKraken.score();
           if (score == null || score - scoreNow <= 0) continue;
-          krakenRound.add(new KrakenCandidate(option, marginal, score));
+          krakenRound.add(new KrakenCandidate(option, marginal, score, scoredKraken.fills()));
           continue;
         } else if (delta.signum() <= 0) continue;
         // 고르기는 반올림하지 않은 비율로(소수 둘째 자리에서 같아져 id 순으로 갈리지 않게, 계산 검증 11-01). 화면 값은 단계를 만들 때 따로 반올림한다.
@@ -1294,6 +1361,7 @@ public class SpecUpGoalService {
             top.option().scored(delta, after, delta == null ? null : rank(delta, top.marginal()));
         bestMarginal = top.marginal();
         bestScore = top.score();
+        bestFills = top.fills();
       }
       if (best == null) {
         stop = NO_CANDIDATE;
@@ -1359,7 +1427,8 @@ public class SpecUpGoalService {
               best.changes(),
               deltaScore,
               scoreAfter,
-              scorePer100k));
+              scorePer100k,
+              kraken == null ? null : fillNote(best, bestFills)));
     }
     return new Chain(
         List.copyOf(steps),

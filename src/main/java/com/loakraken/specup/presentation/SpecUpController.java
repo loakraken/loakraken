@@ -407,7 +407,14 @@ public class SpecUpController {
                   "추천 순서 sort=KRAKEN만: 10만 골드당 Δ크라켄 점수(소수 둘째 자리) = Δ점수 × 100,000 ÷ 이 단계에 더 드는 비용. 더 드는 비용이 0 이하이거나 KRAKEN이 아니면 null")
           @NullableResponse
           @OptionalResponse
-          BigDecimal krakenScorePer100kGold) {
+          BigDecimal krakenScorePer100kGold,
+      @Schema(
+              description =
+                  "추천 순서 sort=KRAKEN만: 빈 보석 칸을 채우거나 채운 칸을 올리는 단계면 점수가 그 보석을 어느 스킬에 넣는다고 보고 셈했는지(화면 문장). 그 밖에는 null",
+              example = "크라켄 점수는 이 보석을 포격 스킬에 넣는다고 보고 셈해요.")
+          @NullableResponse
+          @OptionalResponse
+          String krakenScoreNote) {
     static SpecUpGoalStepResponse from(SpecUpGoalService.Step step) {
       return new SpecUpGoalStepResponse(
           step.order(),
@@ -430,7 +437,8 @@ public class SpecUpController {
               .stream().map(ChangeResponse::from).toList(),
           step.deltaKrakenScore(),
           step.krakenScoreAfter(),
-          step.krakenScorePer100kGold());
+          step.krakenScorePer100kGold(),
+          step.krakenScoreNote());
     }
   }
 

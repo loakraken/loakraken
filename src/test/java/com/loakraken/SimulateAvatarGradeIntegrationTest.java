@@ -290,6 +290,25 @@ class SimulateAvatarGradeIntegrationTest {
         break;
       }
     search(equipmentRaw);
+    // Type 없는 장비는 무엇인지 몰라 건너뛰면 주스탯·F가 낮게 계산되므로 전투력 모델은 계산하지 않는다(값을 지어내지 않음).
+    var equipmentRow = row(simulate("[" + avatar("ALL", "HERO") + "]"));
+    assertThat(equipmentRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(equipmentRow.path("basis").asString()).contains("장비 종류");
+    // 힘·민첩·지능 %가 있는 아바타의 Type이 없으면 어느 부위인지 몰라 계산하지 않는다(얼굴 아바타처럼 %가 없으면 위처럼 건너뜀).
+    var statAvatarRaw =
+        raw(
+            avatars -> {
+              for (var avatar : avatars)
+                if (TOP.equals(avatar.path("Type").asString())
+                    && avatar.path("IsInner").asBoolean()) {
+                  ((ObjectNode) avatar).remove("Type");
+                  break;
+                }
+            });
+    search(statAvatarRaw);
+    var statAvatarRow = row(simulate("[" + avatar("WEAPON", "HERO") + "]"));
+    assertThat(statAvatarRow.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(statAvatarRow.path("basis").asString()).contains("아바타 종류");
     var karmaRaw = raw(avatars -> {});
     for (var point : karmaRaw.path("ArkPassive").path("Points"))
       if ("깨달음".equals(point.path("Name").asString()))

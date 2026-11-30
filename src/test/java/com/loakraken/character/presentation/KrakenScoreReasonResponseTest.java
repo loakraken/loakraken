@@ -19,10 +19,10 @@ class KrakenScoreReasonResponseTest {
             null,
             List.of(),
             "v1",
-            "팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+            "팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     var response = CharacterResponse.KrakenScoreResponse.from(unreadable);
     assertThat(response.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
-    assertThat(response.reason()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(response.reason()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
 
     var negative =
         new KrakenScoreService.KrakenScore(

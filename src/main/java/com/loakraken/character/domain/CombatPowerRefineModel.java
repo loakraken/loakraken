@@ -352,7 +352,7 @@ public final class CombatPowerRefineModel {
         if (reason == null)
           reason =
               avatar.grade() == null
-                  ? "아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았습니다."
+                  ? "아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았어요."
                   : "아바타 등급(" + avatar.grade() + ")의 능력치 효과를 아직 확인하지 않아 계산하지 않았습니다.";
         continue;
       }

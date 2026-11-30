@@ -173,7 +173,7 @@ class KrakenScoreServiceTest {
                 null));
     assertThat(empty.status()).isEqualTo(KrakenScoreService.Status.UNSUPPORTED);
     assertThat(empty.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
-    assertThat(empty.reasonSentence()).isEqualTo("무기와 아크 패시브 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(empty.reasonSentence()).isEqualTo("무기와 아크 패시브 정보를 읽지 못해 계산하지 않았어요.");
     assertThat(empty.score()).isNull();
   }
 
@@ -202,7 +202,7 @@ class KrakenScoreServiceTest {
         assertThat(score.reason())
             .as(bad)
             .isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
-        assertThat(score.reasonSentence()).as(bad).isEqualTo("아크 패시브 정보를 읽지 못해 계산하지 않았습니다.");
+        assertThat(score.reasonSentence()).as(bad).isEqualTo("아크 패시브 정보를 읽지 못해 계산하지 않았어요.");
         assertThat(score.tier()).as(bad).isNull();
       }
   }
@@ -221,7 +221,7 @@ class KrakenScoreServiceTest {
     var guard = service.score(withInput(vambrace));
     assertThat(guard.status()).isEqualTo(KrakenScoreService.Status.UNSUPPORTED);
     assertThat(guard.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
-    assertThat(guard.reasonSentence()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(guard.reasonSentence()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     assertThat(guard.score()).isNull();
     assertThat(guard.tier()).isNull();
     // 정수 넘침: 어느 부분인지 모르는 표시라 캐릭터 전체로 말한다.
@@ -239,7 +239,7 @@ class KrakenScoreServiceTest {
       }
     var overflow = service.score(withInput(KrakenScoreInputMapper.from(raw)));
     assertThat(overflow.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
-    assertThat(overflow.reasonSentence()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(overflow.reasonSentence()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았어요.");
     assertThat(overflow.score()).isNull();
     assertThat(
             registry

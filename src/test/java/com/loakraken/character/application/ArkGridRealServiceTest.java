@@ -174,14 +174,14 @@ class ArkGridRealServiceTest {
         .putNull("baseAtkFlat");
     var guard = SERVICE.compute(details(raw), input);
     assertThat(guard.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
-    assertThat(guard.reason()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(guard.reason()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     assertThat(guard.percent()).isNull();
     ((tools.jackson.databind.node.ObjectNode) input.at("/armory/equipment/weapon")).putNull("stat");
     assertThat(SERVICE.compute(details(raw), input).reason())
-        .isEqualTo("무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+        .isEqualTo("무기와 팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     ((tools.jackson.databind.node.ObjectNode) input.at("/arkPassive/leap")).putNull("points");
     assertThat(SERVICE.compute(details(raw), input).reason())
-        .isEqualTo("무기, 아크 패시브와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+        .isEqualTo("무기, 아크 패시브와 팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     // 그 이유 문장은 전투력 이유 분류에서도 같은 코드로 읽힌다.
     assertThat(com.loakraken.character.domain.CombatPowerReasons.classify(guard.reason()).code())
         .isEqualTo("CHARACTER_DATA_UNREADABLE");
@@ -201,18 +201,18 @@ class ArkGridRealServiceTest {
     unparsed.add("abilityStone.attackbonus");
     var stone = SERVICE.compute(details(raw), input);
     assertThat(stone.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
-    assertThat(stone.reason()).isEqualTo("어빌리티 스톤 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(stone.reason()).isEqualTo("어빌리티 스톤 정보를 읽지 못해 계산하지 않았어요.");
     unparsed.add(KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT);
     assertThat(SERVICE.compute(details(raw), input).reason())
-        .isEqualTo("어빌리티 스톤과 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+        .isEqualTo("어빌리티 스톤과 팔 보호구 정보를 읽지 못해 계산하지 않았어요.");
     unparsed.add("arkPassive.evolution.karma");
     unparsed.add(KrakenScoreInputMapper.UNPARSED_EQUIPMENT_TYPE);
     assertThat(SERVICE.compute(details(raw), input).reason())
-        .isEqualTo("아크 패시브, 어빌리티 스톤, 팔 보호구와 장비 종류 정보를 읽지 못해 계산하지 않았습니다.");
+        .isEqualTo("아크 패시브, 어빌리티 스톤, 팔 보호구와 장비 종류 정보를 읽지 못해 계산하지 않았어요.");
     unparsed.add(KrakenScoreInputMapper.UNPARSED_NUMBER_OVERFLOW);
     var overflow = SERVICE.compute(details(raw), input);
     assertThat(overflow.reasonCode()).isEqualTo("CHARACTER_DATA_UNREADABLE");
-    assertThat(overflow.reason()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(overflow.reason()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았어요.");
     assertThat(overflow.percent()).isNull();
   }
 

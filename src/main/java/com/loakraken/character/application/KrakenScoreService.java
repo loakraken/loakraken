@@ -48,7 +48,7 @@ public class KrakenScoreService {
      * 점수 입력의 무기·아크 패시브·팔 보호구 칸이나 읽지 못한 칸 표시(unparsed) 때문에 계산하지 않음(전투력 이유 코드와 같은 이름, PM 총괄 11-30).
      * 이유 문장은 읽지 못한 부분을 이름 붙인 것(KrakenScore.reasonText).
      */
-    CHARACTER_DATA_UNREADABLE("캐릭터 정보를 읽지 못해 계산하지 않았습니다."),
+    CHARACTER_DATA_UNREADABLE("캐릭터 정보를 읽지 못해 계산하지 않았어요."),
     INPUT_PENDING("점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산)."),
     CALC_FAILED("점수를 계산하지 못했습니다."),
     /** 2부 대비 막기(CombatPowerGuard). 막기·끄기 스위치가 모두 꺼져 있으면 나오지 않는다. */
@@ -190,7 +190,7 @@ public class KrakenScoreService {
   static final String CHARACTER = "캐릭터";
 
   /**
-   * '무기와 팔 보호구 정보를 읽지 못해 계산하지 않았습니다.'(셋이면 'A, B와 C'). '와' 바로 앞 이름에 받침이 있으면 '과'(예: '무기와 어빌리티 스톤'은
+   * '무기와 팔 보호구 정보를 읽지 못해 계산하지 않았어요.'(셋이면 'A, B와 C'). '와' 바로 앞 이름에 받침이 있으면 '과'(예: '무기와 어빌리티 스톤'은
    * '와', '어빌리티 스톤과 팔 보호구'는 '과').
    */
   public static String unreadableSentence(List<String> parts) {
@@ -200,7 +200,7 @@ public class KrakenScoreService {
             : String.join(", ", parts.subList(0, parts.size() - 1))
                 + (hasFinalConsonant(parts.get(parts.size() - 2)) ? "과 " : "와 ")
                 + parts.getLast();
-    return names + " 정보를 읽지 못해 계산하지 않았습니다.";
+    return names + " 정보를 읽지 못해 계산하지 않았어요.";
   }
 
   /** 한글 마지막 글자에 받침이 있는지(한글이 아니면 없음으로 본다). */

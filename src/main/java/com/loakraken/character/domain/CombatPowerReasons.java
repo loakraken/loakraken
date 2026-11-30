@@ -72,7 +72,7 @@ public final class CombatPowerReasons {
    * 그대로 준다. 무기 추가 피해는 기존 코드(WEAPON_ADD_DAMAGE_UNREADABLE) 그대로.
    */
   public static final Reason CHARACTER_DATA_UNREADABLE =
-      new Reason("CHARACTER_DATA_UNREADABLE", "캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+      new Reason("CHARACTER_DATA_UNREADABLE", "캐릭터 정보를 읽지 못해 계산하지 않았어요.");
 
   /** 시뮬레이터 이유 문장 → 코드. 모르는 문장은 MODEL_UNCONFIRMED로 둔다(계산하지 않았다는 뜻은 같음). */
   public static Reason classify(String simulatorReason) {

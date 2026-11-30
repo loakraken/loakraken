@@ -262,6 +262,41 @@ class SimulateAvatarGradeIntegrationTest {
     assertThat(guardRow.path("reasonCode").asString()).isEqualTo("MODEL_UNCONFIRMED");
   }
 
+  /**
+   * 공식 원문 모양 그대로 Type이 빠진 아바타·장비와 int를 넘는 숫자(#1179, 보안 v0.3.17 감사): 검색은 500이 아니라 200이다. Type 없는
+   * 아바타는 칸이 없는 것으로 건너뛰고(나머지 부위는 그대로 읽음), 아바타 등급 편집은 그대로 계산한다.
+   */
+  @Test
+  void Type이_없는_아바타와_장비나_int를_넘는_숫자도_검색은_200이다() throws Exception {
+    var avatarRaw =
+        raw(
+            avatars -> {
+              for (var avatar : avatars)
+                if ("얼굴1 아바타".equals(avatar.path("Type").asString())) {
+                  ((ObjectNode) avatar).remove("Type");
+                  break;
+                }
+            });
+    var body = search(avatarRaw);
+    assertThat(mapper.readTree(body).at("/data/avatarGrades").size()).as(body).isEqualTo(4);
+    assertThat(mapper.readTree(body).at("/data/avatarGrades/0/grade").asString())
+        .isEqualTo("LEGENDARY");
+    assertThat(row(simulate("[" + avatar("ALL", "HERO") + "]")).path("status").asString())
+        .isEqualTo("OK");
+    var equipmentRaw = raw(avatars -> {});
+    for (var item : equipmentRaw.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString())) {
+        ((ObjectNode) item).remove("Type");
+        break;
+      }
+    search(equipmentRaw);
+    var karmaRaw = raw(avatars -> {});
+    for (var point : karmaRaw.path("ArkPassive").path("Points"))
+      if ("깨달음".equals(point.path("Name").asString()))
+        ((ObjectNode) point).put("Description", "6랭크 99999999999레벨");
+    search(karmaRaw);
+  }
+
   @Test
   void 아바타_퍼센트를_읽지_못하면_계산하지_않는다() throws Exception {
     // 등급 글자도 없는 상의 아바타의 % 줄을 지우면 지금 %를 알 수 없다(추정 금지).

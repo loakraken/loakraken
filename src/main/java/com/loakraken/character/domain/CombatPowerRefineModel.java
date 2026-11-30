@@ -332,7 +332,8 @@ public final class CombatPowerRefineModel {
     var best = new java.util.HashMap<String, BigDecimal>();
     String reason = null;
     for (var avatar : avatars) {
-      if (avatar == null || !c.avatarStatTypes().contains(avatar.type())) continue;
+      if (avatar == null || avatar.type() == null || !c.avatarStatTypes().contains(avatar.type()))
+        continue;
       if (Boolean.TRUE.equals(avatar.effectsDisabled())) continue;
       var table = avatar.grade() == null ? null : c.avatarStatPctByGrade().get(avatar.grade());
       var pct = officialAvatarPct(avatar);
@@ -388,7 +389,8 @@ public final class CombatPowerRefineModel {
     boolean onePiece = false;
     boolean ownBottom = false;
     for (var avatar : avatars) {
-      if (avatar == null || !c.avatarStatTypes().contains(avatar.type())) continue;
+      if (avatar == null || avatar.type() == null || !c.avatarStatTypes().contains(avatar.type()))
+        continue;
       if (Boolean.TRUE.equals(avatar.effectsDisabled())) {
         overlaid.add(avatar.type());
         continue;
@@ -530,8 +532,10 @@ public final class CombatPowerRefineModel {
   public static MainStatSum mainStatSum(CharacterLoadout loadout) {
     String statName = null;
     for (var item : loadout.equipment()) {
-      if (item == null || !ARMOR_STAT_PARTS.contains(item.type()) || item.detail() == null)
-        continue;
+      if (item == null
+          || item.type() == null
+          || !ARMOR_STAT_PARTS.contains(item.type())
+          || item.detail() == null) continue;
       var line = mainStatLine(item.detail(), null);
       if (line != null) {
         statName = line.group(1);
@@ -540,7 +544,7 @@ public final class CombatPowerRefineModel {
     }
     var sum = BigDecimal.ZERO;
     for (var item : loadout.equipment()) {
-      if (item == null || !MAIN_STAT_PARTS.contains(item.type())) continue;
+      if (item == null || item.type() == null || !MAIN_STAT_PARTS.contains(item.type())) continue;
       var line = item.detail() == null ? null : mainStatLine(item.detail(), statName);
       if (line == null)
         return new MainStatSum(null, "장비(" + item.type() + ")의 힘·민첩·지능을 읽지 못해 계산하지 않았습니다.");
@@ -574,7 +578,10 @@ public final class CombatPowerRefineModel {
     var partReasons = new HashMap<Integer, String>();
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !PARTS.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !PARTS.contains(item.type())
+          || item.detail() == null) continue;
       var level = item.detail().refineLevel();
       int advanced =
           item.detail().advancedRefineLevel() == null ? 0 : item.detail().advancedRefineLevel();

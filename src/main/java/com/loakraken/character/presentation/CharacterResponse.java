@@ -369,7 +369,14 @@ public record CharacterResponse(
       String serverName,
       String className,
       @NullableResponse Integer characterLevel,
-      BigDecimal itemLevel) {
+      BigDecimal itemLevel,
+      @Schema(
+              description =
+                  "관측한 역할: DEALER·SUPPORT(전투력 계산·크라켄 점수와 같은 판정을 그 캐릭터를 관측할 때 저장한 값). 관측한 적 없거나 판정하지 못했으면 null. 원정대 조회와 캐릭터 검색 응답의 siblings 모두 응답 때 붙인다(공식 호출 없음, 캐시하지 않아 새 관측이 다음 조회에 보임)",
+              allowableValues = {"DEALER", "SUPPORT"},
+              example = "DEALER")
+          @NullableResponse
+          String position) {
     static List<SiblingResponse> from(List<CharacterSibling> siblings) {
       return siblings.stream()
           .map(
@@ -379,7 +386,8 @@ public record CharacterResponse(
                       sibling.serverName(),
                       sibling.className(),
                       sibling.characterLevel(),
-                      sibling.itemLevel()))
+                      sibling.itemLevel(),
+                      sibling.position()))
           .toList();
     }
   }

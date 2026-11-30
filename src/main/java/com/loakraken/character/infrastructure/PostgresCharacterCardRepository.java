@@ -372,6 +372,24 @@ class PostgresCharacterCardRepository implements CharacterCardPort {
     return result;
   }
 
+  /** 저장된 역할들(한 번의 질의). 제외 목록 캐릭터는 저장된 값이 있어도 빠진다(position과 같은 규칙). */
+  @Override
+  public Map<String, String> positions(String serverName, Collection<String> characterNames) {
+    var result = new HashMap<String, String>();
+    if (characterNames.isEmpty()) return result;
+    jdbc.sql(
+            "SELECT c.character_name, c.position FROM characters c WHERE c.server_name = :server"
+                + " AND c.character_name IN (:names) AND c.position IS NOT NULL"
+                + NOT_EXCLUDED)
+        .param("server", serverName)
+        .param("names", List.copyOf(characterNames))
+        .query(
+            (ResultSet row) -> {
+              result.put(row.getString(1), row.getString(2));
+            });
+    return result;
+  }
+
   /** 저장된 역할. 제외 목록 캐릭터면 저장된 값이 있어도 null(기록이 없는 캐릭터와 같음). */
   @Override
   public String position(String serverName, String characterName) {

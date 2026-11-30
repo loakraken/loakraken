@@ -258,6 +258,60 @@ class CharacterSearchIntegrationTest {
     assertThat(redis.hasKey(KEY)).isFalse();
   }
 
+  /**
+   * 원정대 조회의 캐릭터마다 관측한 역할(position)을 붙인다(L80, PM 총괄 11-30): 관측 때 저장한 전투력 판정 값(SUPPORT)이 있으면 그 값, 관측한
+   * 적 없는 캐릭터는 null. 공식 호출은 원정대 하나뿐이고, 역할은 캐시하지 않아 관측이 바뀌면 다음 조회에 바로 보인다.
+   */
+  @Test
+  void 원정대_조회는_관측한_역할을_붙이고_모르면_null이다() throws Exception {
+    var other = NAME + "부캐";
+    when(detailsPort.fetchSiblings(NAME))
+        .thenReturn(
+            List.of(
+                new com.loakraken.character.domain.CharacterSibling(
+                    NAME, "루페온", "바드", 70, new BigDecimal("1700.5")),
+                new com.loakraken.character.domain.CharacterSibling(
+                    other, "루페온", "블레이드", 70, new BigDecimal("1680"))));
+    var path = "/api/v1/characters/siblings?characterName=" + encode(NAME);
+    var before = mapper.readTree(request(path).body());
+    assertThat(before.at("/data/siblings/0/position").isNull()).isTrue();
+    jdbc.sql(
+            """
+        INSERT INTO characters (character_id, character_name, server_name, class_name, item_level,
+          last_synced_at, profile_refreshed_at, position, position_observed_at)
+        VALUES (:id, :n, '루페온', '바드', 1700, :at, :at, 'SUPPORT', :at)
+        """)
+        .param("id", java.util.UUID.randomUUID())
+        .param("n", NAME)
+        .param("at", java.time.OffsetDateTime.now())
+        .update();
+    // 원정대는 캐시에서 나오지만 역할은 응답 때 붙인다.
+    var after = mapper.readTree(request(path).body());
+    assertThat(after.at("/data/siblings/0/characterName").asText()).isEqualTo(NAME);
+    assertThat(after.at("/data/siblings/0/position").asText()).isEqualTo("SUPPORT");
+    assertThat(after.at("/data/siblings/1/position").isNull()).isTrue();
+    verify(detailsPort, times(1)).fetchSiblings(NAME);
+    // 검색 응답의 원정대에도 같은 값(웹 원정대 탭이 이것을 먼저 쓴다, 프론트 11-30).
+    var fetched = profile();
+    when(detailsPort.fetch(NAME))
+        .thenReturn(
+            new FetchedCharacter(
+                com.loakraken.CharacterTestFixture.details(
+                    fetched.details().profile(),
+                    fetched.details().loadout(),
+                    List.of(
+                        new com.loakraken.character.domain.CharacterSibling(
+                            NAME, "루페온", "바드", 70, new BigDecimal("1700.5")),
+                        new com.loakraken.character.domain.CharacterSibling(
+                            other, "루페온", "블레이드", 70, new BigDecimal("1680")))),
+                "{}",
+                "[]"));
+    var search =
+        mapper.readTree(request("/api/v1/characters/search?characterName=" + encode(NAME)).body());
+    assertThat(search.at("/data/siblings/0/position").asText()).isEqualTo("SUPPORT");
+    assertThat(search.at("/data/siblings/1/position").isNull()).isTrue();
+  }
+
   @Test
   void 원정대_조회는_별도_API로_캐시하고_없는_캐릭터는_404다() throws Exception {
     when(detailsPort.fetchSiblings(NAME))

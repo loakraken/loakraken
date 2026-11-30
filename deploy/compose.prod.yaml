@@ -77,6 +77,8 @@ services:
       CRIT_SPEED_SKILLS: "${CRIT_SPEED_SKILLS:-}"
       # 전투력 시뮬레이터 화면(web #365). on|off, 비우면 web 기본값. 운영은 공개 기준(비교 기준 대조) 전까지 off(백엔드 COMBAT_POWER_SIM_ENABLED=false와 이중 숨김).
       COMBAT_POWER_SIM: "${COMBAT_POWER_SIM:-}"
+      # T4 팔찌 효과 시뮬레이터 화면. on일 때만 보임(비우거나 다른 값이면 숨김, web #2081).
+      BRACELET_SIM: "${BRACELET_SIM:-}"
       # 원정대 영수증 화면(web). on|off, 비우면 web 기본값. 운영은 계산 재대조 전까지 off(PM 총괄 10-11, api RECEIPT_ENABLED=false와 함께).
       RECEIPT_TOOL: "${RECEIPT_TOOL:-}"
       # 캐릭터 '세팅 점검' 탭(web #489). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김). 운영은 명시로 off(PM 총괄 10-11, 표본이 적은 동안).

@@ -17,8 +17,8 @@ class CombatPowerReasonsTextTest {
   }
 
   /**
-   * 캐릭터 공식 정보를 읽지 못한 이유는 CHARACTER_DATA_UNREADABLE(QA v0.3.17 P2-2, PM 총괄 11-30 (A), 프론트 11-30 17:10 정확한 문자열).
-   * 계산식 확인 중은 MODEL_UNCONFIRMED 그대로, 무기 추가 피해는 기존 코드 그대로.
+   * 캐릭터 공식 정보를 읽지 못한 이유는 CHARACTER_DATA_UNREADABLE(QA v0.3.17 P2-2, PM 총괄 11-30 (A), 프론트 11-30
+   * 17:10 정확한 문자열). 계산식 확인 중은 MODEL_UNCONFIRMED 그대로, 무기 추가 피해는 기존 코드 그대로.
    */
   @Test
   void 캐릭터_정보를_읽지_못한_이유는_따로_코드를_준다() {
@@ -49,9 +49,7 @@ class CombatPowerReasonsTextTest {
           .isEqualTo("CHARACTER_DATA_UNREADABLE");
     assertThat(CombatPowerReasons.classify(CombatPowerReasons.MODEL_UNCONFIRMED.text()))
         .isEqualTo(CombatPowerReasons.MODEL_UNCONFIRMED);
-    assertThat(
-            CombatPowerReasons.classify("방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.")
-                .code())
+    assertThat(CombatPowerReasons.classify("방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.").code())
         .isEqualTo("MODEL_UNCONFIRMED");
     assertThat(CombatPowerReasons.classify("무기 추가 피해(공식 툴팁)를 읽지 못해 계산하지 않았습니다."))
         .isEqualTo(CombatPowerReasons.WEAPON_ADD_DAMAGE_UNREADABLE);

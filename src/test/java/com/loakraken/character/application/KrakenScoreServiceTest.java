@@ -172,7 +172,8 @@ class KrakenScoreServiceTest {
                 "블레이드",
                 null));
     assertThat(empty.status()).isEqualTo(KrakenScoreService.Status.UNSUPPORTED);
-    assertThat(empty.reason()).isEqualTo(KrakenScoreService.Reason.SCORE_UNAVAILABLE);
+    assertThat(empty.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
+    assertThat(empty.reasonSentence()).isEqualTo("무기와 아크 패시브 정보를 읽지 못해 계산하지 않았습니다.");
     assertThat(empty.score()).isNull();
   }
 
@@ -198,9 +199,55 @@ class KrakenScoreServiceTest {
           }
         var score = service.score(withInput(KrakenScoreInputMapper.from(raw)));
         assertThat(score.status()).as(bad).isEqualTo(KrakenScoreService.Status.UNSUPPORTED);
-        assertThat(score.reason()).as(bad).isEqualTo(KrakenScoreService.Reason.SCORE_UNAVAILABLE);
+        assertThat(score.reason())
+            .as(bad)
+            .isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
+        assertThat(score.reasonSentence()).as(bad).isEqualTo("아크 패시브 정보를 읽지 못해 계산하지 않았습니다.");
         assertThat(score.tier()).as(bad).isNull();
       }
+  }
+
+  /**
+   * 읽지 못한 칸 때문에 점수를 내지 않으면 이유는 SCORE_UNAVAILABLE('점수가 음수·수 아님')이 아니라 CHARACTER_DATA_UNREADABLE과 읽지
+   * 못한 부분(PM 총괄 11-30, 계산 검증 20:26): 완갑 칸 하나를 읽지 못한 모양, int를 넘는 숫자 모양. 응답 문장도 그 부분 이름.
+   */
+  @Test
+  void 읽지_못한_칸으로_점수를_내지_않으면_이유는_캐릭터_정보를_읽지_못함이다() throws IOException {
+    var registry = new SimpleMeterRegistry();
+    var service = new KrakenScoreService(TABLE, ENGINE, true, registry);
+    var vambrace = fixtureInput("l01");
+    ((tools.jackson.databind.node.ObjectNode) vambrace.at("/armory/equipment/vambrace"))
+        .putNull("baseAtkFlat");
+    var guard = service.score(withInput(vambrace));
+    assertThat(guard.status()).isEqualTo(KrakenScoreService.Status.UNSUPPORTED);
+    assertThat(guard.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
+    assertThat(guard.reasonSentence()).isEqualTo("팔 보호구 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(guard.score()).isNull();
+    assertThat(guard.tier()).isNull();
+    // 정수 넘침: 어느 부분인지 모르는 표시라 캐릭터 전체로 말한다.
+    var doc =
+        MAPPER.readTree(
+            new ClassPathResource("kraken-score/l01.json")
+                .getContentAsString(StandardCharsets.UTF_8));
+    var raw = doc.path("raw").deepCopy();
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("팔찌".equals(item.path("Type").asString(""))) {
+        var tooltip = item.path("Tooltip").asString();
+        assertThat(tooltip).contains("티어 4");
+        ((tools.jackson.databind.node.ObjectNode) item)
+            .put("Tooltip", tooltip.replace("티어 4", "티어 99999999999"));
+      }
+    var overflow = service.score(withInput(KrakenScoreInputMapper.from(raw)));
+    assertThat(overflow.reason()).isEqualTo(KrakenScoreService.Reason.CHARACTER_DATA_UNREADABLE);
+    assertThat(overflow.reasonSentence()).isEqualTo("캐릭터 정보를 읽지 못해 계산하지 않았습니다.");
+    assertThat(overflow.score()).isNull();
+    assertThat(
+            registry
+                .get("loakraken.kraken_score.unsupported")
+                .tag("reason", "CHARACTER_DATA_UNREADABLE")
+                .counter()
+                .count())
+        .isEqualTo(2);
   }
 
   private static JsonNode fixtureInput(String id) throws IOException {

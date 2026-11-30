@@ -114,6 +114,34 @@ class SpecUpStoneOrientationTest {
         .isEqualTo(SpecUpScoreCandidates.stoneOrientations(on, on.context(snapshot)));
   }
 
+  /**
+   * 점수 입력에 읽지 못한 칸(완갑 칸 하나)이 있으면 Δ크라켄 점수를 낼 수 없는 이유는 CHARACTER_DATA_UNREADABLE(점수 값 문제
+   * SCORE_UNAVAILABLE 아님, PM 총괄 11-30, 계산 검증 20:26).
+   */
+  @Test
+  void 읽지_못한_칸이_있으면_크라켄_이유는_캐릭터_정보를_읽지_못함이다() throws Exception {
+    var raw =
+        MAPPER
+            .readTree(
+                new ClassPathResource("kraken-score/l01.json")
+                    .getContentAsString(StandardCharsets.UTF_8))
+            .path("raw");
+    var input = KrakenScoreInputMapper.from(raw);
+    ((tools.jackson.databind.node.ObjectNode) input.at("/armory/equipment/vambrace"))
+        .putNull("baseAtkFlat");
+    var snapshot = mock(CharacterResult.class);
+    var details = mock(CharacterDetails.class);
+    var profile = mock(CharacterProfile.class);
+    when(snapshot.krakenScoreInput()).thenReturn(input);
+    when(snapshot.details()).thenReturn(details);
+    when(details.profile()).thenReturn(profile);
+    when(profile.className()).thenReturn("블레이드");
+    when(details.loadout()).thenReturn(ArmoryRawFixtures.loadout(raw));
+    var on = new SpecUpKrakenScore(tables(), refine(), true);
+    assertThat(on.context(snapshot).unavailable()).isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(on.internalContext(snapshot).available()).isFalse();
+  }
+
   private static final JsonMapper MAPPER = new JsonMapper();
 
   private static KrakenScoreEngine.Tables tables() throws Exception {

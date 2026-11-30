@@ -57,8 +57,9 @@ public class SpecUpKrakenScore {
 
   /**
    * 캐릭터 하나의 계산 기준. unavailable이 있으면 모든 후보의 Δ점수는 null이고 KRAKEN 정렬은 효율 순으로 되돌린다. unavailable 값:
-   * DISABLED(점수 기능 꺼짐), INPUT_PENDING(점수 입력이 없는 이전 조회), ROLE_UNKNOWN, SCORE_UNAVAILABLE(지금 점수를 낼 수
-   * 없음). support = 서포터 점수식(서폿 스펙 포인트)으로 계산했는가 — 비교 기준 B도 역할에 따라 점수 키만 바꾸고 후보는 같게 만든다.
+   * DISABLED(점수 기능 꺼짐), INPUT_PENDING(점수 입력이 없는 이전 조회), ROLE_UNKNOWN, CHARACTER_DATA_UNREADABLE(점수
+   * 입력에 읽지 못한 칸), SCORE_UNAVAILABLE(점수가 음수·수 아님). support = 서포터 점수식(서폿 스펙 포인트)으로 계산했는가 — 비교 기준 B도
+   * 역할에 따라 점수 키만 바꾸고 후보는 같게 만든다.
    */
   public record Context(JsonNode input, double before, String unavailable, boolean support) {
     Context(JsonNode input, double before, String unavailable) {
@@ -114,9 +115,14 @@ public class SpecUpKrakenScore {
     // 서포터는 서포터 점수식(점수 API와 같은 KrakenScoreSupport.score). 후보·바꾸는 필드는 딜러와 같다(PM 총괄 10-25: 서포터 점수 기준
     // 줄).
     boolean support = position.role() == CharacterPosition.Role.SUPPORT;
-    // 점수 서비스와 같은 조건: 무기·아크 패시브가 비면 엔진 기본값으로 0점이 나온다.
+    // 점수 서비스와 같은 조건·같은 이유: 무기·아크 패시브가 비거나 읽지 못한 칸 표시가 있으면 엔진이 그 칸을 0이나 ×1로 계산한다 — 점수 값 문제
+    // (SCORE_UNAVAILABLE)가 아니라 캐릭터 정보를 읽지 못한 것(PM 총괄 11-30, 계산 검증 20:26).
     if (!com.loakraken.character.application.KrakenScoreService.scorable(input))
-      return new Context(null, Double.NaN, "SCORE_UNAVAILABLE", support);
+      return new Context(
+          null,
+          Double.NaN,
+          com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
+          support);
     double before = score(input, support);
     if (!usable(before)) return new Context(null, Double.NaN, "SCORE_UNAVAILABLE", support);
     return new Context(input, before, null, support);

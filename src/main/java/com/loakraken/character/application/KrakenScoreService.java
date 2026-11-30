@@ -20,8 +20,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>공식 armories를 받을 때 만든 엔진 입력(캐릭터 결과에 함께 캐시)으로 응답 때 계산한다 — 공식 호출이 없다. 설정 {@code
  * kraken-score.enabled}가 꺼져 있으면(기본) status DISABLED. 입력이 없는 이전 조회 결과는 UNSUPPORTED(INPUT_PENDING, 다시
- * 조회하면 계산), 계산할 수 없는 값(음수·NaN)은 UNSUPPORTED(SCORE_UNAVAILABLE), 계산 중 예외는 UNSUPPORTED(CALC_FAILED)이고
- * 근사값은 내지 않는다. 딜러는 딜러 점수, 서포터(서포터 각인 직업)는 서포터 점수식이다.
+ * 조회하면 계산), 읽지 못한 입력 칸은 UNSUPPORTED(CHARACTER_DATA_UNREADABLE, 문장에 읽지 못한 부분), 계산할 수 없는 값(음수·NaN)은
+ * UNSUPPORTED(SCORE_UNAVAILABLE), 계산 중 예외는 UNSUPPORTED(CALC_FAILED)이고 근사값은 내지 않는다. 딜러는 딜러 점수,
+ * 서포터(서포터 각인 직업)는 서포터 점수식이다.
  */
 @Service
 public class KrakenScoreService {
@@ -43,6 +44,11 @@ public class KrakenScoreService {
     ROLE_UNKNOWN("딜러·서포터를 판정하지 못해 계산하지 않았습니다."),
     FACTOR_PENDING("점수 요소를 아직 계산하지 않는 단계입니다."),
     SCORE_UNAVAILABLE("계산한 점수가 음수이거나 수가 아니어서 표시하지 않습니다."),
+    /**
+     * 점수 입력의 무기·아크 패시브·팔 보호구 칸이나 읽지 못한 칸 표시(unparsed) 때문에 계산하지 않음(전투력 이유 코드와 같은 이름, PM 총괄 11-30).
+     * 이유 문장은 읽지 못한 부분을 이름 붙인 것(KrakenScore.reasonText).
+     */
+    CHARACTER_DATA_UNREADABLE("캐릭터 정보를 읽지 못해 계산하지 않았습니다."),
     INPUT_PENDING("점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산)."),
     CALC_FAILED("점수를 계산하지 못했습니다."),
     /** 2부 대비 막기(CombatPowerGuard). 막기·끄기 스위치가 모두 꺼져 있으면 나오지 않는다. */
@@ -62,7 +68,10 @@ public class KrakenScoreService {
   /** 요소 하나. code는 열린 값(단계마다 늘어남). */
   public record Factor(String code, BigDecimal value, Status status, Reason reason) {}
 
-  /** status가 OK가 아니면 score·tier는 null, factors는 빈 목록(DISABLED)이거나 계산한 요소까지. */
+  /**
+   * status가 OK가 아니면 score·tier는 null, factors는 빈 목록(DISABLED)이거나 계산한 요소까지. reasonText는 이유 문장을 그 경우에
+   * 맞게 바꿀 때만(예: 읽지 못한 부분 이름), 없으면 reason의 문장.
+   */
   public record KrakenScore(
       Status status,
       Reason reason,
@@ -70,7 +79,25 @@ public class KrakenScoreService {
       BigDecimal score,
       KrakenScoreTier.Tier tier,
       List<Factor> factors,
-      String ruleVersion) {}
+      String ruleVersion,
+      String reasonText) {
+    public KrakenScore(
+        Status status,
+        Reason reason,
+        Role role,
+        BigDecimal score,
+        KrakenScoreTier.Tier tier,
+        List<Factor> factors,
+        String ruleVersion) {
+      this(status, reason, role, score, tier, factors, ruleVersion, null);
+    }
+
+    /** 응답의 이유 문장: reasonText가 있으면 그것, 없으면 reason의 문장. reason이 없으면 null. */
+    public String reasonSentence() {
+      if (reasonText != null) return reasonText;
+      return reason == null ? null : reason.text();
+    }
+  }
 
   private final KrakenScoreTier.Table tiers;
   private final KrakenScoreEngine.Tables tables;
@@ -205,8 +232,11 @@ public class KrakenScoreService {
         CharacterPosition.judge(details.profile().className(), details.loadout().arkPassive());
     if (position.role() == null) return unsupported(null, Reason.ROLE_UNKNOWN);
     var role = position.role() == CharacterPosition.Role.SUPPORT ? Role.SUPPORT : Role.DEALER;
-    // 무기·아크 패시브가 비어 있으면 엔진 기본값으로 0점이 나오므로 계산하지 않는다(근사 금지).
-    if (!scorable(input)) return unsupported(role, Reason.SCORE_UNAVAILABLE);
+    // 무기·아크 패시브가 비어 있거나 읽지 못한 칸 표시가 있으면 엔진이 그 칸을 0이나 ×1로 계산하므로 계산하지 않는다(근사 금지). 이유는 '점수가
+    // 음수·수 아님'이 아니라 읽지 못한 부분(PM 총괄 11-30, 계산 검증 20:26).
+    var unreadable = unreadableParts(input);
+    if (!unreadable.isEmpty())
+      return unsupported(role, Reason.CHARACTER_DATA_UNREADABLE, unreadableSentence(unreadable));
     double raw;
     var sample = Timer.start(registry);
     try {
@@ -247,9 +277,13 @@ public class KrakenScoreService {
   }
 
   private KrakenScore unsupported(Role role, Reason reason) {
+    return unsupported(role, reason, null);
+  }
+
+  private KrakenScore unsupported(Role role, Reason reason, String reasonText) {
     // 공개 뒤 '점수 안 나옴'이 얼마나 되는지 보려고 이유별로 센다(observability).
     registry.counter("loakraken.kraken_score.unsupported", "reason", reason.name()).increment();
     return new KrakenScore(
-        Status.UNSUPPORTED, reason, role, null, null, List.of(), tiers.ruleVersion());
+        Status.UNSUPPORTED, reason, role, null, null, List.of(), tiers.ruleVersion(), reasonText);
   }
 }

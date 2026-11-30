@@ -90,6 +90,12 @@ public final class KrakenScoreInputMapper {
 
   private KrakenScoreInputMapper() {}
 
+  /**
+   * 읽지 못한 칸(unparsed) 값: 완갑이 둘(#1175, 재련 모델 #1171과 같은 규칙). 어느 완갑 값을 써야 할지 몰라 완갑 칸을 비우고, 크라켄 점수·딜러
+   * 전투력을 내지 않는다.
+   */
+  public static final String UNPARSED_VAMBRACE_COUNT = "armory.equipment.vambrace.count";
+
   /** 공식 원문의 직업·아크 패시브 효과 설명으로 딜러·서포터 판정(CharacterPosition과 같은 규칙). 근거가 없으면 role null. */
   public static CharacterPosition position(JsonNode raw, String className) {
     var descriptions = new ArrayList<String>();
@@ -181,6 +187,10 @@ public final class KrakenScoreInputMapper {
    */
   static List<String> unparsed(JsonNode raw, JsonNode out) {
     var result = new ArrayList<String>();
+    int vambraces = 0;
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString(""))) vambraces++;
+    if (vambraces > 1) result.add(UNPARSED_VAMBRACE_COUNT);
     for (var p : raw.path("ArkPassive").path("Points")) {
       var key = ARK_PASSIVE.get(p.path("Name").asString(""));
       if (key == null) continue;
@@ -359,6 +369,13 @@ public final class KrakenScoreInputMapper {
         weapon.set("quality", copy(itemTitle(tooltip).path("qualityValue")));
         weapon.set("stat", lineValue(base, WEAPON_ATK));
       } else if ("vambrace".equals(key)) {
+        if (equipment.has("vambrace")) {
+          // 둘째 완갑: 앞 값을 덮지 않고 칸을 비운다(unparsed가 점수를 막는다, #1175).
+          var vambrace = equipment.putObject("vambrace");
+          for (var field : List.of("stat", "weaponAtkFlat", "baseAtkFlat", "baseAtkPercent"))
+            vambrace.putNull(field);
+          continue;
+        }
         var vambrace = equipment.putObject("vambrace");
         vambrace.set("stat", mainStat(base));
         vambrace.set("weaponAtkFlat", lineValue(base, WEAPON_ATK));

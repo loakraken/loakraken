@@ -157,7 +157,9 @@ public record CritSpeedResponse(
       @Schema(description = "total에 상한(100, 뭉툭한 가시 장착 시 그 상한) 적용") @NullableResponse
           BigDecimal effective,
       @Schema(description = "합산한 트라이포드") List<CritSpeedSkillTripodResponse> tripods,
-      @Schema(description = "조건부 문구('…시', '…의 치명타 적중률')라 합산하지 않은 트라이포드")
+      @Schema(
+              description =
+                  "조건부 문구라 합산하지 않은 트라이포드: 다른 대상의 치명타 적중률('…의 치명타 적중률', '스킬 및 스택트 효과의'는 제외), '…상태에서'·'…일 때', 스킬 밖 조건(생명력·파티). 스킬을 쓰는 방법으로 맞추는 '…시' 조건은 tripods에 condition과 함께 더한다")
           List<CritSpeedSkillTripodResponse> conditional,
       @Schema(description = "이 스킬에만 붙는 아크 패시브 노드 치명타 적중률 합(예: 관통 필살 → 적룡필살)") BigDecimal node,
       @Schema(description = "합산한 스킬 한정 노드(공식 문구 포함)") List<CritSpeedSkillTripodResponse> nodes,
@@ -188,9 +190,16 @@ public record CritSpeedResponse(
   public record CritSpeedSkillTripodResponse(
       String name,
       @Schema(description = "치명타 적중률 증가(%)") BigDecimal value,
-      @Schema(description = "공식 트라이포드 효과 문구") String text) {
+      @Schema(description = "공식 트라이포드 효과 문구") String text,
+      @Schema(
+              description =
+                  "더했지만 스킬을 쓰는 방법으로 맞추는 조건이 있으면 그 조건(예: '퍼펙트 존 성공 시', '차지 완료 가정', \"'운명: 연파' 효과 중\"). 조건이 없으면 null",
+              example = "퍼펙트 존 성공 시")
+          @NullableResponse
+          String condition) {
     static CritSpeedSkillTripodResponse from(CritSpeedCalculation.SkillTripod tripod) {
-      return new CritSpeedSkillTripodResponse(tripod.name(), tripod.value(), tripod.text());
+      return new CritSpeedSkillTripodResponse(
+          tripod.name(), tripod.value(), tripod.text(), tripod.condition());
     }
   }
 

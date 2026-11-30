@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 final class SpecUpPolishCost {
   private SpecUpPolishCost() {}
 
-  private static final Pattern LINE = Pattern.compile("(.+?) \\+([\\d.,]+)(%?)");
+  private static final Pattern LINE = Pattern.compile("(.+?) \\+(\\d[\\d.,]*)(%?)");
   private static final Pattern TRADE_ITEM_LEVEL = Pattern.compile("거래 제한 아이템 레벨");
 
   /** B 옵션 표에서 딜러 옵션인 줄(이름 + %면 "%"). */

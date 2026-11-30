@@ -13,8 +13,8 @@ import java.util.regex.Pattern;
 public final class CombatPowerPolishModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-  private static final Pattern PERCENT = Pattern.compile("^\\+([\\d.]+)%$");
-  private static final Pattern FLAT = Pattern.compile("^\\+([\\d,]+)$");
+  private static final Pattern PERCENT = Pattern.compile("^\\+(\\d+(?:\\.\\d+)?)%$");
+  private static final Pattern FLAT = Pattern.compile("^\\+(\\d[\\d,]*)$");
 
   /** 공격력 +N: c = N / 142,857 × 100(80·195·390 → 0.056·0.1365·0.273). */
   private static final BigDecimal ATTACK_FLAT_DIVISOR = BigDecimal.valueOf(142_857);

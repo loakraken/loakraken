@@ -446,7 +446,7 @@ public final class DealerCombatPower {
 
   /** 팔찌 줄의 스탯(비교 기준 팔찌 파싱 규칙: 줄마다 처음 맞는 것, 고정되지 않은 식, 쉼표 뺌). */
   private static final Pattern BRACELET_STAT =
-      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+([\\d,]+(?:\\.\\d+)?)");
+      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+(\\d[\\d,]*(?:\\.\\d+)?)");
 
   /**
    * 스탯: 입력 스탯(공식 프로필 − 팔찌 고정값)에 팔찌 줄의 치명·특화·신속을 되더해(합은 공식 프로필과 같다) × 3 / 1e4 + 1. 팔찌 줄은 비교 기준처럼 옵션

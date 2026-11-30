@@ -20,11 +20,11 @@ import java.util.regex.Pattern;
 public final class CombatPowerBraceletModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-  private static final Pattern STAT = Pattern.compile("^(치명|특화|신속|제압|인내|숙련) \\+(\\d+)$");
-  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d+)$");
+  private static final Pattern STAT = Pattern.compile("^(치명|특화|신속|제압|인내|숙련) \\+(\\d{1,9})$");
+  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d{1,9})$");
   private static final Pattern WEAPON_FLAT = Pattern.compile("^무기 공격력 \\+(\\d+)$");
   private static final Pattern WEAPON_BUFF = Pattern.compile("^무기 공격력이 (\\d+) 증가한다");
-  private static final Pattern NUMBER = Pattern.compile("[\\d.]+");
+  private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
   public static final String REMOVE = "없음";
 
   private CombatPowerBraceletModel() {}
@@ -70,7 +70,9 @@ public final class CombatPowerBraceletModel {
       int at = 0;
       var holes = Pattern.compile("\\{[xy]\\}").matcher(normalized);
       while (holes.find()) {
-        builder.append(Pattern.quote(normalized.substring(at, holes.start()))).append("([\\d.]+)");
+        builder
+            .append(Pattern.quote(normalized.substring(at, holes.start())))
+            .append("(\\d+(?:\\.\\d+)?)");
         at = holes.end();
       }
       return Pattern.compile(

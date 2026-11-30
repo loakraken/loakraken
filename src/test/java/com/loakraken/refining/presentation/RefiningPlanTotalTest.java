@@ -85,7 +85,7 @@ class RefiningPlanTotalTest {
     assertThat(total.pricesObservedAt()).isEqualTo(AT.minusSeconds(60));
     assertThat(total.priceBasis()).isEqualTo("CURRENT_MIN_PRICE");
     assertThat(total.parts()).hasSize(2);
-    assertThat(total.assumptions()).contains("보유 재료는 계획을 바꾸지 않고 구매량에서만 뺍니다.");
+    assertThat(total.assumptions()).contains("보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.");
   }
 
   @Test

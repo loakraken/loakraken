@@ -478,7 +478,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.BraceletRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).", null);
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).", null);
       return new BraceletRealResponse(
           real.status().name(),
           real.reasonCode(),
@@ -583,7 +583,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.ArkGridRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).");
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).");
       return new ArkGridRealResponse(
           real.status().name(),
           real.reasonCode(),

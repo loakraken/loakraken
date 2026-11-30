@@ -10,7 +10,7 @@ class SpecUpCostTest {
   @Test
   void 상급_재련_근거_문장에_출처가_없다() {
     var basis = SpecUpCost.advancedRefineExpected(1_000).basis();
-    assertThat(basis).doesNotContain("출처").contains("아직 한 곳에서만 확인한 값입니다");
+    assertThat(basis).doesNotContain("출처").contains("아직 한 곳에서만 확인한 값이에요");
   }
 
   @Test

@@ -59,7 +59,7 @@ class ReceiptDomainTest {
             EquipmentReceipt.Reason.UNSUPPORTED_GRADE, EquipmentReceipt.Reason.ARM_GUARD);
     // 고정 예시("결단 등") 대신 그 부위 장비 이름으로 알린다.
     assertThat(result.excluded().getFirst().message())
-        .isEqualTo("「+20 빛나는 하의」: 업화·전율 장비가 아니라 산정하지 않습니다.");
+        .isEqualTo("「+20 빛나는 하의」: 업화·전율 장비가 아니라 산정하지 않아요.");
     assertThat(result.gold()).isEqualByComparingTo(weapon.gold().add(helmet.gold()));
     // 완갑·다른 등급처럼 정해서 넣지 않는 부위만 빠졌으면 다 센 것이다.
     assertThat(result.complete()).isTrue();
@@ -179,7 +179,7 @@ class ReceiptDomainTest {
         .filteredOn(e -> e.reason() == EquipmentReceipt.Reason.LIMIT_BREAK_UNPRICED)
         .extracting(EquipmentReceipt.Excluded::message)
         .containsExactly(
-            "「+22 운명의 전율 검」: 무기 21단계 한계 해방 비용(고통의 가시·해방 비용)은 공식 수치를 확인하기 전이라 산정하지 않았습니다.");
+            "「+22 운명의 전율 검」: 무기 21단계 한계 해방 비용(고통의 가시·해방 비용)은 공식 수치를 확인하기 전이라 산정하지 않았어요.");
     // 무기 21단계는 실링·가시도 없다.
     var weapon21 =
         with.parts().getFirst().stages().stream()
@@ -269,13 +269,13 @@ class ReceiptDomainTest {
             prices(BigDecimal.ONE));
     assertThat(known.excluded())
         .extracting(EquipmentReceipt.Excluded::message)
-        .containsExactly("「+18 운명의 업화 머리장식」 상급 재련 28단계: 아직 산정하지 않습니다(재련 v2 준비 중).");
+        .containsExactly("「+18 운명의 업화 머리장식」 상급 재련 28단계: 아직 산정하지 않아요(재련 v2 준비 중).");
     var unknown =
         EquipmentReceipt.calculate(
             RULES, List.of(item("투구", "+18 운명의 업화 머리장식", 18, 4, null)), prices(BigDecimal.ONE));
     assertThat(unknown.excluded())
         .extracting(EquipmentReceipt.Excluded::message)
-        .containsExactly("상급 재련은 아직 산정하지 않습니다(재련 v2 준비 중).");
+        .containsExactly("상급 재련은 아직 산정하지 않아요(재련 v2 준비 중).");
   }
 
   @Test

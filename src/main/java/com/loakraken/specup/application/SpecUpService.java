@@ -206,6 +206,19 @@ public class SpecUpService {
   }
 
   /** 작열(쿨) 보석 칸의 추천 순서 칸 이름(GEM_LEVEL:slot). 목록 KRAKEN 기본과 같이 KRAKEN 순서에서 뺀다(PM 총괄 11-15 (d) C). */
+  /** 추천 순서 KRAKEN에서 빼는 보석 칸: 작열(쿨) 칸과 빈 칸(점수 모델이 빈 칸 Δ를 내지 않음). */
+  static java.util.Set<String> krakenExcludedGemSlots(CharacterLoadout loadout) {
+    var result = cooldownGemSlots(loadout);
+    if (loadout.gems() != null && CombatPowerGemModel.observed(loadout.gems()))
+      for (int slot = 0; slot < CombatPowerGemModel.SLOT_COUNT; slot++) {
+        final int each = slot;
+        if (loadout.gems().items().stream()
+            .noneMatch(gem -> gem != null && gem.slot() != null && gem.slot() == each))
+          result.add("GEM_LEVEL:" + slot);
+      }
+    return result;
+  }
+
   static java.util.Set<String> cooldownGemSlots(CharacterLoadout loadout) {
     var result = new java.util.HashSet<String>();
     if (loadout.gems() == null) return result;

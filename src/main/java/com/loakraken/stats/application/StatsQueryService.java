@@ -1135,7 +1135,9 @@ public class StatsQueryService {
   /** 랭킹의 '직업 각인을 모르는 수'. 세지 못하면(집계 시간 초과 등) 랭킹 전체를 503으로 만들지 않고 null(#618 코덱스 P2). */
   private Long unknownOrNull(StatsConditions conditions) {
     try {
-      return classEngravingCounts(conditions).unknown();
+      // 랭킹 스냅숏 안에서 불리므로 바깥 트랜잭션에서 빼 따로 읽는다 — 실패가 바깥을 rollback-only로 만들어 랭킹이 503이 되지 않게(코드 리뷰
+      // #1199 P2).
+      return snapshot.isolated(() -> classEngravingCounts(conditions).unknown());
     } catch (BusinessException exception) {
       if (exception.errorCode() != StatsErrorCode.STATS_UNAVAILABLE) throw exception;
       return null;

@@ -126,7 +126,7 @@ public final class CombatPowerBraceletModel {
       if (current.kind() == Kind.UNKNOWN) return current.reason();
       if (next.kind() == Kind.UNKNOWN) return next.reason();
       if ((current.combatStat(coefficients) || next.combatStat(coefficients))
-          && combatStatTotal == null) return "전투 특성 합(치명·특화·신속)을 읽지 못해 계산하지 않았습니다.";
+          && combatStatTotal == null) return "전투 특성 합(치명·특화·신속)을 읽지 못해 계산하지 않았어요.";
       return null;
     }
 
@@ -220,7 +220,7 @@ public final class CombatPowerBraceletModel {
     if (REMOVE.equals(name)) return Line.REMOVED;
     var family = c.family(name);
     if (family == null || family.grades().get(grade) == null)
-      return unknown(name, "이 팔찌 옵션(" + name + ")은 아직 계산하지 않습니다.");
+      return unknown(name, "이 팔찌 옵션(" + name + ")은 아직 계산하지 않아요.");
     var value = family.grades().get(grade);
     return new Line(family.text(grade), Kind.SPECIAL, value.pct(), null, 0, BigDecimal.ZERO, null);
   }
@@ -256,7 +256,7 @@ public final class CombatPowerBraceletModel {
   }
 
   static Line parse(Coefficients c, String raw) {
-    if (raw == null || raw.isBlank()) return unknown(raw, "팔찌 효과 줄을 읽지 못해 계산하지 않았습니다.");
+    if (raw == null || raw.isBlank()) return unknown(raw, "팔찌 효과 줄을 읽지 못해 계산하지 않았어요.");
     var text = normalize(raw);
     var stat = STAT.matcher(text);
     if (stat.matches())
@@ -290,7 +290,7 @@ public final class CombatPowerBraceletModel {
           null,
           0,
           fixedWeapon(text),
-          "이 팔찌 옵션의 버프 부분 계수를 아직 확인하지 않아 계산하지 않았습니다.");
+          "이 팔찌 옵션의 버프 부분 계수를 아직 확인하지 않아 계산하지 않았어요.");
     // 계열·0 키워드는 띄어쓰기를 빼고 맞춘다: 공식 툴팁의 띄어쓰기는 표와 다르다(예: 툴팁 '매 초마다'·'증가한다. (최대', 표 '매 초 마다'·'증가한다.(최대',
     // 계산 검증 11-01 P0).
     var key = compact(text);
@@ -300,12 +300,12 @@ public final class CombatPowerBraceletModel {
       for (var grade : family.grades().values())
         if (same(matcher, 1, grade.x()) && (grade.y() == null || same(matcher, 2, grade.y())))
           return new Line(text, Kind.SPECIAL, grade.pct(), null, 0, BigDecimal.ZERO, null);
-      return unknown(text, "이 팔찌 옵션의 등급 수치를 아직 확인하지 않아 계산하지 않았습니다.");
+      return unknown(text, "이 팔찌 옵션의 등급 수치를 아직 확인하지 않아 계산하지 않았어요.");
     }
     for (var keyword : c.zeroKeywords())
       if (key.contains(compact(keyword)))
         return new Line(text, Kind.ZERO, null, null, 0, BigDecimal.ZERO, null);
-    return unknown(text, "이 팔찌 옵션의 전투력 계수를 아직 확인하지 않아 계산하지 않았습니다.");
+    return unknown(text, "이 팔찌 옵션의 전투력 계수를 아직 확인하지 않아 계산하지 않았어요.");
   }
 
   private static Line unknown(String text, String reason) {

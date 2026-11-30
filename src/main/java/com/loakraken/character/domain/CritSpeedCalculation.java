@@ -680,10 +680,10 @@ public final class CritSpeedCalculation {
                 requiredSwiftness,
                 supersonicRule),
             speedRead ? null : "신속 스탯을 읽지 못해 공격·이동 속도를 계산하지 않았어요.");
-    limitations.add("아크 그리드 코어·젬, 스킬 룬·트라이포드의 치명타·속도 효과는 공식 원문 문구가 없어 가정 입력으로만 반영합니다.");
-    limitations.add("특정 스킬·조건 한정 효과(예: '…의 치명타 적중률', 백어택 한정)는 자동 합산하지 않습니다.");
+    limitations.add("아크 그리드 코어·젬, 스킬 룬·트라이포드의 치명타·속도 효과는 공식 원문 문구가 없어 가정 입력으로만 반영해요.");
+    limitations.add("특정 스킬·조건 한정 효과(예: '…의 치명타 적중률', 백어택 한정)는 자동 합산하지 않아요.");
     limitations.add(
-        "치명타 피해는 기본 200%에 장비·팔찌·각인·아크 패시브·카드의 일반 문구만 더합니다. 스킬 한정('방향성 공격 스킬의 치명타 피해' 등), 받는 치명타 피해, 특정 상태 한정('…상태에서')은 제외하고, 각성 중 상시 효과('폭주 중', '마력 해방 중')는 더합니다.");
+        "치명타 피해는 기본 200%에 장비·팔찌·각인·아크 패시브·카드의 일반 문구만 더해요. 스킬 한정('방향성 공격 스킬의 치명타 피해' 등), 받는 치명타 피해, 특정 상태 한정('…상태에서')은 제외하고, 각성 중 상시 효과('폭주 중', '마력 해방 중')는 더해요.");
     limitations.addAll(skillLimitations);
     toggles.addAll(skillToggles);
     var included =
@@ -766,7 +766,7 @@ public final class CritSpeedCalculation {
         var value = first(STAT_CRIT, text);
         if (value == null && critStat != null) {
           value = critPercent(critStat);
-          limitations.add("치명 Tooltip이 없어 치명 스탯을 계수로 환산했습니다.");
+          limitations.add("치명 Tooltip이 없어 치명 스탯을 계수로 환산했어요.");
         }
         if (value != null) {
           critFromStat = value;
@@ -781,7 +781,7 @@ public final class CritSpeedCalculation {
           var converted = speedPercent(swiftness);
           if (attack == null) attack = converted;
           if (move == null) move = converted;
-          limitations.add("신속 Tooltip이 없어 신속 스탯을 계수로 환산했습니다.");
+          limitations.add("신속 Tooltip이 없어 신속 스탯을 계수로 환산했어요.");
         }
         if (attack != null)
           sources.add(
@@ -1059,7 +1059,7 @@ public final class CritSpeedCalculation {
           new ToggleState(
               core.key(), core.label(), Axis.CRIT, true, input.on(core.key(), true), max, text));
     }
-    if (missingTooltip) limitations.add("갱신 전 캐시(최대 5분)라 트라이포드 효과를 읽지 못한 스킬은 스킬별 치명타 적중률을 비워 둡니다.");
+    if (missingTooltip) limitations.add("갱신 전 캐시(최대 5분)라 트라이포드 효과를 읽지 못한 스킬은 스킬별 치명타 적중률을 비워 둬요.");
     return List.copyOf(result);
   }
 
@@ -2005,7 +2005,7 @@ public final class CritSpeedCalculation {
                 .replaceFirst("\\s+Lv\\.\\d+$", "")
                 .strip()
                 .equals("광기")) {
-          limitations.add("광기 버서커의 폭주 치명타 적중률은 확인 전이라 더하지 않았습니다.");
+          limitations.add("광기 버서커의 폭주 치명타 적중률은 확인 전이라 더하지 않았어요.");
           return;
         }
     var value =
@@ -2133,7 +2133,7 @@ public final class CritSpeedCalculation {
             + names.size()
             + "개("
             + String.join(", ", names)
-            + "). 같은 효과가 중첩되는지 확인되지 않아 첫째만 기본으로 셉니다."
+            + "). 같은 효과가 중첩되는지 확인되지 않아 첫째만 기본으로 세요."
             + (official == null ? "" : " 공식 문구: " + official);
     boolean on = input.on(WEAK_POINT_DUPLICATE, false);
     toggles.add(
@@ -2313,7 +2313,7 @@ public final class CritSpeedCalculation {
     var ratio = first(Pattern.compile("확률의 " + NUMBER + "%가 진화형 피해로 전환"), text);
     var max = first(Pattern.compile("최대 " + NUMBER + "%까지"), text);
     if (base == null || cap == null || ratio == null || max == null || ratio.signum() == 0) {
-      limitations.add("장착한 뭉툭한 가시 문구를 해석하지 못해 Lv.2 기준값을 사용했습니다.");
+      limitations.add("장착한 뭉툭한 가시 문구를 해석하지 못해 Lv.2 기준값을 사용했어요.");
       return null;
     }
     return new BluntThornRule(level(effect.description()), base, cap, ratio, max);
@@ -2332,7 +2332,7 @@ public final class CritSpeedCalculation {
         || max == null
         || r1.signum() == 0
         || r2.signum() == 0) {
-      limitations.add("장착한 음속 돌파 문구를 해석하지 못해 Lv.2 기준값을 사용했습니다.");
+      limitations.add("장착한 음속 돌파 문구를 해석하지 못해 Lv.2 기준값을 사용했어요.");
       return null;
     }
     return new SupersonicRule(level(effect.description()), r1, bonus, r2, max);

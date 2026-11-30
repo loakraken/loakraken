@@ -41,16 +41,16 @@ public class KrakenScoreService {
 
   /** 이유 코드. reason 문장은 로그·디버그용이고 화면은 code로 그린다. */
   public enum Reason {
-    ROLE_UNKNOWN("딜러·서포터를 판정하지 못해 계산하지 않았습니다."),
-    FACTOR_PENDING("점수 요소를 아직 계산하지 않는 단계입니다."),
-    SCORE_UNAVAILABLE("계산한 점수가 음수이거나 수가 아니어서 표시하지 않습니다."),
+    ROLE_UNKNOWN("딜러·서포터를 판정하지 못해 계산하지 않았어요."),
+    FACTOR_PENDING("점수 요소를 아직 계산하지 않는 단계예요."),
+    SCORE_UNAVAILABLE("계산한 점수가 음수이거나 수가 아니어서 표시하지 않아요."),
     /**
      * 점수 입력의 무기·아크 패시브·팔 보호구 칸이나 읽지 못한 칸 표시(unparsed) 때문에 계산하지 않음(전투력 이유 코드와 같은 이름, PM 총괄 11-30).
      * 이유 문장은 읽지 못한 부분을 이름 붙인 것(KrakenScore.reasonText).
      */
     CHARACTER_DATA_UNREADABLE("캐릭터 정보를 읽지 못해 계산하지 않았어요."),
-    INPUT_PENDING("점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산)."),
-    CALC_FAILED("점수를 계산하지 못했습니다."),
+    INPUT_PENDING("점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산)."),
+    CALC_FAILED("점수를 계산하지 못했어요."),
     /** 2부 대비 막기(CombatPowerGuard). 막기·끄기 스위치가 모두 꺼져 있으면 나오지 않는다. */
     GAME_UPDATE_UNSUPPORTED(CombatPowerGuard.sentence());
 

@@ -43,25 +43,25 @@ public class CombatPowerSimulationService {
       com.loakraken.common.api.EfficiencyRuleVersions.COMBAT_POWER_SIM;
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final String GEM_BASIS =
-      "보석 레벨별 배수와 기본 공격력 %(보석·스톤 레벨 보너스·완갑 추가 효과, 공식 툴팁)로 바뀐 비율을 공식 전투력에 곱했습니다.";
-  private static final String NO_OFFICIAL_BASIS = "공식 전투력이 없어 계산하지 않습니다.";
+      "보석 레벨별 배수와 기본 공격력 %(보석·스톤 레벨 보너스·완갑 추가 효과, 공식 툴팁)로 바뀐 비율을 공식 전투력에 곱했어요.";
+  private static final String NO_OFFICIAL_BASIS = "공식 전투력이 없어 계산하지 않아요.";
   private static final String WEAPON_QUALITY_BASIS =
-      "무기 품질의 추가 피해(10 + 20 × (품질/100)²) 배수 비율을 공식 전투력에 곱했습니다.";
-  private static final String ARMOR_QUALITY_BASIS = "방어구 품질은 체력에만 붙어 전투력이 바뀌지 않습니다.";
-  private static final String ENGRAVING_BASIS = "각인 효과(공식 각인 설명값)의 배수 비율을 공식 전투력에 곱했습니다.";
-  private static final String LEVEL_UNCONFIRMED_BASIS = "이 레벨 조합의 각인 수치를 아직 확인하지 않아 계산하지 않았습니다.";
+      "무기 품질의 추가 피해(10 + 20 × (품질/100)²) 배수 비율을 공식 전투력에 곱했어요.";
+  private static final String ARMOR_QUALITY_BASIS = "방어구 품질은 체력에만 붙어 전투력이 바뀌지 않아요.";
+  private static final String ENGRAVING_BASIS = "각인 효과(공식 각인 설명값)의 배수 비율을 공식 전투력에 곱했어요.";
+  private static final String LEVEL_UNCONFIRMED_BASIS = "이 레벨 조합의 각인 수치를 아직 확인하지 않아 계산하지 않았어요.";
   private static final Set<String> GRADES = Set.of("LOW", "MID", "HIGH");
   private static final List<String> CORE_GRADES = List.of("영웅", "전설", "유물", "고대");
   private static final Set<String> WEAPON_ARMOR = Set.of("무기", "투구", "상의", "하의", "장갑", "어깨");
   private static final List<String> ARM_GUARD_GRADES = List.of("영웅", "전설", "유물", "고대");
   private static final String ARM_GUARD_BASIS =
-      "팔 보호구 단계표(무기 공격력·주스탯·기본 공격력)와 등급 추가 효과(기본 공격력 %)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했습니다(펫 효과(힘민지 +1%)는 있다고 가정).";
+      "팔 보호구 단계표(무기 공격력·주스탯·기본 공격력)와 등급 추가 효과(기본 공격력 %)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했어요(펫 효과(힘민지 +1%)는 있다고 가정).";
   private static final String REFINE_BASIS =
-      "재련 단계의 주스탯·무기 공격력 변화로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했습니다(펫 효과(힘민지 +1%)는 있다고 가정).";
+      "재련 단계의 주스탯·무기 공격력 변화로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했어요(펫 효과(힘민지 +1%)는 있다고 가정).";
   private static final String POLISH_BASIS =
-      "연마 줄마다 독립 배수(공격력·추가 피해·적에게 주는 피해·치명타)와 무기 공격력(재련과 같은 무기 공격력 항)을 바꾼 비율을 공식 전투력에 곱했습니다.";
+      "연마 줄마다 독립 배수(공격력·추가 피해·적에게 주는 피해·치명타)와 무기 공격력(재련과 같은 무기 공격력 항)을 바꾼 비율을 공식 전투력에 곱했어요.";
   private static final String BRACELET_BASIS =
-      "팔찌 옵션의 전투력 배수(특수 옵션 계수·전투 특성 0.03%/점·고정 무기 공격력)를 바꾼 비율을 공식 전투력에 곱했습니다.";
+      "팔찌 옵션의 전투력 배수(특수 옵션 계수·전투 특성 0.03%/점·고정 무기 공격력)를 바꾼 비율을 공식 전투력에 곱했어요.";
 
   /** 서포터 전투력은 케어 + 버프로 식이 다르다(계산 검증 #331). 서포터 모델 구현 전에는 딜러 식을 쓰지 않는다(PM-백엔드 P0 10-11 20:23). */
   public static final String SUPPORTER_BASIS = CombatPowerReasons.SUPPORTER_MODEL_PENDING.text();
@@ -72,18 +72,18 @@ public class CombatPowerSimulationService {
    * 방어구 재련·상급 재련의 전투력 Δ는 계산하지 않는다(P0 핫픽스 11-09): 같은 시점 공식 전투력과 비교한 실측에서 우리 값이 실제의 약 0.66배였다(주 스탯 배수
    * 경로). 스펙업 목록·추천 순서·시뮬레이터 모두 이 이유로 UNSUPPORTED(기존 코드 MODEL_UNCONFIRMED). 무기 재련·상급 재련은 그대로.
    */
-  static final String ARMOR_REFINE_UNCONFIRMED = "방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.";
+  static final String ARMOR_REFINE_UNCONFIRMED = "방어구 재련·상급 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.";
 
   /** 팔 보호구(완갑)도 같은 주 스탯 경로라 확인 전까지 계산하지 않는다(P0 핫픽스 11-09). */
-  static final String ARM_GUARD_UNCONFIRMED = "팔 보호구 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.";
+  static final String ARM_GUARD_UNCONFIRMED = "팔 보호구 재련의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.";
 
   /** 팔찌 힘·민첩·지능 줄도 같은 주 스탯 → 전투력 경로라 확인 전까지 계산하지 않는다(PM 총괄 11-09, 시뮬레이터 공개 전). */
   static final String BRACELET_MAIN_STAT_UNCONFIRMED =
-      "팔찌 힘·민첩·지능 줄의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.";
+      "팔찌 힘·민첩·지능 줄의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.";
 
-  private static final String UNSUPPORTED_BASIS = "이 항목의 전투력 계산식을 아직 확인하고 있어 계산하지 않았습니다.";
+  private static final String UNSUPPORTED_BASIS = "이 항목의 전투력 계산식을 아직 확인하고 있어 계산하지 않았어요.";
   private static final String ARK_GRID_BASIS =
-      "아크 그리드 코어 배수(1 + 코어 계수/100, 코어 계열·포인트 구간·등급 상한, 고대 17P 이상 +1.0%p)의 비율을 공식 전투력에 곱했습니다.";
+      "아크 그리드 코어 배수(1 + 코어 계수/100, 코어 계열·포인트 구간·등급 상한, 고대 17P 이상 +1.0%p)의 비율을 공식 전투력에 곱했어요.";
 
   private final CharacterCache cache;
   private final CharacterPublicSummaryPort stored;
@@ -350,9 +350,9 @@ public class CombatPowerSimulationService {
 
   private static final List<String> ASSUMPTIONS =
       List.of(
-          "현재 세팅은 캐릭터 캐시(수집 시각 fetchedAt)를 기준으로 합니다.",
-          "before는 공식 전투력입니다. 계산식이 확정된 항목만 after에 반영하고, 나머지는 UNSUPPORTED로 값 없이 알립니다.",
-          "계산한 항목은 순서대로 적용합니다. contributions[].delta의 합은 delta와 같습니다.");
+          "현재 세팅은 캐릭터 캐시(수집 시각 fetchedAt)를 기준으로 해요.",
+          "before는 공식 전투력이에요. 계산식이 확정된 항목만 after에 반영하고, 나머지는 UNSUPPORTED로 값 없이 알려요.",
+          "계산한 항목은 순서대로 적용해요. contributions[].delta의 합은 delta와 같아요.");
 
   private CombatPowerGuard guard;
 
@@ -509,7 +509,7 @@ public class CombatPowerSimulationService {
           Status.UNSUPPORTED,
           null,
           null,
-          reason == null ? "전투 특성 합이나 도약 포인트를 읽지 못해 계산하지 않았습니다." : reason);
+          reason == null ? "전투 특성 합이나 도약 포인트를 읽지 못해 계산하지 않았어요." : reason);
     }
     var ratio = without.ratio();
     if (without.weaponFlatDelta().signum() != 0 || without.mainStatDelta().signum() != 0) {
@@ -526,7 +526,7 @@ public class CombatPowerSimulationService {
             .multiply(BigDecimal.valueOf(100))
             .setScale(2, RoundingMode.HALF_UP);
     return new ContributionItem(
-        "BRACELET", "팔찌", Status.OK, pct, after, "팔찌 효과를 모두 빼고 팔찌 도약 포인트도 뺀 전투력과 지금 전투력의 차이입니다.");
+        "BRACELET", "팔찌", Status.OK, pct, after, "팔찌 효과를 모두 빼고 팔찌 도약 포인트도 뺀 전투력과 지금 전투력의 차이예요.");
   }
 
   /** 팔찌 효율(#345). percent는 지금 전투력이 팔찌를 뺀 전투력보다 몇 % 높은지, lines는 그 줄만 뺐을 때의 같은 값(팔찌 도약은 따로 한 줄). */
@@ -606,35 +606,35 @@ public class CombatPowerSimulationService {
     if (total == null) {
       var reason = bracelet.firstUnknown();
       if (reason == null) reason = refine.unsupportedReason();
-      if (reason == null) reason = "전투 특성 합이나 도약 포인트를 읽지 못해 계산하지 않았습니다.";
+      if (reason == null) reason = "전투 특성 합이나 도약 포인트를 읽지 못해 계산하지 않았어요.";
       return new BraceletEfficiency(
           null, Status.UNSUPPORTED, reason, List.copyOf(lines), RULE_VERSION);
     }
     return new BraceletEfficiency(
         efficiencyPct(total),
         Status.OK,
-        "팔찌 효과를 모두 빼고 팔찌 도약 포인트도 뺀 전투력보다 지금 전투력이 몇 % 높은지입니다.",
+        "팔찌 효과를 모두 빼고 팔찌 도약 포인트도 뺀 전투력보다 지금 전투력이 몇 % 높은지예요.",
         List.copyOf(lines),
         RULE_VERSION);
   }
 
-  private static final String LEAP_UNREAD = "도약 포인트 합을 읽지 못해 계산하지 않았습니다.";
+  private static final String LEAP_UNREAD = "도약 포인트 합을 읽지 못해 계산하지 않았어요.";
   private static final String LEAP = "도약";
 
   /** 도약 포인트 최대(고대 장비 18 + 전투 레벨 총합 40 + 랭크 총합 12, 공식 가이드 아크 패시브 2026-06-24). */
   static final int LEAP_MAX = 70;
 
   private static final String LEAP_BASIS =
-      "도약 포인트 합의 전투력 배수(1 + 0.002 × 포인트)를 바꾼 비율을 공식 전투력에 곱했습니다.";
+      "도약 포인트 합의 전투력 배수(1 + 0.002 × 포인트)를 바꾼 비율을 공식 전투력에 곱했어요.";
   private static final String EVOLUTION = "진화";
   private static final String ENLIGHTENMENT = "깨달음";
   private static final String EVOLUTION_BASIS =
-      "진화 포인트 합의 전투력 배수(1 + 0.0075 × (포인트 − 40), 40 이하는 1)를 바꾼 비율을 공식 전투력에 곱한 모델값입니다(40~140 사이 포인트당"
+      "진화 포인트 합의 전투력 배수(1 + 0.0075 × (포인트 − 40), 40 이하는 1)를 바꾼 비율을 공식 전투력에 곱한 모델값이에요(40~140 사이 포인트당"
           + " 기울기는 한 곳에서만 확인).";
   private static final String ENLIGHTENMENT_BASIS =
-      "깨달음 포인트 합의 전투력 배수(1 + 0.007 × 포인트, 100까지)를 바꾼 비율을 공식 전투력에 곱했습니다. 101번째 포인트는 전투력이 없습니다(캐릭터 사이 공식 전투력 대조).";
-  private static final String ENLIGHTENMENT_OVER_REASON = "깨달음 포인트가 최대(101)를 넘는 값이라 계산하지 않았습니다.";
-  private static final String PASSIVE_UNREAD = "아크 패시브 포인트 합을 읽지 못해 계산하지 않았습니다.";
+      "깨달음 포인트 합의 전투력 배수(1 + 0.007 × 포인트, 100까지)를 바꾼 비율을 공식 전투력에 곱했어요. 101번째 포인트는 전투력이 없어요(캐릭터 사이 공식 전투력 대조).";
+  private static final String ENLIGHTENMENT_OVER_REASON = "깨달음 포인트가 최대(101)를 넘는 값이라 계산하지 않았어요.";
+  private static final String PASSIVE_UNREAD = "아크 패시브 포인트 합을 읽지 못해 계산하지 않았어요.";
 
   /**
    * 트리 포인트 합의 전투력 배수. 계산할 수 없으면(깨달음 최대 101 초과·모르는 트리) null. 깨달음 101번째 포인트는 계산하되 전투력이 없다(100까지만 센다).
@@ -911,7 +911,7 @@ public class CombatPowerSimulationService {
   }
 
   private static final String ARK_GRID_GEM_CORE_PARTIAL =
-      "같은 코어의 젬 교체 가운데 계산할 수 없는 것이 있어 그 코어의 교체는 모두 계산하지 않았습니다(의지력은 코어의 교체 전부를 함께 봅니다).";
+      "같은 코어의 젬 교체 가운데 계산할 수 없는 것이 있어 그 코어의 교체는 모두 계산하지 않았어요(의지력은 코어의 교체 전부를 함께 봐요).";
 
   /** 차례로 한 번 계산한 결과. failedGemCores: 막히지 않았는데 계산 중 빠진 젬 교체가 있는 코어(index). */
   private record Pass(
@@ -1635,7 +1635,7 @@ public class CombatPowerSimulationService {
             equipmentCoefficients, stoneSums(currents, state)[0]);
     return official.compareTo(expected) == 0
         ? null
-        : "지금 어빌리티 스톤 [레벨 보너스]가 공식 규칙(세공 레벨 합 5 이상이면 기본 공격력 1.5%)과 달라 계산하지 않았습니다.";
+        : "지금 어빌리티 스톤 [레벨 보너스]가 공식 규칙(세공 레벨 합 5 이상이면 기본 공격력 1.5%)과 달라 계산하지 않았어요.";
   }
 
   private static Map<String, CharacterLoadout.PassiveEngraving> currentEngravings(
@@ -1682,20 +1682,20 @@ public class CombatPowerSimulationService {
       CombatPowerBraceletModel.Model braceletModel,
       Change change,
       PassiveRun run) {
-    if (change.kind() == null) throw invalid("kind가 필요합니다.");
+    if (change.kind() == null) throw invalid("kind가 필요해요.");
     if (change.karmaLevel() != null && change.kind() != Kind.ARK_PASSIVE_POINT)
-      throw invalid("karmaLevel은 ARK_PASSIVE_POINT(tree 깨달음·도약)에만 쓸 수 있습니다.");
+      throw invalid("karmaLevel은 ARK_PASSIVE_POINT(tree 깨달음·도약)에만 쓸 수 있어요.");
     if (change.karmaRank() != null && change.kind() != Kind.ARK_PASSIVE_POINT)
-      throw invalid("karmaRank는 ARK_PASSIVE_POINT에만 쓸 수 있습니다.");
+      throw invalid("karmaRank는 ARK_PASSIVE_POINT에만 쓸 수 있어요.");
     if (change.part() != null && change.kind() != Kind.AVATAR_GRADE)
-      throw invalid("part는 AVATAR_GRADE에만 쓸 수 있습니다.");
+      throw invalid("part는 AVATAR_GRADE에만 쓸 수 있어요.");
     return switch (change.kind()) {
       case GEM_LEVEL_ALL -> {
         range("level", change.level(), 0, 10);
         var targets = new LinkedHashMap<Integer, Integer>();
         String reason = gemModel.unsupportedReason();
         // 전체 바꾸기는 장착한 칸만 대상이다. 보석이 하나도 없으면 바꿀 칸이 없다(빈 칸 끼우기는 GEM_LEVEL로).
-        if (reason == null && gemModel.slots().isEmpty()) reason = "장착한 보석이 없습니다.";
+        if (reason == null && gemModel.slots().isEmpty()) reason = "장착한 보석이 없어요.";
         for (var slot : gemModel.slots().keySet()) {
           targets.put(slot, change.level());
           if (reason == null) reason = gemModel.cannotSet(slot, change.level());
@@ -1813,14 +1813,14 @@ public class CombatPowerSimulationService {
             !tableFits
                 ? POLISH_TABLE_MISMATCH
                 : !none && value == null
-                    ? "이 부위·연마 옵션·등급의 수치를 확인하지 않아 계산하지 않았습니다."
+                    ? "이 부위·연마 옵션·등급의 수치를 확인하지 않아 계산하지 않았어요."
                     : from == null
                         ? "지금 연마 줄("
                             + current.name()
                             + " "
                             + current.value()
-                            + ")의 전투력 계수를 확인하지 않아 계산하지 않았습니다."
-                        : to == null ? "이 연마 옵션의 전투력 계수를 확인하지 않아 계산하지 않았습니다." : null;
+                            + ")의 전투력 계수를 확인하지 않아 계산하지 않았어요."
+                        : to == null ? "이 연마 옵션의 전투력 계수를 확인하지 않아 계산하지 않았어요." : null;
         yield new Planned(
             change,
             item.name() + " 연마 " + (change.line() + 1),
@@ -1916,14 +1916,14 @@ public class CombatPowerSimulationService {
         // points·karmaRank·karmaLevel 가운데 하나만(계약 초안 2026-11-22 §1).
         if (change.karmaRank() != null
             && (change.points() != null || change.karmaLevel() != null || change.level() != null))
-          throw invalid("karmaRank는 points·karmaLevel·level과 함께 쓸 수 없습니다.");
+          throw invalid("karmaRank는 points·karmaLevel·level과 함께 쓸 수 없어요.");
         if (change.karmaRank() != null) yield karmaRank(loadout, change, run);
         if (change.karmaLevel() != null) {
           // 카르마 레벨은 자기 필드로만(포인트·level과 섞지 않음, PM 총괄 11-19). 깨달음은 W 항, 도약은 모델값 배수, 진화는 근거 없음(400).
           if (!ENLIGHTENMENT.equals(change.tree()) && !LEAP.equals(change.tree()))
-            throw invalid("karmaLevel은 tree 깨달음·도약에만 쓸 수 있습니다.");
+            throw invalid("karmaLevel은 tree 깨달음·도약에만 쓸 수 있어요.");
           if (change.points() != null || change.level() != null)
-            throw invalid("karmaLevel은 points·level과 함께 쓸 수 없습니다.");
+            throw invalid("karmaLevel은 points·level과 함께 쓸 수 없어요.");
           if (LEAP.equals(change.tree())) yield leapKarmaLevel(loadout, change);
           yield karma(loadout, refineModel, change, change.karmaLevel(), karmaCpEnabled);
         }
@@ -1991,7 +1991,7 @@ public class CombatPowerSimulationService {
       case ARK_GRID_CORE -> {
         range("point", change.point(), 0, 20);
         if (change.grade() == null || !CORE_GRADES.contains(change.grade()))
-          throw invalid("grade는 " + CORE_GRADES + " 중 하나여야 합니다.");
+          throw invalid("grade는 " + CORE_GRADES + " 중 하나여야 해요.");
         var slot =
             loadout.arkGrid() == null
                 ? null
@@ -2059,23 +2059,23 @@ public class CombatPowerSimulationService {
    */
   private Planned arkGridGem(CharacterLoadout loadout, Change change) {
     var swap = change.gem();
-    if (swap == null) throw invalid("ARK_GRID_GEM에는 gemType·willEfficiency·effects가 있어야 합니다.");
+    if (swap == null) throw invalid("ARK_GRID_GEM에는 gemType·willEfficiency·effects가 있어야 해요.");
     // 빠지거나 음수인 칸 번호는 요청 오류(400)다. 없는 칸은 409(#1079 코드 리뷰 P3).
     range("slotIndex", change.slotIndex(), 0, 99);
     range("index", change.index(), 0, 99);
     range("point", change.point(), 1, 5);
     range("willEfficiency", swap.willEfficiency(), 1, 5);
     var pool = swap.gemType() == null ? null : GEM_TYPE_OPTIONS.get(swap.gemType());
-    if (pool == null) throw invalid("gemType은 " + GEM_TYPE_BASE_WILL.keySet() + " 중 하나여야 합니다.");
+    if (pool == null) throw invalid("gemType은 " + GEM_TYPE_BASE_WILL.keySet() + " 중 하나여야 해요.");
     if (swap.effects() == null || swap.effects().size() != 2)
-      throw invalid("effects는 옵션 두 줄이어야 합니다.");
+      throw invalid("effects는 옵션 두 줄이어야 해요.");
     var options = new LinkedHashMap<String, Integer>();
     for (var effect : swap.effects()) {
       if (effect == null || effect.name() == null || !pool.contains(effect.name().strip()))
-        throw invalid(swap.gemType() + " 젬의 옵션은 " + pool + " 중 하나여야 합니다.");
+        throw invalid(swap.gemType() + " 젬의 옵션은 " + pool + " 중 하나여야 해요.");
       range("effects.level", effect.level(), 1, 5);
       if (options.put(effect.name().strip(), effect.level()) != null)
-        throw invalid("effects의 두 옵션은 서로 달라야 합니다.");
+        throw invalid("effects의 두 옵션은 서로 달라야 해요.");
     }
     var grid = loadout.arkGrid();
     var slot =
@@ -2092,7 +2092,7 @@ public class CombatPowerSimulationService {
             ? ORDER_GEM_TYPES
             : series.startsWith("혼돈") ? CHAOS_GEM_TYPES : List.<String>of();
     if (!allowed.contains(swap.gemType()))
-      throw invalid("이 코어(" + slot.name() + ")에는 " + allowed + " 젬만 넣을 수 있습니다.");
+      throw invalid("이 코어(" + slot.name() + ")에는 " + allowed + " 젬만 넣을 수 있어요.");
     var old =
         slot.gems() == null
             ? null
@@ -2134,7 +2134,7 @@ public class CombatPowerSimulationService {
   }
 
   private static final String ARK_GRID_GEM_CORE_CONFLICT =
-      "같은 코어의 등급·포인트 변경과 젬 교체를 함께 계산하지 않았습니다. 하나씩 확인해 주세요.";
+      "같은 코어의 등급·포인트 변경과 젬 교체를 함께 계산하지 않았어요. 하나씩 확인해 주세요.";
 
   /**
    * 젬 교체를 계산하지 않을 이유(코어 index → 이유). 같은 요청의 그 코어 교체를 모두 반영한 필요 의지력 합(바꾸지 않은 활성 젬 + 새 젬)이 공급 의지력을
@@ -2279,7 +2279,7 @@ public class CombatPowerSimulationService {
   }
 
   private static final String ARK_GRID_GEM_CROSS_CORE_UNCOMPUTABLE =
-      "여러 코어의 젬 교체를 함께 계산하지 못해(옵션 합을 다시 더할 수 없음) 계산하지 않았습니다.";
+      "여러 코어의 젬 교체를 함께 계산하지 못해(옵션 합을 다시 더할 수 없음) 계산하지 않았어요.";
 
   /**
    * M49 2단계: 한 코어 칸(slotIndex)의 젬 하나(gemIndex)를 type 젬으로 바꿀 때의 G1 값 표. 공식 호출 없음. 바꾼 뒤 전투력 비율 =
@@ -2499,7 +2499,7 @@ public class CombatPowerSimulationService {
   }
 
   private static final String ARK_GRID_GEM_UNCOMPUTABLE =
-      "이 코어의 젬 교체를 함께 계산하지 못해(옵션 합·코어 포인트를 다시 더할 수 없음) 계산하지 않았습니다.";
+      "이 코어의 젬 교체를 함께 계산하지 못해(옵션 합·코어 포인트를 다시 더할 수 없음) 계산하지 않았어요.";
 
   /** 젬 교체에 필요한 공식 값(활성 여부, 포인트, 필요 의지력, 옵션, 코어 공급 의지력, 옵션 합)을 읽지 못했으면 이유. */
   private static String gemUnreadable(
@@ -2542,7 +2542,7 @@ public class CombatPowerSimulationService {
         + options;
   }
 
-  private static final String GEM_UNREADABLE = "젬 포인트·필요 의지력·옵션을 읽지 못해 계산하지 않았습니다.";
+  private static final String GEM_UNREADABLE = "젬 포인트·필요 의지력·옵션을 읽지 못해 계산하지 않았어요.";
 
   /**
    * 방어구 재련·상급 재련·팔 보호구처럼 전투력을 아직 계산하지 않는(UNSUPPORTED, 주 스탯 경로 확인 전) 변경인지. heldReason과 같은 규칙(팔찌 줄은
@@ -2618,7 +2618,7 @@ public class CombatPowerSimulationService {
       CharacterLoadout loadout, CombatPowerRefineModel.Model refineModel, Change change) {
     range("level", change.level(), 0, 25);
     if (change.grade() == null || !ARM_GUARD_GRADES.contains(change.grade()))
-      throw invalid("grade는 " + ARM_GUARD_GRADES + " 중 하나여야 합니다.");
+      throw invalid("grade는 " + ARM_GUARD_GRADES + " 중 하나여야 해요.");
     var item =
         loadout.equipment().stream()
             .filter(equipment -> equipment != null && "완갑".equals(equipment.type()))
@@ -2663,11 +2663,11 @@ public class CombatPowerSimulationService {
       Map.of("LEGENDARY", "전설", "HERO", "영웅", "NONE", "없음");
 
   private static final String AVATAR_BASIS =
-      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수 mS(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했습니다(전설 2%·영웅 1%, 부위마다).";
-  static final String AVATAR_GRADE_OFF = "아바타 등급 전투력 계산은 아직 켜지 않아 계산하지 않았습니다.";
-  static final String AVATAR_UNREADABLE = "이 부위 아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았습니다.";
-  static final String AVATAR_LEGENDARY_ONE_PIECE = "전설 한벌 아바타의 효과는 아직 확인하지 않아 계산하지 않았습니다.";
-  static final String AVATAR_BOTH_BOTTOMS = "한벌 아바타와 하의 아바타를 함께 입어 하의 몫을 알 수 없어 계산하지 않았습니다.";
+      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수 mS(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했어요(전설 2%·영웅 1%, 부위마다).";
+  static final String AVATAR_GRADE_OFF = "아바타 등급 전투력 계산은 아직 켜지 않아 계산하지 않았어요.";
+  static final String AVATAR_UNREADABLE = "이 부위 아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았어요.";
+  static final String AVATAR_LEGENDARY_ONE_PIECE = "전설 한벌 아바타의 효과는 아직 확인하지 않아 계산하지 않았어요.";
+  static final String AVATAR_BOTH_BOTTOMS = "한벌 아바타와 하의 아바타를 함께 입어 하의 몫을 알 수 없어 계산하지 않았어요.";
 
   /** 아바타 등급 편집(combat-power-sim.avatar-grade.enabled, 기본 꺼짐). 손으로 만든 시험 객체는 꺼져 있다. */
   private boolean avatarGradeEnabled;
@@ -2690,24 +2690,24 @@ public class CombatPowerSimulationService {
       if (change == null || change.kind() != Kind.AVATAR_GRADE) continue;
       if (change.part() == null) continue; // 필수 값 없음은 avatarGrade에서 400.
       // 400 메시지는 보낸 값을 되돌리지 않는다(#1162 규칙, 보안 #1169).
-      if (!seen.add(change.part())) throw invalid("AVATAR_GRADE의 같은 part가 두 번 있습니다.");
+      if (!seen.add(change.part())) throw invalid("AVATAR_GRADE의 같은 part가 두 번 있어요.");
     }
     if (seen.contains(AVATAR_ALL) && seen.size() > 1)
-      throw invalid("AVATAR_GRADE의 part ALL은 다른 부위와 함께 쓸 수 없습니다.");
+      throw invalid("AVATAR_GRADE의 part ALL은 다른 부위와 함께 쓸 수 없어요.");
     if (seen.contains("TOP")
         && seen.contains("BOTTOM")
         && CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars()).onePiece())
-      throw invalid("한벌 아바타는 TOP·BOTTOM 가운데 하나로만 바꿀 수 있습니다(상의·하의를 함께 바꿉니다).");
+      throw invalid("한벌 아바타는 TOP·BOTTOM 가운데 하나로만 바꿀 수 있어요(상의·하의를 함께 바꿔요).");
   }
 
   private Planned avatarGrade(
       CharacterLoadout loadout, CombatPowerRefineModel.Model refineModel, Change change) {
     if (change.part() == null
         || !(AVATAR_PART_TYPES.containsKey(change.part()) || AVATAR_ALL.equals(change.part())))
-      throw invalid("part는 " + String.join("·", AVATAR_PARTS) + " 중 하나여야 합니다.");
+      throw invalid("part는 " + String.join("·", AVATAR_PARTS) + " 중 하나여야 해요.");
     if (change.grade() == null || !AVATAR_TARGET_GRADES.contains(change.grade()))
       throw invalid(
-          "AVATAR_GRADE의 grade는 " + String.join("·", AVATAR_TARGET_GRADES) + " 중 하나여야 합니다.");
+          "AVATAR_GRADE의 grade는 " + String.join("·", AVATAR_TARGET_GRADES) + " 중 하나여야 해요.");
     var parts = CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars());
     boolean all = AVATAR_ALL.equals(change.part());
     var type = all ? null : AVATAR_PART_TYPES.get(change.part());
@@ -2812,7 +2812,7 @@ public class CombatPowerSimulationService {
    * 연마 수치 표(polish-values)에서 부위·옵션·등급의 공식 수치. 같은 부위에 같은 이름의 %·고정값 옵션이 둘 다 있으면(귀걸이 공격력·무기 공격력) % 쪽은
    * 옵션 끝에 " %"를 붙여 고른다(예: "공격력 %"). 없으면 null.
    */
-  static final String POLISH_TABLE_MISMATCH = "이 장신구의 아이템 레벨·등급에 맞는 연마 수치표를 아직 확인하지 않아 계산하지 않았습니다.";
+  static final String POLISH_TABLE_MISMATCH = "이 장신구의 아이템 레벨·등급에 맞는 연마 수치표를 아직 확인하지 않아 계산하지 않았어요.";
 
   private static final java.util.regex.Pattern TRADE_ITEM_LEVEL =
       java.util.regex.Pattern.compile("거래 제한 아이템 레벨\\s*([0-9][0-9,]*)");
@@ -2903,16 +2903,16 @@ public class CombatPowerSimulationService {
   static final int KARMA_MAX_LEVEL = 30;
 
   private static final String ENLIGHTENMENT_RANK_BASIS =
-      "깨달음 카르마 랭크마다 깨달음 포인트 +1(공식 가이드)로 바꾼 포인트 합의 전투력 배수(1 + 0.007 × 포인트, 100까지)의 비율을 공식 전투력에 곱했습니다.";
+      "깨달음 카르마 랭크마다 깨달음 포인트 +1(공식 가이드)로 바꾼 포인트 합의 전투력 배수(1 + 0.007 × 포인트, 100까지)의 비율을 공식 전투력에 곱했어요.";
   private static final String LEAP_RANK_BASIS =
-      "도약 카르마 랭크마다 도약 포인트 +2(공식 가이드)로 바꾼 포인트 합의 전투력 배수(1 + 0.002 × 포인트)의 비율을 공식 전투력에 곱했습니다.";
+      "도약 카르마 랭크마다 도약 포인트 +2(공식 가이드)로 바꾼 포인트 합의 전투력 배수(1 + 0.002 × 포인트)의 비율을 공식 전투력에 곱했어요.";
   private static final String EVOLUTION_RANK_BASIS =
-      "진화 카르마 랭크의 전투력 배수(1 + 0.006 × 랭크)를 바꾼 비율을 공식 전투력에 곱한 모델값입니다(비교 기준 한 곳의 식, 다른 배수와 독립).";
+      "진화 카르마 랭크의 전투력 배수(1 + 0.006 × 랭크)를 바꾼 비율을 공식 전투력에 곱한 모델값이에요(비교 기준 한 곳의 식, 다른 배수와 독립).";
   private static final String LEAP_LEVEL_BASIS =
-      "도약 카르마 레벨의 전투력 배수(1 + 0.0002 × 레벨)를 바꾼 비율을 공식 전투력에 곱한 모델값입니다(비교 기준 한 곳의 식, 다른 배수와 독립).";
-  private static final String KARMA_RANK_UNREAD = "카르마 랭크를 읽지 못해 계산하지 않았습니다.";
-  private static final String LEAP_LEVEL_UNREAD = "도약 카르마 레벨을 읽지 못해 계산하지 않았습니다.";
-  private static final String KARMA_INPUT_OFF = "카르마 랭크·레벨 전투력 계산은 아직 켜지 않아 계산하지 않았습니다.";
+      "도약 카르마 레벨의 전투력 배수(1 + 0.0002 × 레벨)를 바꾼 비율을 공식 전투력에 곱한 모델값이에요(비교 기준 한 곳의 식, 다른 배수와 독립).";
+  private static final String KARMA_RANK_UNREAD = "카르마 랭크를 읽지 못해 계산하지 않았어요.";
+  private static final String LEAP_LEVEL_UNREAD = "도약 카르마 레벨을 읽지 못해 계산하지 않았어요.";
+  private static final String KARMA_INPUT_OFF = "카르마 랭크·레벨 전투력 계산은 아직 켜지 않아 계산하지 않았어요.";
 
   /** 같은 요청 안에서 트리마다 앞 변경까지 반영한 포인트·카르마 랭크(없으면 공식 값). */
   private static final class PassiveRun {
@@ -2959,7 +2959,7 @@ public class CombatPowerSimulationService {
     range("karmaRank", change.karmaRank(), 0, CombatPowerRefineModel.KARMA_MAX_RANK);
     var tree = change.tree();
     if (!ENLIGHTENMENT.equals(tree) && !LEAP.equals(tree) && !EVOLUTION.equals(tree))
-      throw invalid("karmaRank는 tree 진화·깨달음·도약에만 쓸 수 있습니다.");
+      throw invalid("karmaRank는 tree 진화·깨달음·도약에만 쓸 수 있어요.");
     var target = tree + " 카르마 랭크";
     int next = change.karmaRank();
     var to = String.valueOf(next);
@@ -2992,7 +2992,7 @@ public class CombatPowerSimulationService {
           new Detailed(
               CharacterErrorCode.KARMA_POINTS_OUT_OF_RANGE.code(),
               CharacterErrorCode.KARMA_POINTS_OUT_OF_RANGE.httpStatus(),
-              "카르마 랭크를 바꾼 " + tree + " 포인트 합이 0~" + max + " 밖입니다."));
+              "카르마 랭크를 바꾼 " + tree + " 포인트 합이 0~" + max + " 밖이에요."));
     run.setPoints(tree, points);
     if (!karmaCpEnabled) return new Planned(change, target, from, to, null, null, KARMA_INPUT_OFF);
     return new Planned(
@@ -3035,10 +3035,10 @@ public class CombatPowerSimulationService {
   }
 
   private static final String KARMA_BASIS =
-      "깨달음 카르마 레벨마다 무기 공격력 +0.1%(전투력 W 항 안, 세 곳 일치)를 바꾼 비율을 공식 전투력에 곱했습니다.";
-  private static final String KARMA_UNREAD = "깨달음 카르마 레벨을 읽지 못해 계산하지 않았습니다.";
+      "깨달음 카르마 레벨마다 무기 공격력 +0.1%(전투력 W 항 안, 세 곳 일치)를 바꾼 비율을 공식 전투력에 곱했어요.";
+  private static final String KARMA_UNREAD = "깨달음 카르마 레벨을 읽지 못해 계산하지 않았어요.";
 
-  private static final String KARMA_OFF = "깨달음 카르마 레벨 전투력 계산은 아직 켜지 않아 계산하지 않았습니다.";
+  private static final String KARMA_OFF = "깨달음 카르마 레벨 전투력 계산은 아직 켜지 않아 계산하지 않았어요.";
 
   /** 깨달음 카르마 레벨 계산 스위치(spec-up.karma-cp.enabled, 기본 꺼짐). 스펙업 줄·단계와 /simulate가 같은 스위치를 본다. */
   private volatile boolean karmaCpEnabled;
@@ -3117,7 +3117,7 @@ public class CombatPowerSimulationService {
     var next = CombatPowerEquipmentModel.weaponAddDamage(change.quality());
     String reason =
         CombatPowerEquipmentModel.currentWeaponAddDamage(detail) == null || next == null
-            ? "무기 품질을 읽지 못해 계산하지 않았습니다."
+            ? "무기 품질을 읽지 못해 계산하지 않았어요."
             : null;
     return new Planned(
         change, item.name(), from, to, new WeaponQualityEffect(next), WEAPON_QUALITY_BASIS, reason);
@@ -3134,7 +3134,7 @@ public class CombatPowerSimulationService {
     String reason = null;
     if (!CombatPowerEquipmentModel.supportsEngraving(equipmentCoefficients, effect.name()))
       reason = UNSUPPORTED_BASIS;
-    else if (current == null) reason = "각인 정보가 없어 계산하지 않았습니다.";
+    else if (current == null) reason = "각인 정보가 없어 계산하지 않았어요.";
     else if (current.level() != null
         && CombatPowerEquipmentModel.engravingFactor(
                 equipmentCoefficients,
@@ -3143,7 +3143,7 @@ public class CombatPowerSimulationService {
                 current.abilityStoneLevel() == null ? 0 : current.abilityStoneLevel())
             == null) reason = LEVEL_UNCONFIRMED_BASIS;
     else if (!CombatPowerEquipmentModel.matchesOfficial(equipmentCoefficients, current))
-      reason = "공식 각인 설명값이 계수표와 달라 계산하지 않았습니다.";
+      reason = "공식 각인 설명값이 계수표와 달라 계산하지 않았어요.";
     return new Planned(change, target, from, to, effect, ENGRAVING_BASIS, reason);
   }
 
@@ -3153,15 +3153,15 @@ public class CombatPowerSimulationService {
 
   private static void range(String field, Integer value, int min, int max) {
     if (value == null || value < min || value > max)
-      throw invalid(field + "는 " + min + "~" + max + " 범위여야 합니다.");
+      throw invalid(field + "는 " + min + "~" + max + " 범위여야 해요.");
   }
 
   private static void grade(String grade) {
-    if (grade == null || !GRADES.contains(grade)) throw invalid("grade는 LOW·MID·HIGH 중 하나여야 합니다.");
+    if (grade == null || !GRADES.contains(grade)) throw invalid("grade는 LOW·MID·HIGH 중 하나여야 해요.");
   }
 
   private static void text(String field, String value) {
-    if (value == null || value.isBlank()) throw invalid(field + "가 필요합니다.");
+    if (value == null || value.isBlank()) throw invalid(field + "가 필요해요.");
   }
 
   /** 범위 밖·필수 값 없음: 400 INVALID_REQUEST(메시지에 필드와 허용 범위). */
@@ -3231,9 +3231,9 @@ public class CombatPowerSimulationService {
                             "HIGH", family.text("HIGH"))))
             .toList(),
         List.of(
-            "숫자 범위는 B단계에서 공식 근거로 확정합니다(verified=false).",
-            "연마 수치(polishValues)는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이고, 확인하지 못한 칸은 null입니다.",
-            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"입니다. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않습니다."),
+            "숫자 범위는 B단계에서 공식 근거로 확정해요(verified=false).",
+            "연마 수치(polishValues)는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이고, 확인하지 못한 칸은 null로 둬요.",
+            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"이에요. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않아요."),
         avatarGradeEnabled ? AVATAR_PARTS : List.of(),
         avatarGradeEnabled ? AVATAR_TARGET_GRADES : List.of());
   }

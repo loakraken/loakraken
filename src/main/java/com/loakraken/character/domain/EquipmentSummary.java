@@ -398,7 +398,14 @@ public record EquipmentSummary(
     if (detail == null) return null;
     for (var line : lines(detail)) {
       var value = match(ORB, line);
-      if (value != null) return Long.valueOf(value.replace(",", ""));
+      if (value != null) {
+        // long을 넘으면 읽지 못한 값(null, 500이 아님, #1179).
+        try {
+          return Long.valueOf(value.replace(",", ""));
+        } catch (NumberFormatException exception) {
+          return null;
+        }
+      }
     }
     return null;
   }
@@ -455,16 +462,17 @@ public record EquipmentSummary(
           var pieceValue = parseInt(matcher.group(2));
           var awakeningValue =
               matcher.group(3) == null ? Integer.valueOf(0) : parseInt(matcher.group(3));
-          // 숫자가 int를 넘으면 그 세트 줄은 읽지 못한 것(#1179).
-          if (pieceValue == null || awakeningValue == null) continue;
-          int effectPieces = pieceValue;
-          int effectAwakening = awakeningValue;
-          if (effectPieces > pieces) {
-            set = matcher.group(1);
-            pieces = effectPieces;
-            awakening = effectAwakening;
-          } else if (effectPieces == pieces && Objects.equals(set, matcher.group(1)))
-            awakening = Math.max(awakening, effectAwakening);
+          // 숫자가 int를 넘으면 그 세트 수만 읽지 못한 것이고, 같은 줄의 속성 피해 %는 아래에서 그대로 더한다(#1179, 코드 리뷰 #1181 P2).
+          if (pieceValue != null && awakeningValue != null) {
+            int effectPieces = pieceValue;
+            int effectAwakening = awakeningValue;
+            if (effectPieces > pieces) {
+              set = matcher.group(1);
+              pieces = effectPieces;
+              awakening = effectAwakening;
+            } else if (effectPieces == pieces && Objects.equals(set, matcher.group(1)))
+              awakening = Math.max(awakening, effectAwakening);
+          }
         }
         if (effect.description() != null) {
           var value = decimal(ELEMENT, effect.description().strip());

@@ -96,6 +96,18 @@ public final class KrakenScoreInputMapper {
    */
   public static final String UNPARSED_VAMBRACE_COUNT = "armory.equipment.vambrace.count";
 
+  /**
+   * 읽지 못한 칸 값: 공식 글의 정수가 int·long을 넘음(#1179). 그 칸은 null이 되고 엔진은 0으로 읽으므로 크라켄 점수·딜러 전투력을 내지 않는다(코드 리뷰
+   * #1181 P1: 낮은 점수를 OK로 내지 않음).
+   */
+  public static final String UNPARSED_NUMBER_OVERFLOW = "number.overflow";
+
+  /** 읽지 못한 칸 값: Type이 없는 장비(#1179). 어느 칸인지 몰라 합에서 빠지므로 점수를 내지 않는다(코드 리뷰 #1181 P1). */
+  public static final String UNPARSED_EQUIPMENT_TYPE = "armory.equipment.type";
+
+  /** from() 한 번 안에서 정수 넘침이 있었는지(intNode·longNode가 표시, unparsed가 읽음). */
+  private static final ThreadLocal<boolean[]> OVERFLOW = ThreadLocal.withInitial(() -> new boolean[1]);
+
   /** 공식 원문의 직업·아크 패시브 효과 설명으로 딜러·서포터 판정(CharacterPosition과 같은 규칙). 근거가 없으면 role null. */
   public static CharacterPosition position(JsonNode raw, String className) {
     var descriptions = new ArrayList<String>();
@@ -133,6 +145,15 @@ public final class KrakenScoreInputMapper {
 
   /** 공식 armories 응답 본문(JSON 트리) → 엔진 입력. */
   public static ObjectNode from(JsonNode raw) {
+    OVERFLOW.get()[0] = false;
+    try {
+      return build(raw);
+    } finally {
+      OVERFLOW.remove();
+    }
+  }
+
+  private static ObjectNode build(JsonNode raw) {
     var out = F.objectNode();
     var armory = armory(raw);
     var secondClass = text(raw.path("ArkPassive").path("Title"));
@@ -191,6 +212,12 @@ public final class KrakenScoreInputMapper {
     for (var item : raw.path("ArmoryEquipment"))
       if ("완갑".equals(item.path("Type").asString(""))) vambraces++;
     if (vambraces > 1) result.add(UNPARSED_VAMBRACE_COUNT);
+    for (var item : raw.path("ArmoryEquipment"))
+      if (item.path("Type").asString("").isBlank()) {
+        result.add(UNPARSED_EQUIPMENT_TYPE);
+        break;
+      }
+    if (OVERFLOW.get()[0]) result.add(UNPARSED_NUMBER_OVERFLOW);
     for (var p : raw.path("ArkPassive").path("Points")) {
       var key = ARK_PASSIVE.get(p.path("Name").asString(""));
       if (key == null) continue;
@@ -250,6 +277,7 @@ public final class KrakenScoreInputMapper {
     try {
       return number(Integer.parseInt(digits));
     } catch (NumberFormatException exception) {
+      OVERFLOW.get()[0] = true;
       return F.nullNode();
     }
   }
@@ -259,6 +287,7 @@ public final class KrakenScoreInputMapper {
     try {
       return number(Long.parseLong(digits));
     } catch (NumberFormatException exception) {
+      OVERFLOW.get()[0] = true;
       return F.nullNode();
     }
   }

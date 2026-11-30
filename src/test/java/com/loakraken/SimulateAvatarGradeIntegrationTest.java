@@ -305,15 +305,38 @@ class SimulateAvatarGradeIntegrationTest {
                   break;
                 }
             });
+    var statAvatarBody = mapper.readTree(search(statAvatarRaw));
+    // 지금 상태도 어느 부위인지 모르므로 NONE이 아니라 UNKNOWN(코드 리뷰 #1181 P2).
+    for (var row : statAvatarBody.at("/data/avatarGrades"))
+      assertThat(row.path("grade").asString()).as(row.toString()).isEqualTo("UNKNOWN");
+    // 반지 Grade가 없어도(장신구 기본 스탯 칸) 검색은 200(코드 리뷰 #1181 P2).
+    var gradeRaw = raw(avatars -> {});
+    for (var item : gradeRaw.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString())) {
+        ((ObjectNode) item).remove("Grade");
+        break;
+      }
+    search(gradeRaw);
     search(statAvatarRaw);
     var statAvatarRow = row(simulate("[" + avatar("WEAPON", "HERO") + "]"));
     assertThat(statAvatarRow.path("status").asString()).isEqualTo("UNSUPPORTED");
     assertThat(statAvatarRow.path("basis").asString()).contains("아바타 종류");
+    // 점수 입력(크라켄 매퍼)도 Type 없는 장비면 점수를 내지 않는다: 팔찌 실 효율 OK → UNSUPPORTED(코드 리뷰 #1181 P1, 기준 원문은 OK).
+    var baseline = mapper.readTree(search(raw(avatars -> {})));
+    assertThat(baseline.at("/data/braceletEfficiency/real/status").asString())
+        .as(baseline.at("/data/braceletEfficiency/real").toString())
+        .isEqualTo("OK");
+    var equipmentBody = mapper.readTree(search(equipmentRaw));
+    assertThat(equipmentBody.at("/data/braceletEfficiency/real/status").asString())
+        .isEqualTo("UNSUPPORTED");
     var karmaRaw = raw(avatars -> {});
     for (var point : karmaRaw.path("ArkPassive").path("Points"))
       if ("깨달음".equals(point.path("Name").asString()))
         ((ObjectNode) point).put("Description", "6랭크 99999999999레벨");
-    search(karmaRaw);
+    // 넘친 숫자는 0으로 들어가 낮은 점수가 되므로 점수를 내지 않는다(검색은 200).
+    var karmaBody = mapper.readTree(search(karmaRaw));
+    assertThat(karmaBody.at("/data/braceletEfficiency/real/status").asString())
+        .isEqualTo("UNSUPPORTED");
   }
 
   @Test

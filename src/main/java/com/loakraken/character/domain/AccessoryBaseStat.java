@@ -20,7 +20,7 @@ public record AccessoryBaseStat(
   public static AccessoryBaseStat of(
       String type, String grade, CharacterLoadout.EquipmentDetail detail) {
     var slot = AccessoryMainStatRange.Slot.fromOfficial(type);
-    if (slot == null || detail == null || !GRADES.contains(grade)) return null;
+    if (slot == null || detail == null || grade == null || !GRADES.contains(grade)) return null;
     if (detail.tier() == null || (detail.tier() != 3 && detail.tier() != 4)) return null;
     int stage = detail.polishEffects().size();
     if (stage > AccessoryMainStatRange.MAX_STAGE) return null;

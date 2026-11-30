@@ -2465,7 +2465,7 @@ public class SpecUpGoalService {
       for (int index = 0; index < loadout.equipment().size(); index++) {
         var item = loadout.equipment().get(index);
         if (item == null || item.detail() == null) continue;
-        if (SpecUpService.WEAPON_ARMOR.contains(item.type())) {
+        if (item.type() != null && SpecUpService.WEAPON_ARMOR.contains(item.type())) {
           var refine = item.detail().refineLevel();
           if (refine != null && refine >= 10 && refine < 25)
             refines.put(index, new Item(index, item, refine));

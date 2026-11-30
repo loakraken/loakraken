@@ -178,6 +178,39 @@ class KrakenScoreInputMapperTest {
     }
   }
 
+  /**
+   * 정수가 int를 넘거나(카르마 '99999999999레벨') Type 없는 장비가 있으면 그 칸이 null(엔진은 0)이 되므로 읽지 못한 칸 표시를 남기고 점수·딜러
+   * 전투력을 내지 않는다(#1179, 코드 리뷰 #1181 P1). 기준 원문은 표시 없음.
+   */
+  @Test
+  void 숫자가_넘치거나_Type_없는_장비면_점수를_내지_않는다() throws IOException {
+    var base = read("l01").path("raw");
+    var plain = KrakenScoreInputMapper.from(base);
+    assertThat(plain.path("unparsed").toString())
+        .doesNotContain("number.overflow")
+        .doesNotContain("armory.equipment.type");
+    var overflow = base.deepCopy();
+    for (var point : overflow.path("ArkPassive").path("Points"))
+      if ("깨달음".equals(point.path("Name").asString("")))
+        ((tools.jackson.databind.node.ObjectNode) point)
+            .put("Description", "6랭크 99999999999레벨");
+    var overflowInput = KrakenScoreInputMapper.from(overflow);
+    assertThat(overflowInput.path("unparsed").toString()).contains("number.overflow");
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(overflowInput))
+        .isFalse();
+    assertThat(DealerCombatPower.complete(overflowInput)).isFalse();
+    var noType = base.deepCopy();
+    for (var item : noType.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString(""))) {
+        ((tools.jackson.databind.node.ObjectNode) item).remove("Type");
+        break;
+      }
+    var noTypeInput = KrakenScoreInputMapper.from(noType);
+    assertThat(noTypeInput.path("unparsed").toString()).contains("armory.equipment.type");
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(noTypeInput))
+        .isFalse();
+  }
+
   @Test
   void 빈_원문이나_모르는_모양이어도_예외_없이_빈_입력을_만든다() throws IOException {
     for (var raw :

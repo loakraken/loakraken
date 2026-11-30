@@ -396,9 +396,16 @@ public final class CombatPowerRefineModel {
     var unreadable = new java.util.HashSet<String>();
     boolean onePiece = false;
     boolean ownBottom = false;
+    // 힘·민첩·지능 %가 있는(덧입기 아닌) 아바타의 Type이 없으면 어느 부위인지 몰라 네 부위 모두 읽지 못함(UNKNOWN, 코드 리뷰 #1181 P2).
+    boolean typeUnknownStat = false;
     for (var avatar : avatars) {
-      if (avatar == null || avatar.type() == null || !c.avatarStatTypes().contains(avatar.type()))
+      if (avatar == null) continue;
+      if (avatar.type() == null) {
+        if (officialAvatarPct(avatar) != null && !Boolean.TRUE.equals(avatar.effectsDisabled()))
+          typeUnknownStat = true;
         continue;
+      }
+      if (!c.avatarStatTypes().contains(avatar.type())) continue;
       if (Boolean.TRUE.equals(avatar.effectsDisabled())) {
         overlaid.add(avatar.type());
         continue;
@@ -433,7 +440,9 @@ public final class CombatPowerRefineModel {
       parts.add(
           new AvatarPart(
               type,
-              unreadable.contains(type) ? null : best.getOrDefault(type, BigDecimal.ZERO),
+              typeUnknownStat || unreadable.contains(type)
+                  ? null
+                  : best.getOrDefault(type, BigDecimal.ZERO),
               !covered && overlaid.contains(type),
               pair));
     }
@@ -668,7 +677,7 @@ public final class CombatPowerRefineModel {
         armGuardReason = "전율 팔 보호구만 계산합니다.";
       else if (row == null || !row.confirmed())
         armGuardReason = "지금 팔 보호구 단계의 수치를 아직 확인하지 않아 계산하지 않았습니다.";
-      else if (c.armGuardGradePct().get(item.grade()) == null)
+      else if (item.grade() == null || c.armGuardGradePct().get(item.grade()) == null)
         armGuardReason = "지금 팔 보호구 등급(" + item.grade() + ")의 효과는 아직 확인하지 않아 계산하지 않았습니다.";
       else if (BigDecimal.valueOf(row.baseAttack()).compareTo(f) != 0)
         armGuardReason = "지금 팔 보호구 수치가 단계표와 달라 계산하지 않았습니다.";

@@ -1697,7 +1697,10 @@ public class SpecUpService {
       List<Planned> planned) {
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !WEAPON_ARMOR.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !WEAPON_ARMOR.contains(item.type())
+          || item.detail() == null) continue;
       var refine = item.detail().refineLevel();
       if (refine != null && refine >= 10 && refine < 25)
         // 다음 단계부터 재련 계획 최대 단계까지 줄마다 따로(누적 Δ·누적 비용, #585). 계획이 다루지 않는 장비는 +1 줄 하나.

@@ -115,9 +115,13 @@ public class KrakenScoreService {
   public static boolean scorable(JsonNode input) {
     var arkPassive = input.path("arkPassive");
     // 완갑이 둘이면 어느 값인지 몰라 점수를 내지 않는다(#1175).
-    for (var unparsed : input.path("unparsed"))
-      if (KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT.equals(unparsed.asString("")))
-        return false;
+    // 정수 넘침·Type 없는 장비도 그 칸이 0으로 읽혀 낮은 점수가 되므로 내지 않는다(#1179, 코드 리뷰 #1181 P1).
+    for (var unparsed : input.path("unparsed")) {
+      var marker = unparsed.asString("");
+      if (KrakenScoreInputMapper.UNPARSED_VAMBRACE_COUNT.equals(marker)
+          || KrakenScoreInputMapper.UNPARSED_NUMBER_OVERFLOW.equals(marker)
+          || KrakenScoreInputMapper.UNPARSED_EQUIPMENT_TYPE.equals(marker)) return false;
+    }
     // 완갑이 있는데 주스탯·무기 공격력·기본 공격력 +N·기본 공격력 %를 하나라도 읽지 못하면 엔진이 0으로 계산하므로 점수를 내지 않는다(계산 검증
     // 11-30 16:42, 재련 모델 #1171과 같은 규칙).
     var vambrace = input.path("armory").path("equipment").path("vambrace");

@@ -85,6 +85,15 @@ class CombatPowerPolishValueTest {
         .allMatch(item -> CombatPowerSimulationService.polishTableFits(values, item));
   }
 
+  /** 거래 제한 아이템 레벨이 숫자 없이 ','이거나 int를 넘어도 500이 아니라 같은 장신구가 아니다(#1172, 코드 리뷰 #1178 P2). */
+  @Test
+  void 거래_제한_아이템_레벨이_깨져도_예외가_아니다() {
+    for (var line : List.of("거래 제한 아이템 레벨 ,", "거래 제한 아이템 레벨 99999999999"))
+      org.assertj.core.api.Assertions.assertThatCode(
+              () -> assertThat(fits(earring("고대", List.of(line)))).as(line).isFalse())
+          .doesNotThrowAnyException();
+  }
+
   private static boolean fits(CharacterLoadout.Equipment item) {
     return CombatPowerSimulationService.polishTableFits(VALUES, item);
   }

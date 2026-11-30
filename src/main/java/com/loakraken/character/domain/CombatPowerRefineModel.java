@@ -29,13 +29,13 @@ public final class CombatPowerRefineModel {
   private static final String ARM_GUARD = "완갑";
   private static final String JEONYUL = "전율";
   private static final String UPGRADE = "업화";
-  private static final Pattern BASE_ATTACK_STAT = Pattern.compile("기본 공격력은\\s*([\\d,]+)");
-  private static final Pattern FLAT_BASE_ATTACK = Pattern.compile("^기본 공격력 \\+([\\d,]+)$");
-  private static final Pattern FLAT_WEAPON_ATTACK = Pattern.compile("^무기 공격력 \\+([\\d,]+)$");
-  private static final Pattern POLISH_FLAT = Pattern.compile("^\\+([\\d,]+)$");
-  private static final Pattern POLISH_PCT = Pattern.compile("^\\+([\\d.]+)%$");
+  private static final Pattern BASE_ATTACK_STAT = Pattern.compile("기본 공격력은\\s*(\\d[\\d,]*)");
+  private static final Pattern FLAT_BASE_ATTACK = Pattern.compile("^기본 공격력 \\+(\\d[\\d,]*)$");
+  private static final Pattern FLAT_WEAPON_ATTACK = Pattern.compile("^무기 공격력 \\+(\\d[\\d,]*)$");
+  private static final Pattern POLISH_FLAT = Pattern.compile("^\\+(\\d[\\d,]*)$");
+  private static final Pattern POLISH_PCT = Pattern.compile("^\\+(\\d+(?:\\.\\d+)?)%$");
   private static final Pattern KARMA_LEVEL = Pattern.compile("(\\d+)레벨");
-  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+([\\d,]+)$");
+  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d[\\d,]*)$");
   private static final String BASE_EFFECT = "기본 효과";
 
   /** 직업 주스탯 이름을 읽는 부위: 방어구 5·팔 보호구(그 직업 줄 하나만 나온다). */
@@ -317,7 +317,7 @@ public final class CombatPowerRefineModel {
   /** 아바타 주스탯 % 합(비율)과 계산하지 못한 이유. */
   public record AvatarStat(BigDecimal sum, String reason) {}
 
-  private static final Pattern AVATAR_STAT = Pattern.compile("^(힘|민첩|지능) \\+([\\d.]+)%$");
+  private static final Pattern AVATAR_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d+(?:\\.\\d+)?)%$");
   private static final String TOP = "상의 아바타";
   private static final String BOTTOM = "하의 아바타";
 
@@ -852,7 +852,13 @@ public final class CombatPowerRefineModel {
   public static Integer karmaLevel(String description) {
     if (description == null) return null;
     var matcher = KARMA_LEVEL.matcher(description);
-    return matcher.find() ? Integer.parseInt(matcher.group(1)) : null;
+    if (!matcher.find()) return null;
+    // 숫자가 int 범위를 넘으면 읽지 못한 것(500이 아님, #1172).
+    try {
+      return Integer.parseInt(matcher.group(1));
+    } catch (NumberFormatException exception) {
+      return null;
+    }
   }
 
   /** 카르마 랭크 최대(공식 가이드 아크 패시브 2026-06-24: 랭크 성장 깨달음 총 +6, 도약 총 +12). */

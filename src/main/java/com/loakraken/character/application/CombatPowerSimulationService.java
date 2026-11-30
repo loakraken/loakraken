@@ -2813,7 +2813,7 @@ public class CombatPowerSimulationService {
   static final String POLISH_TABLE_MISMATCH = "이 장신구의 아이템 레벨·등급에 맞는 연마 수치표를 아직 확인하지 않아 계산하지 않았습니다.";
 
   private static final java.util.regex.Pattern TRADE_ITEM_LEVEL =
-      java.util.regex.Pattern.compile("거래 제한 아이템 레벨\\s*([0-9,]+)");
+      java.util.regex.Pattern.compile("거래 제한 아이템 레벨\\s*([0-9][0-9,]*)");
 
   /**
    * 장신구가 연마 수치표(등급·아이템 레벨)와 같은 장신구인지. 공식 장신구 툴팁에는 '아이템 레벨 N' 줄이 없고 거래 가능한 장신구에만 '거래 제한 아이템 레벨 N' 줄이
@@ -2830,8 +2830,13 @@ public class CombatPowerSimulationService {
     if (detail.itemLevel() != null) return polishValues.itemLevel().equals(detail.itemLevel());
     for (var line : detail.tradeLines() == null ? List.<String>of() : detail.tradeLines()) {
       var matcher = TRADE_ITEM_LEVEL.matcher(line == null ? "" : line);
-      if (matcher.find())
+      if (!matcher.find()) continue;
+      // int를 넘는 숫자는 같은 장신구로 보지 않는다(500이 아님, #1172).
+      try {
         return polishValues.itemLevel().equals(Integer.valueOf(matcher.group(1).replace(",", "")));
+      } catch (NumberFormatException exception) {
+        return false;
+      }
     }
     if (detail.polishEffects().isEmpty()) return false;
     for (var polish : detail.polishEffects())

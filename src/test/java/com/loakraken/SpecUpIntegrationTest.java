@@ -1137,7 +1137,7 @@ class SpecUpIntegrationTest {
     assertThat(first.at("/stats/0/before").decimalValue()).isEqualByComparingTo("0");
     assertThat(first.at("/stats/0/after").decimalValue()).isEqualByComparingTo("0.45");
     // 채운 칸을 7레벨로: BUY 7 + 앞 단계에서 산 6레벨 SELL = 단계 비용 10,000(칸 누적 70,000이 아님).
-    var filledId = efficiency.get(0).path("candidateId").asText().replace(":6", ":7");
+    var filledId = efficiency.get(0).path("candidateId").asText().replaceFirst(":6$", ":7");
     int upgrade = order(efficiency, filledId);
     var raised =
         mapper
@@ -1177,6 +1177,17 @@ class SpecUpIntegrationTest {
             .path("data");
     assertThat(unknown.at("/candidate/cost/status").asText()).isEqualTo("UNKNOWN");
     assertThat(unknown.path("market").isNull()).isTrue();
+    // 전 전투력은 앞 단계 후(1단계면 지금 전투력).
+    assertThat(unknown.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(
+            quality == 1
+                ? mapper
+                    .readTree(
+                        get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙단계보석정보없음"))
+                            .body())
+                    .at("/data/combatPower")
+                    .decimalValue()
+                : unknownSteps.get(quality - 2).path("combatPowerAfter").decimalValue());
 
     // 마지막 단계 뒤는 404, 형식이 틀리면 400.
     var past =

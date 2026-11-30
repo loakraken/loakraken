@@ -174,6 +174,37 @@ class SkillCritTest {
     assertThat(perfect.tripods().getFirst().condition()).isEqualTo("퍼펙트 존 성공 시");
   }
 
+  /**
+   * 플레이 조건 가장자리(코드 리뷰 #1189 P3, 실제 원문에는 아직 없음): 같은 문장에 '…상태에서'가 있으면 조건부, '시,'처럼 쉼표가 붙어도 조건 구가 남고,
+   * '…시'가 둘이면 수치에 가까운 마지막 것이 조건이다.
+   */
+  @Test
+  void 플레이_조건은_상태_조건과_섞이면_빼고_마지막_시를_조건으로_삼는다() {
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                skill(
+                    "가",
+                    AttackType.NONE,
+                    tripod("상태", "집중 상태에서 적중 시 치명타 적중률이 10.0% 증가한다."),
+                    tripod("쉼표", "강타 시, 치명타 적중률이 15.0% 증가한다."),
+                    tripod("두 조건", "돌진 시 속도가 빨라지며 내려찍기 적중 시 치명타 적중률이 20.0% 증가한다."))),
+            OBSERVED,
+            new BigDecimal("200"),
+            new ArrayList<>());
+    var row = skills.getFirst();
+    assertThat(row.conditional())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("상태");
+    assertThat(row.tripods())
+        .extracting(
+            CritSpeedCalculation.SkillTripod::name, CritSpeedCalculation.SkillTripod::condition)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("쉼표", "강타 시"),
+            org.assertj.core.groups.Tuple.tuple("두 조건", "내려찍기 적중 시"));
+    assertThat(row.tripod()).isEqualByComparingTo("35");
+  }
+
   private static CharacterLoadout.Skill typed(String name, int level, Integer skillType) {
     return new CharacterLoadout.Skill(
         name,

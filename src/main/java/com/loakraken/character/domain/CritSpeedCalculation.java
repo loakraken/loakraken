@@ -1079,15 +1079,25 @@ public final class CritSpeedCalculation {
 
   private static final Pattern PLAYED_CONDITION = Pattern.compile("(?:^|\\s)시[ ,]");
 
+  /** 플레이로 맞추는 조건과 함께 있으면 조건부로 두는 상태·때 조건. */
+  private static final Pattern STATE_CONDITION = Pattern.compile("상태에서|일 때");
+
   /**
    * 일치 위치가 속한 문장 앞쪽 조건이 스킬을 쓰는 방법으로 맞추는 '…시' 조건이면 그 조건 구(마지막 쉼표 뒤, 예: "퍼펙트 존 성공 시"), 아니면
    * null('…상태에서'·'…일 때'·스킬 밖 조건).
    */
   static String playedCondition(String text, int matchStart) {
     var prefix = sentencePrefix(text, matchStart);
+    // 같은 문장에 상태·때 조건('…상태에서'·'…일 때')이 함께 있으면 플레이만으로 맞추는 조건이 아니라 조건부로 둔다(코드 리뷰 #1189 P3).
+    if (OUTSIDE_CONDITION.matcher(prefix).find() || STATE_CONDITION.matcher(prefix).find())
+      return null;
+    // 수치에 가장 가까운(마지막) '…시'가 그 수치의 조건이다(코드 리뷰 #1189 P3: 앞 절을 고르던 것).
     var trigger = PLAYED_CONDITION.matcher(prefix);
-    if (!trigger.find() || OUTSIDE_CONDITION.matcher(prefix).find()) return null;
-    var clause = prefix.substring(0, trigger.start() + trigger.group().stripTrailing().length());
+    int end = -1;
+    while (trigger.find()) end = trigger.start() + trigger.group().indexOf('시') + 1;
+    if (end < 0) return null;
+    // '시,'처럼 쉼표가 바로 붙어도 조건 구는 '시'에서 끝난다(빈 문자열이 되던 것).
+    var clause = prefix.substring(0, end);
     // 앞 절과는 쉼표나 '…하며'·'…하고'로 이어진다 — 그 뒤만 조건이다.
     int start = clause.lastIndexOf(',') + 1;
     for (var joint : List.of("며 ", "고 ")) {

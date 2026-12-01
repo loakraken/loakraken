@@ -40,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 점수 입력에서 만든 줄(연마 교체·스톤)의 전투력은 줄마다 따로 실패한다(PM 총괄 11-15 14:14, 스위치를 켜기 전 필수): 시뮬레이터가 한 줄에서 예외를 던져도
- * 목록은 200이고 그 줄만 점수만(SCORE_ONLY) 남는다. 기준 캐릭터 원문(l01), 공식 호출 0.
+ * 목록은 200이고 그 줄만 점수만(SCORE_ONLY) 남는다. 표본 A 원문(l01), 공식 호출 0.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(

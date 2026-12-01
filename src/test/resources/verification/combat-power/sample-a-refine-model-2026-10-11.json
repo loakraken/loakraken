@@ -118,7 +118,7 @@
   }
  },
  "characters": {
-  "기준 캐릭터": {
+  "표본 A": {
    "combatPower": 3345.24,
    "baseAttack": 188163,
    "F": 2030,
@@ -145,8 +145,8 @@
      "from": 19,
      "to": 20,
      "delta": 3005,
-     "refARatio": 1.002115842,
-     "refAAfter": 3352.32,
+     "sampleARatio": 1.002115842,
+     "sampleAAfter": 3352.32,
      "formulaRatio": 1.0021158627,
      "formulaAfter": 3352.32,
      "diff": 0.0001
@@ -156,8 +156,8 @@
      "from": 19,
      "to": 20,
      "delta": 5203,
-     "refARatio": 1.0114669202,
-     "refAAfter": 3383.6,
+     "sampleARatio": 1.0114669202,
+     "sampleAAfter": 3383.6,
      "formulaRatio": 1.0114669099,
      "formulaAfter": 3383.6,
      "diff": 0
@@ -167,8 +167,8 @@
      "from": 19,
      "to": 25,
      "delta": 33237,
-     "refARatio": 1.0711174684,
-     "refAAfter": 3583.14,
+     "sampleARatio": 1.0711174684,
+     "sampleAAfter": 3583.14,
      "formulaRatio": 1.0711175375,
      "formulaAfter": 3583.15,
      "diff": 0.0002
@@ -178,8 +178,8 @@
      "from": 19,
      "to": 16,
      "delta": -14860,
-     "refARatio": 0.9664920903,
-     "refAAfter": 3233.15,
+     "sampleARatio": 0.9664920903,
+     "sampleAAfter": 3233.15,
      "formulaRatio": 0.9664920454,
      "formulaAfter": 3233.15,
      "diff": -0.0002
@@ -213,8 +213,8 @@
      "from": 25,
      "to": 24,
      "delta": -3400,
-     "refARatio": 0.9980713431,
-     "refAAfter": 11007.13,
+     "sampleARatio": 0.9980713431,
+     "sampleAAfter": 11007.13,
      "formulaRatio": 0.9980712746,
      "formulaAfter": 11007.13,
      "diff": -0.0008
@@ -224,8 +224,8 @@
      "from": 25,
      "to": 22,
      "delta": -9953,
-     "refARatio": 0.9943430597,
-     "refAAfter": 10966.01,
+     "sampleARatio": 0.9943430597,
+     "sampleAAfter": 10966.01,
      "formulaRatio": 0.9943429459,
      "formulaAfter": 10966.01,
      "diff": -0.0013
@@ -235,8 +235,8 @@
      "from": 25,
      "to": 19,
      "delta": -19196,
-     "refARatio": 0.9890593377,
-     "refAAfter": 10907.74,
+     "sampleARatio": 0.9890593377,
+     "sampleAAfter": 10907.74,
      "formulaRatio": 0.9890592474,
      "formulaAfter": 10907.74,
      "diff": -0.001
@@ -270,8 +270,8 @@
      "from": 25,
      "to": 24,
      "delta": -3400,
-     "refARatio": 0.99806493,
-     "refAAfter": 10703.41,
+     "sampleARatio": 0.99806493,
+     "sampleAAfter": 10703.41,
      "formulaRatio": 0.9980648964,
      "formulaAfter": 10703.41,
      "diff": -0.0004
@@ -281,8 +281,8 @@
      "from": 25,
      "to": 22,
      "delta": -9953,
-     "refARatio": 0.9943242175,
-     "refAAfter": 10663.29,
+     "sampleARatio": 0.9943242175,
+     "sampleAAfter": 10663.29,
      "formulaRatio": 0.9943242022,
      "formulaAfter": 10663.29,
      "diff": -0.0002
@@ -292,8 +292,8 @@
      "from": 25,
      "to": 19,
      "delta": -19196,
-     "refARatio": 0.9890229165,
-     "refAAfter": 10606.44,
+     "sampleARatio": 0.9890229165,
+     "sampleAAfter": 10606.44,
      "formulaRatio": 0.9890228971,
      "formulaAfter": 10606.44,
      "diff": -0.0002

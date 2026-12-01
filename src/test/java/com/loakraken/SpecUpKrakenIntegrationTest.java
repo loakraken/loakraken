@@ -41,7 +41,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 스펙업 KRAKEN 정렬: 기준 캐릭터 원문(l01, 레퍼런스 결과 표와 같은 시각)으로 Δ크라켄 점수·10만 골드당 정렬·작열 제외·각인 다단계 줄을 실제 앱 경로로 본다.
+ * 스펙업 KRAKEN 정렬: 표본 A 원문(l01, 레퍼런스 결과 표와 같은 시각)으로 Δ크라켄 점수·10만 골드당 정렬·작열 제외·각인 다단계 줄을 실제 앱 경로로 본다.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(

@@ -15,8 +15,8 @@ import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 재련 단계 모델(#319): 계산 검증 표본(ref-a-refine-model-2026-10-11.json)의 세 캐릭터를 공식 응답과 같은 형식의 입력으로 다시 만들어,
- * 기대 전투력을 ±0.01로 맞춘다.
+ * 재련 단계 모델(#319): 계산 검증 표본(sample-a-refine-model-2026-10-11.json)의 세 캐릭터를 공식 응답과 같은 형식의 입력으로 다시
+ * 만들어, 기대 전투력을 ±0.01로 맞춘다.
  */
 class CombatPowerRefineModelTest {
   private static CombatPowerRefineModel.Coefficients coefficients;
@@ -30,7 +30,7 @@ class CombatPowerRefineModelTest {
   }
 
   @Test
-  void 기준_캐릭터_전율_무기와_투구_단계() {
+  void 표본_A_전율_무기와_투구_단계() {
     // B 188,163, q 7.45%, F 2,030, W 고정 222,947(무기 208,130 + 팔 보호구 14,817), 무공% 1.80 + 0.80 + 카르마
     // 29 × 0.1.
     var loadout =
@@ -543,7 +543,8 @@ class CombatPowerRefineModelTest {
 
   @Test
   void 팔_보호구_단계와_등급을_바꾸면_표본_7건과_같다() {
-    // #341 표본(ref-a-bracer-armguard-2026-10-11.json): 기준 캐릭터 완갑 +13 전설, q 7.45%(보석 4.95 + 스톤 1.50 +
+    // #341 표본(sample-a-bracer-armguard-2026-10-11.json): 표본 A 완갑 +13 전설, q 7.45%(보석 4.95 + 스톤 1.50
+    // +
     // 완갑 1.00).
     var base =
         loadout(19, 19, "운명의 전율 검", "208130", "2030", "14817", List.of("+1.80%", "+0.80%"), 29);
@@ -777,7 +778,7 @@ class CombatPowerRefineModelTest {
   }
 
   /**
-   * 기준 캐릭터 표본의 장비 주스탯 합 Σ. 표본에는 장비 주스탯이 없어, 장비로 만든 S = (Σ + 2,400) × mS 1.09가 표본 S(공식 기본 공격력에서 구한
+   * 표본 A 표본의 장비 주스탯 합 Σ. 표본에는 장비 주스탯이 없어, 장비로 만든 S = (Σ + 2,400) × mS 1.09가 표본 S(공식 기본 공격력에서 구한
    * 6R²/W = 764,231.7)와 같아지는 값이다(698,730.0001로 정수에 맞음). c01·c02도 같은 방법(844,750.54 → 844,751,
    * 842,008.27 → 842,008).
    */

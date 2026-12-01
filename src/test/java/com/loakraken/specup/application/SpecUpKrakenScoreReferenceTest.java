@@ -23,15 +23,15 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 스펙업 Δ크라켄 점수가 비교 기준 B 스펙업 추천 화면의 ▲점수와 같은지(레퍼런스 결과 표, 같은 시각 기준 캐릭터 원문 l01·l05). ▲ = 반올림 전 점수 차를 소수
- * 둘째 자리로. 보석·각인·재련 6부위, 그리고 #575의 장신구 연마 교체·어빌리티 스톤·깨달음 카르마·완갑 재련.
+ * 스펙업 Δ크라켄 점수가 비교 기준 B 스펙업 추천 화면의 ▲점수와 같은지(레퍼런스 결과 표, 같은 시각 표본 A 원문 l01·l05). ▲ = 반올림 전 점수 차를 소수 둘째
+ * 자리로. 보석·각인·재련 6부위, 그리고 #575의 장신구 연마 교체·어빌리티 스톤·깨달음 카르마·완갑 재련.
  */
 class SpecUpKrakenScoreReferenceTest {
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
   @ParameterizedTest(name = "{0} {1} {2} → {3} ▲{4}")
   @CsvSource({
-    // 기준 캐릭터 1(l01) 보석: 스킬 이름(딜 보석) · 목표 레벨
+    // 표본 A 1(l01) 보석: 스킬 이름(딜 보석) · 목표 레벨
     "l01, GEM, 블레이드 버스트, 7, 98.81",
     "l01, GEM, 블레이드 버스트, 8, 199.79",
     "l01, GEM, 블레이드 버스트, 9, 301.10",
@@ -40,21 +40,21 @@ class SpecUpKrakenScoreReferenceTest {
     "l01, GEM, 블레이드 댄스, 10, 85.73",
     "l01, GEM, 터닝 슬래쉬, 7, 15.84",
     "l01, GEM, 윈드 컷, 7, 11.69",
-    // 기준 캐릭터 1 각인: 이름 · 목표 레벨
+    // 표본 A 1 각인: 이름 · 목표 레벨
     "l01, ENGRAVING, 기습의 대가, 1, 25.71",
     "l01, ENGRAVING, 기습의 대가, 4, 102.85",
     "l01, ENGRAVING, 아드레날린, 4, 24.18",
     "l01, ENGRAVING, 돌격대장, 1, 25.71",
     "l01, ENGRAVING, 원한, 1, 24.91",
     "l01, ENGRAVING, 원한, 4, 99.63",
-    // 기준 캐릭터 1 재련: 부위 · 목표 단계
+    // 표본 A 1 재련: 부위 · 목표 단계
     "l01, REFINE, 무기, 20, 44.92",
     "l01, REFINE, 장갑, 20, 9.90",
     "l01, REFINE, 어깨, 20, 8.76",
     "l01, REFINE, 투구, 20, 8.24",
     "l01, REFINE, 하의, 20, 7.12",
     "l01, REFINE, 상의, 20, 6.58",
-    // 기준 캐릭터 2(l05) 재련
+    // 표본 A 2(l05) 재련
     "l05, REFINE, 무기, 23, 37.04",
     "l05, REFINE, 어깨, 21, 7.41",
     "l05, REFINE, 투구, 21, 6.97",
@@ -107,7 +107,7 @@ class SpecUpKrakenScoreReferenceTest {
 
   @ParameterizedTest(name = "{0} {1} {2} → {3} ▲{4}")
   @CsvSource({
-    // 기준 캐릭터 1(l01) 장신구 연마 교체: 부위(같은 종류 순번) · 후보 코드(점수 옵션 두 개의 목표 등급, L 하·M 중·H 상·N 없음)
+    // 표본 A 1(l01) 장신구 연마 교체: 부위(같은 종류 순번) · 후보 코드(점수 옵션 두 개의 목표 등급, L 하·M 중·H 상·N 없음)
     // 귀걸이 1 무공%[중] 공%[하]
     "l01, POLISH, 귀걸이1, MM, 19.38",
     "l01, POLISH, 귀걸이1, HL, 20.31",
@@ -131,7 +131,7 @@ class SpecUpKrakenScoreReferenceTest {
     "l01, POLISH, 반지2, HL, 14.18",
     "l01, POLISH, 반지2, HM, 32.90",
     "l01, POLISH, 반지2, HH, 55.93",
-    // 기준 캐릭터 2(l05)
+    // 표본 A 2(l05)
     "l05, POLISH, 반지2, HH, 20.16",
     "l05, POLISH, 반지1, HH, 18.87",
     "l05, POLISH, 귀걸이1, HH, 18.84",
@@ -150,7 +150,7 @@ class SpecUpKrakenScoreReferenceTest {
     "l05, STONE, 4:4, 0, 85.84",
     // 깨달음 카르마 29 → 30
     "l01, KARMA, -, 30, 1.84",
-    // 완갑 재련(목표 단계). 기준 캐릭터 2 표의 112.24는 '20강 → 21강 (권장 목표 25강)' 줄로,
+    // 완갑 재련(목표 단계). 표본 A 2 표의 112.24는 '20강 → 21강 (권장 목표 25강)' 줄로,
     // 비교 기준 원본 계산상 20 → 25 값이다(20 → 21은 13.54).
     "l01, ARM_GUARD, -, 15, 37.02",
     "l05, ARM_GUARD, -, 21, 13.54",
@@ -221,8 +221,8 @@ class SpecUpKrakenScoreReferenceTest {
 
   /**
    * 추천 순서 KRAKEN의 상급 재련(코드 리뷰 #1029 P2): 상급 재련 단계도 점수를 내고, 같은 장비의 일반 재련 단계와 함께면 단계표 (지금) → (목표 재련,
-   * 목표 상급) Δ를 한 번에 더한다(업화 단계표는 5 × 재련 + 상급 지수라 따로 더하면 맞지 않음). 기준 캐릭터 1의 투구를 업화 이름으로 바꿔 쓴다(표본에 업화
-   * 장비가 없음).
+   * 목표 상급) Δ를 한 번에 더한다(업화 단계표는 5 × 재련 + 상급 지수라 따로 더하면 맞지 않음). 표본 A 1의 투구를 업화 이름으로 바꿔 쓴다(표본에 업화 장비가
+   * 없음).
    */
   @Test
   void 상급_재련은_점수를_내고_같은_장비의_일반_재련과_함께_한_번에_더한다() throws Exception {
@@ -315,7 +315,7 @@ class SpecUpKrakenScoreReferenceTest {
   @Test
   void 수치표와_다른_레벨_장신구는_연마_후보를_만들지_않는다() throws Exception {
     // 코드 리뷰 10-25: 점수에 안 쓰이는 줄만 있는 다른 레벨 장신구도 1680 표로 후보가 생겼다. 시뮬레이터와 같은 규칙으로 막는다.
-    // 기준 캐릭터 1의 첫 귀걸이를 거래 제한 아이템 레벨 1540 장신구로 바꾸면 그 귀걸이 5줄만 빠진다.
+    // 표본 A 1의 첫 귀걸이를 거래 제한 아이템 레벨 1540 장신구로 바꾸면 그 귀걸이 5줄만 빠진다.
     var l01 = context("l01");
     var loadout = loadout("l01");
     var equipment = new ArrayList<>(loadout.equipment());
@@ -370,7 +370,7 @@ class SpecUpKrakenScoreReferenceTest {
 
   @Test
   void 후보_목록_모양이_레퍼런스와_같다() throws Exception {
-    // 기준 캐릭터 1: 연마 19줄(목걸이 3·귀걸이 5+5·반지 3+3), 스톤 6줄(배치는 점수가 더 오르는 쪽, 99·109·1010돌 포함: PM 총괄 11-19,
+    // 표본 A 1: 연마 19줄(목걸이 3·귀걸이 5+5·반지 3+3), 스톤 6줄(배치는 점수가 더 오르는 쪽, 99·109·1010돌 포함: PM 총괄 11-19,
     // 비교 기준과 같음), 카르마 1줄(29 → 30).
     var l01 = context("l01");
     var polish = SpecUpScoreCandidates.polish(l01.input(), loadout("l01"), polishValues());
@@ -387,7 +387,7 @@ class SpecUpKrakenScoreReferenceTest {
     assertThat(SpecUpScoreCandidates.karma(l01.input()))
         .extracting(SpecUpService.Planned::id)
         .containsExactly("KARMA_LEVEL:30");
-    // 기준 캐릭터 2: 연마는 부위마다 한 줄(나머지 옵션이 모두 상), 스톤은 점수가 오르는 줄(97·106·107돌 가운데는 107돌 하나), 카르마는
+    // 표본 A 2: 연마는 부위마다 한 줄(나머지 옵션이 모두 상), 스톤은 점수가 오르는 줄(97·106·107돌 가운데는 107돌 하나), 카르마는
     // 이미 30.
     var l05 = context("l05");
     assertThat(SpecUpScoreCandidates.polish(l05.input(), loadout("l05"), polishValues()))

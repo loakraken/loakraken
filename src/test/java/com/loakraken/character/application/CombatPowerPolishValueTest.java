@@ -63,7 +63,7 @@ class CombatPowerPolishValueTest {
 
   @Test
   void 실제_원문의_1680_고대_장신구는_수치표와_같은_장신구다() throws Exception {
-    // 기준 캐릭터 원문(고정 자료 l01): 목걸이·귀걸이·반지 모두 1680 고대.
+    // 표본 A 원문(고정 자료 l01): 목걸이·귀걸이·반지 모두 1680 고대.
     var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
     var values =
         mapper.readValue(

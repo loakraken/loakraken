@@ -1,14 +1,14 @@
 {
  "ArmoryProfile": {
   "CharacterImage": null,
-  "ExpeditionLevel": 267,
-  "TownLevel": 70,
+  "ExpeditionLevel": 100,
+  "TownLevel": 1,
   "TownName": "영지",
   "Title": "칭호",
-  "GuildMemberGrade": "일반 길드원",
+  "GuildMemberGrade": "길드원",
   "GuildName": "길드",
-  "UsingSkillPoint": 478,
-  "TotalSkillPoint": 483,
+  "UsingSkillPoint": 480,
+  "TotalSkillPoint": 480,
   "Stats": [
    {
     "Type": "치명",
@@ -98,22 +98,22 @@
   "Tendencies": [
    {
     "Type": "지성",
-    "Point": 534,
+    "Point": 500,
     "MaxPoint": 1000
    },
    {
     "Type": "담력",
-    "Point": 509,
+    "Point": 500,
     "MaxPoint": 1000
    },
    {
     "Type": "매력",
-    "Point": 455,
+    "Point": 500,
     "MaxPoint": 1000
    },
    {
     "Type": "친절",
-    "Point": 468,
+    "Point": 500,
     "MaxPoint": 1000
    }
   ],
@@ -122,7 +122,7 @@
    "Symbol": null,
    "Emblems": null
   },
-  "HonorPoint": 6,
+  "HonorPoint": 0,
   "ServerName": "서버",
   "CharacterName": "아바타기준",
   "CharacterLevel": 70,

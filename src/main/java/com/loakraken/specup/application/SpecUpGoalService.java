@@ -532,6 +532,7 @@ public class SpecUpGoalService {
                 specUp.armGuardEnabled() ? "ag" : "-")
             + polishSignature(polish)
             + karmaSignature()
+            + removedKinds().signature()
             + (simulator.armorGateEnabled() ? ":acg" : "")
             + (pick == Pick.KRAKEN ? ":k" + SpecUpKrakenScore.RULE_VERSION : "")
             + (krakenUnavailable == null ? "" : ":ku" + krakenUnavailable)
@@ -694,6 +695,26 @@ public class SpecUpGoalService {
       runs++;
     }
     return warmed(runs, last, false);
+  }
+
+  /** 시험용: path()와 같은 계산을 자리·결과 캐시·지표 없이 한 번(예열과 같은 길). 시간 상한은 그대로다. */
+  Path uncachedPath(CharacterResult snapshot, Pick requested, int limit) {
+    var resolved = resolveKraken(snapshot, requested);
+    var profile = snapshot.details().profile();
+    var before =
+        profile.combatPower() == null
+            ? null
+            : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
+    return computePath(
+        snapshot,
+        before,
+        resolved.pick(),
+        limit,
+        gemPrices(),
+        SpecUpService.withFree(materials.cached(), java.util.Set.of()),
+        specUp.polishSteps(snapshot),
+        resolved.context(),
+        resolved.unavailable());
   }
 
   private static Warmed warmed(int runs, Path last, boolean deadlineReached) {
@@ -1061,6 +1082,7 @@ public class SpecUpGoalService {
                 specUp.armGuardEnabled() ? "ag" : "-")
             + polishSignature(polish)
             + karmaSignature()
+            + removedKinds().signature()
             + (simulator.armorGateEnabled() ? ":acg" : "")
             + freeSignature(free);
     // 목표 경로는 전투력으로 고르므로 카르마는 딜러만(KRAKEN 순서가 아님).
@@ -2226,12 +2248,21 @@ public class SpecUpGoalService {
     }
     if (state.stone() != null) result.addAll(stoneOptions(state.stone()));
     if (state.karma() != null) result.addAll(karmaOptions(state.karma()));
+    // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 고르지 않는다. 비면 그대로.
+    var removed = removedKinds();
+    if (!removed.isEmpty()) result.removeIf(option -> removed.removes(option.kind()));
     return result;
   }
 
   /** 카르마 단계 스위치가 켜지면 캐시 키 끝에 ":kc"(꺼져 있으면 키가 그대로라 배포 뒤 캐시가 한꺼번에 비지 않음). */
   private String karmaSignature() {
     return specUp.karmaCpEnabled() ? ":kc" : "";
+  }
+
+  /** 없어지는 시스템의 단계 종류(spec-up.removed-kinds). 비면 캐시 키·후보가 그대로다. */
+  private SpecUpRemovedKinds removedKinds() {
+    var removed = specUp.removedKinds();
+    return removed == null ? SpecUpRemovedKinds.NONE : removed;
   }
 
   /** 깨달음 카르마 최대 레벨(SpecUpScoreCandidates와 같음). */

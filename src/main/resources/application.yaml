@@ -256,6 +256,10 @@ spec-up:
   # 버튼을 보인다. 크라켄 점수(kraken-score.enabled)가 켜져 있어야 한다. 계산 검증 켠 재실행·QA 뒤 켠다(PM 총괄 v0.3.19 W-SO).
   support-order:
     enabled: ${SPEC_UP_SUPPORT_ORDER_ENABLED:false}
+  # 게임 업데이트로 없어지는 시스템의 단계 종류를 목록·추천 순서·목표 경로에서 뺀다(쉼표 목록, 기본 빈 값 = 지금과 같음, 캐시 키도 그대로).
+  # 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL. 깨달음 포인트(ARK_PASSIVE_POINT)는 빠지지 않는다.
+  # 모르는 값은 무시하고 시작 때 경고 로그(event=spec_up_removed_kinds_ignored) 한 줄.
+  removed-kinds: ${SPEC_UP_REMOVED_KINDS:}
   # 연마 교체 비용의 시세 칸을 요청에서 채우는가(요청마다 최대 5칸, 사용자 요청 한도 안). 꺼져 있으면 캐시된 칸만 쓰고 없으면 비용 미확정.
   polish-price-fill:
     enabled: ${SPEC_UP_POLISH_PRICE_FILL_ENABLED:false}

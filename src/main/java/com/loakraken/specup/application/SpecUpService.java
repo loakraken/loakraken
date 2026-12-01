@@ -707,6 +707,14 @@ public class SpecUpService {
     this.guard = guard;
   }
 
+  /** 코어 줄 비용(PM 총괄 12-01). 없으면(시험 객체) 코어 줄은 비용 미확정 그대로. */
+  private CorePointPricing corePointPricing;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void corePointPricing(CorePointPricing pricing) {
+    this.corePointPricing = pricing;
+  }
+
   public Guide guide(String characterName, Sort sort, int limit) {
     return guide(characterName, sort, limit, null);
   }
@@ -913,7 +921,7 @@ public class SpecUpService {
     if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
-    others(loadout, planned, krakenContext, pricesAt, fill);
+    others(snapshot, planned, krakenContext, pricesAt, fill);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = removedKinds();
     if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
@@ -1131,6 +1139,7 @@ public class SpecUpService {
                 + (simulator.armorGateEnabled() ? "acg" : "-")
                 + (polishPriceFill ? "pf" : "-"))
         + removedKinds().signature()
+        + (corePointPricing == null ? "" : corePointPricing.signature())
         + (free == null || free.isEmpty()
             ? ""
             : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free));
@@ -2323,11 +2332,12 @@ public class SpecUpService {
    * #575), 그럴 수 없으면 종류마다 한 줄로 알린다(지원 현황표: 계산식 미확정). 팔찌·아크 그리드·아크 패시브는 한 줄 그대로.
    */
   private void others(
-      CharacterLoadout loadout,
+      CharacterResult snapshot,
       List<Planned> planned,
       SpecUpKrakenScore.Context context,
       Instant[] pricesAt,
       MarketAuctionService.PolishFill fill) {
+    var loadout = snapshot.details().loadout();
     boolean bracelet =
         loadout.equipment().stream()
             .anyMatch(
@@ -2358,7 +2368,7 @@ public class SpecUpService {
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      arkGridCores(loadout, planned);
+      arkGridCores(snapshot, planned);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -2372,11 +2382,13 @@ public class SpecUpService {
 
   /**
    * 아크 그리드 코어 줄(PM 총괄 12-01): 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩. 전투력은
-   * 시뮬레이터 ARK_GRID_CORE(같은 코어 표, 사이 포인트는 아래 구간), 크라켄 점수는 점수 입력의 그 코어 포인트를 바꿔 잰다. 비용은
-   * 미확정(CORE_COST_UNCONFIRMED)이라 효율 순위에 들지 않는다. 목록에만 있고 추천 순서·목표 경로에는 넣지 않는다. 계산하지 않는 코어(혼돈의 별 :
-   * 무기·확인하지 않은 코어·읽지 못함)만 있고 줄이 하나도 없으면 예전처럼 종류 한 줄로 알린다.
+   * 시뮬레이터 ARK_GRID_CORE(같은 코어 표, 사이 포인트는 아래 구간), 크라켄 점수는 점수 입력의 그 코어 포인트를 바꿔 잰다. 비용은 젬 교체 기대
+   * 비용(CorePointPricing, CORE_GEM_SWAP_EXPECTED — 딜러·시세가 있을 때, 효율 순위에 든다), 매길 수 없으면
+   * 미확정(CORE_COST_UNCONFIRMED, 효율 순위 밖). 목록에만 있고 추천 순서·목표 경로에는 넣지 않는다. 계산하지 않는 코어(혼돈의 별 : 무기·확인하지
+   * 않은 코어·읽지 못함)만 있고 줄이 하나도 없으면 예전처럼 종류 한 줄로 알린다.
    */
-  private void arkGridCores(CharacterLoadout loadout, List<Planned> planned) {
+  private void arkGridCores(CharacterResult snapshot, List<Planned> planned) {
+    var loadout = snapshot.details().loadout();
     boolean unsupported = false;
     int before = planned.size();
     for (var slot : loadout.arkGrid().slots()) {
@@ -2390,6 +2402,10 @@ public class SpecUpService {
         unsupported = true;
         continue;
       }
+      var costs =
+          corePointPricing == null || targets.isEmpty()
+              ? java.util.Map.<Integer, SpecUpCost>of()
+              : corePointPricing.costs(snapshot, slot, targets);
       for (var point : targets)
         planned.add(
             new Planned(
@@ -2419,7 +2435,7 @@ public class SpecUpService {
                     null,
                     null,
                     null),
-                SpecUpCost.CORE_COST_UNCONFIRMED,
+                costs.getOrDefault(point, SpecUpCost.CORE_COST_UNCONFIRMED),
                 null,
                 null,
                 null,

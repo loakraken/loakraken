@@ -823,7 +823,16 @@ public class SpecUpController {
               description =
                   "보석 비용만: true면 지금(3분 안) 시세가 없어 마지막으로 관측한 이전 시세를 썼다 — 지금 시세처럼 보이지 말고 priceObservedAt과 함께 보인다. 그 밖은 null")
           @NullableResponse
-          Boolean stale) {
+          Boolean stale,
+      @Schema(
+              description =
+                  "코어 젬 교체 비용(CORE_GEM_SWAP_EXPECTED)만: 기대 페온 수(소수 둘째 자리, 반올림). 페온은 amount 골드에 넣지 않았다. 그 밖에는 빠진다(다른 비용 응답은 예전과 같음)",
+              example = "24.50")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          java.math.BigDecimal pheonCount) {
     static CostResponse from(SpecUpCost cost) {
       return cost == null
           ? null
@@ -834,7 +843,8 @@ public class SpecUpController {
               cost.code(),
               cost.basis(),
               cost.priceObservedAt(),
-              cost.stale());
+              cost.stale(),
+              cost.pheonCount());
     }
   }
 

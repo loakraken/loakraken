@@ -2295,7 +2295,18 @@ public class CombatPowerSimulationService {
       int[] stateOfWill,
       List<double[]> coreRatios,
       List<Map<String, double[][]>> gemsRatios,
+      int[] basePoints,
       String reason) {
+    /**
+     * 바꾼 뒤 코어 포인트(의지력 효율 w에서 켜지는 뒤 젬 포인트 포함 + 새 젬 포인트). 코어 배수 표(coreRatios)와 같은 값이다(스펙업 코어 줄 비용, PM
+     * 총괄 12-01). 그 상태를 읽지 못했으면 null.
+     */
+    public Integer corePointAfter(int willEfficiency, int point) {
+      if (reason != null || basePoints == null) return null;
+      int base = basePoints[stateOfWill[willEfficiency]];
+      return base == Integer.MIN_VALUE ? null : base + point;
+    }
+
     /** 의지력 효율 w(1~5)에서 그 코어의 필요 의지력 합이 공급 안에 드는지. */
     public boolean willFits(int willEfficiency) {
       return willEfficiency >= minWillEfficiency;
@@ -2324,7 +2335,7 @@ public class CombatPowerSimulationService {
     static GemSwapEvaluator blocked(
         int slotIndex, int gemIndex, String type, List<String> options, String reason) {
       return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), reason);
+          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), null, reason);
     }
 
     static String pairKey(String a, String b) {
@@ -2396,6 +2407,8 @@ public class CombatPowerSimulationService {
     }
     var coreRatios = new ArrayList<double[]>();
     var gemsRatios = new ArrayList<Map<String, double[][]>>();
+    var basePoints = new int[states.size()];
+    int stateNumber = 0;
     for (var woken : states) {
       // 켜지는 젬의 코어 포인트·옵션. 읽지 못하면 그 상태는 계산하지 않는다(NaN — 시뮬레이터는 UNSUPPORTED).
       int extraPoints = 0;
@@ -2420,9 +2433,11 @@ public class CombatPowerSimulationService {
       var coreRatio = new double[6];
       java.util.Arrays.fill(coreRatio, Double.NaN);
       var gemsRatio = new LinkedHashMap<String, double[][]>();
+      basePoints[stateNumber] = Integer.MIN_VALUE;
       if (!wokenUnreadable) {
         // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트 + 켜지는 젬 포인트.
         int base = slot.point() - (active ? old.detail().corePoint() : 0) + extraPoints;
+        basePoints[stateNumber] = base;
         for (int point = 1; point <= 5; point++) {
           var moved =
               new CharacterLoadout.GridSlot(
@@ -2485,6 +2500,7 @@ public class CombatPowerSimulationService {
       }
       coreRatios.add(coreRatio);
       gemsRatios.add(Map.copyOf(gemsRatio));
+      stateNumber++;
     }
     return new GemSwapEvaluator(
         slotIndex,
@@ -2495,6 +2511,7 @@ public class CombatPowerSimulationService {
         stateOfWill,
         List.copyOf(coreRatios),
         List.copyOf(gemsRatios),
+        basePoints,
         null);
   }
 

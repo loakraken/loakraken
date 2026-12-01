@@ -1368,6 +1368,11 @@ class PostgresStatsRepository implements StatsPort {
       where.append(" AND c.class_name = :className");
       params.put("className", c.className());
     }
+    // 직업 여러 개(랭킹 직업군 필터): 정렬·중복 없는 알려진 직업 이름(컨트롤러가 검증, 최대 직업 수).
+    if (c.classNames() != null) {
+      where.append(" AND c.class_name IN (:classNames)");
+      params.put("classNames", c.classNames());
+    }
     if (c.representativeOnly())
       // 같은 원정대(같은 서버·같은 roster_key)에서 아이템 레벨이 가장 높은 캐릭터. 동률이면 이름순 첫 캐릭터.
       // 처리정지 목록 캐릭터는 대표 후보에서도 빠진다(목록 캐릭터가 대표면 그 원정대는 다음 캐릭터가 대표).

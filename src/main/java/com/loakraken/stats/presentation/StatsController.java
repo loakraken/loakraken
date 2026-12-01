@@ -188,10 +188,11 @@ public class StatsController {
           "전투력 또는 아이템 레벨 순위. 서버·직업·역할 등 필터로 범위를 정합니다. 동률은 같은 순위입니다. 50개 단위 페이지, 최대 10,000위까지. "
               + "classEngraving(직업 각인)을 주면 마지막으로 관측한 장비의 직업 각인이 그 값인 캐릭터만 순위·모집단(meta.population)에 넣습니다. "
               + "className과 함께만 받고, 그 직업의 직업 각인(GET /api/v1/rankings/class-engravings)이 아니면 400 INVALID_REQUEST입니다. "
+              + "className을 여러 번 주면(className=A&className=B) 그 직업들 안에서 순위를 매깁니다(직업군). 이때 모두 알려진 직업이어야 하고(아니면 400 INVALID_REQUEST) classEngraving은 받지 않습니다(400). meta.conditions.classNames에 정렬한 목록이 있고 className은 null입니다. "
               + ERRORS)
   @StandardErrors
   public ApiResponse<StatsResponses.StatsRankingResponse> rankings(
-      @Valid @ModelAttribute @ParameterObject StatsFilterRequest filter,
+      @Valid @ModelAttribute @ParameterObject RankingFilterRequest filter,
       @Parameter(description = "COMBAT_POWER(기본) 또는 ITEM_LEVEL") @RequestParam(required = false)
           Metric metric,
       @Parameter(description = "1부터") @RequestParam(required = false) @Min(1) @Max(201)
@@ -205,10 +206,11 @@ public class StatsController {
           @RequestParam(required = false)
           @Size(max = 32)
           String classEngraving) {
-    var conditions = filter.toConditions();
+    // 직업은 여러 개를 받을 수 있다(직업군 필터). 둘 이상이면 알려진 직업(직업 각인 목록의 직업)만, 하나면 지금과 같다.
+    var conditions = filter.toConditions(classEngravings.classes().keySet());
     String engraving = null;
     if (classEngraving != null)
-      // 빈 값·공백뿐, 직업 없음, 그 직업의 직업 각인 목록 밖이면 400 INVALID_REQUEST(새 오류 코드 없음, #618).
+      // 빈 값·공백뿐, 직업 없음(직업 여러 개도 여기), 그 직업의 직업 각인 목록 밖이면 400 INVALID_REQUEST(새 오류 코드 없음, #618).
       engraving =
           classEngravings
               .canonical(conditions.className(), classEngraving)

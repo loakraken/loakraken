@@ -260,6 +260,8 @@ services:
       CP_KILL_RECEIPT: ${CP_KILL_RECEIPT:-false}
       # 스펙업 추천 순서·목표 경로 연마 단계. 기본 끔, 웹 NONE 처리·계산 검증 판정 뒤 켠다.
       SPEC_UP_POLISH_PATH_ENABLED: ${SPEC_UP_POLISH_PATH_ENABLED:-false}
+      # 시작 때 스펙업 추천 순서 예열(묶음 캐릭터, 공식 호출 없음). 기본 켬. 끄려면 false. 결과는 로그 event=spec_up_warmup.
+      SPEC_UP_WARMUP_ENABLED: ${SPEC_UP_WARMUP_ENABLED:-true}
       # 재련 계획 숨결 OPTIMAL. 웹 화면(v0.3.4)과 같이 켠다.
       REFINING_OPTIMAL_ENABLED: ${REFINING_OPTIMAL_ENABLED:-false}
       # 재련 계획 상급 재련 기대 비용 API(/refining/advanced-plans, #1091). 기본 끔, web REFINING_ADVANCED보다 먼저 켠다. 요청마다 읽는다.

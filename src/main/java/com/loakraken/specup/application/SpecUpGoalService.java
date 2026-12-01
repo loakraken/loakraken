@@ -657,6 +657,53 @@ public class SpecUpGoalService {
   /** KRAKEN 요청을 실제 기준으로: 쓸 수 있으면 KRAKEN과 점수 문맥, 아니면 EFFICIENCY와 그 이유. */
   private record KrakenPick(Pick pick, SpecUpKrakenScore.Context context, String unavailable) {}
 
+  /** 예열 결과: 계산한 추천 순서 수, 마지막 순서의 단계 수·멈춘 이유, 마감 전에 다 돌았는지. */
+  public record Warmed(int runs, int steps, String stopReasonCode, boolean deadlineReached) {}
+
+  /** 예열이 도는 기준 차례: 점수 엔진(KRAKEN)과 전투력 시뮬레이터(EFFICIENCY)를 모두 지나고 JIT가 붙도록 KRAKEN을 한 번 더. */
+  static final List<Pick> WARMUP_PICKS = List.of(Pick.KRAKEN, Pick.EFFICIENCY, Pick.KRAKEN);
+
+  /**
+   * 시작 때 예열(PM 총괄 12-01): 묶음 캐릭터로 추천 순서(30단계)를 path()와 같은 계산으로 돌려 계산 코드를 데운다. 서버가 막 떠서 첫 요청이 시간 상한에
+   * 잘리지 않게 한다. 계산 자리·결과 캐시·지표(path, path_compute)를 쓰지 않고 공식 호출도 없다(시세는 캐시된 칸만 읽음). 마감(nanoTime)이
+   * 지나면 다음 순서를 시작하지 않는다. 한 순서는 시간 상한(2초) 안에서 끝난다.
+   */
+  public Warmed warmUp(CharacterResult snapshot, long deadlineNanos) {
+    int runs = 0;
+    Path last = null;
+    for (var requested : WARMUP_PICKS) {
+      if (System.nanoTime() - deadlineNanos > 0) return warmed(runs, last, true);
+      if (!specUp.enabled() || specUpBlocked(snapshot)) break;
+      var resolved = resolveKraken(snapshot, requested);
+      var profile = snapshot.details().profile();
+      var before =
+          profile.combatPower() == null
+              ? null
+              : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
+      last =
+          computePath(
+              snapshot,
+              before,
+              resolved.pick(),
+              30,
+              gemPrices(),
+              SpecUpService.withFree(materials.cached(), java.util.Set.of()),
+              specUp.polishSteps(snapshot),
+              resolved.context(),
+              resolved.unavailable());
+      runs++;
+    }
+    return warmed(runs, last, false);
+  }
+
+  private static Warmed warmed(int runs, Path last, boolean deadlineReached) {
+    return new Warmed(
+        runs,
+        last == null ? 0 : last.steps().size(),
+        last == null ? null : last.stopReasonCode(),
+        deadlineReached);
+  }
+
   private KrakenPick resolveKraken(CharacterResult snapshot, Pick requested) {
     if (requested != Pick.KRAKEN) return new KrakenPick(requested, null, null);
     if (!specUp.supportOrderEnabled()) return new KrakenPick(Pick.EFFICIENCY, null, "DISABLED");

@@ -131,14 +131,13 @@ public final class CritSpeedCalculation {
   /** text는 근거 문구(공식 원문 또는 가정 설명)다. */
   public record Source(
       Kind kind, Category category, Axis axis, String name, BigDecimal value, String text) {
-    /** 직업 상태 가정(정답표의 피냄새 같은 상태 노드와 직업 버프)인가. 요청 classState로 끄고 켠다. */
+    /**
+     * 사용자 자신의 상태 가정(직업 상태·직업 버프·자기 상황 토글)인가. 스킬별 기본에 넣는다. 표 CritEffectTable.OWN_STATE_LABELS로
+     * 정한다(이름 문구로 정하지 않음). 분류 한정 노드 토글(디스트로이어 해방 스킬 노드 등)은 아니다(코드 리뷰 #979 P2 재실행). 요청 classState로 끄고
+     * 켠다.
+     */
     boolean classState() {
-      return kind == Kind.ASSUMED
-          && name != null
-          // 분류 한정 노드 토글(디스트로이어 해방 스킬 노드 등)은 이름에 ' 가정('이 있어도 모든 스킬 기본에 넣지 않는다(코드 리뷰 #979 P2 재실행).
-          && !CritEffectTable.categoryLimitedToggleSource(name)
-          && (name.contains(" 가정(")
-              || CritEffectTable.CLASS_BUFFS.stream().anyMatch(buff -> buff.label().equals(name)));
+      return kind == Kind.ASSUMED && CritEffectTable.ownStateSource(name);
     }
   }
 
@@ -331,7 +330,7 @@ public final class CritSpeedCalculation {
       BigDecimal skillLimited,
       // 소속 스킬을 공식 자료로 가릴 수 없어 어느 스킬에도 넣지 않은 분류 치명타 피해(조건 칸에 이유).
       List<SkillTripod> skillUnconfirmed,
-      // 켠 가정 가운데 스킬별 치명타 피해에 넣지 않은 것(직업 상태·분류 한정 토글이 아닌 가정)을 알리는 문장. 없으면 null(계산 검증 12-01).
+      // 켠 가정 가운데 스킬별 치명타 피해에 넣지 않은 바깥 가정(자기 상태·분류 한정 토글이 아닌 가정)을 알리는 문장. 없으면 null(계산 검증 12-01).
       String skillExcludedNote) {}
 
   public record SpeedAxis(
@@ -395,7 +394,8 @@ public final class CritSpeedCalculation {
       BigDecimal damageTripod,
       List<SkillTripod> damageTripods,
       List<SkillTripod> damageConditional,
-      // 스킬별 기본 치명타 피해: 200 + 관측 + 직업 상태 가정. damage = damageBase + damageTripod(null이면 0) +
+      // 스킬별 기본 치명타 피해: 200 + 관측 + 켠 자기 상태 가정(OWN_STATE_LABELS). damage = damageBase +
+      // damageTripod(null이면 0) +
       // damageNodes 합.
       BigDecimal damageBase) {}
 

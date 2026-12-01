@@ -187,7 +187,8 @@ class SpecUpArkGridCoreRowsIntegrationTest {
     when(gemPrices.cachedPrices()).thenReturn(prices);
     // 저장한 원문은 아크 그리드 툴팁(코어 공급 의지력·젬 포인트·의지력)이 빠져 있어, 젬 교체 순위 시험과 같은 G1 기준 사례의 아크 그리드로 바꾼다
     // (혼돈의 해 코어 : 현란한 공격, 고대 17P, 공급 의지력 17, 젬 필요 의지력 3+4+3+7).
-    searchWithGrid("l01", "블레이드", gemSwapGrid());
+    var details = searchWithGrid("l01", "블레이드", gemSwapGrid());
+    var snapshot = new com.loakraken.character.application.CharacterResult(details, at);
     var candidates = guide("EFFICIENCY").path("candidates");
     var priced = new ArrayList<JsonNode>();
     int lastPricedCore = -1;
@@ -205,6 +206,9 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       } else {
         assertThat(cost.path("code").asText()).isEqualTo("CORE_COST_UNCONFIRMED");
         assertThat(cost.has("pheonCount")).isFalse();
+        // 비용을 매기지 못한 코어 줄은 코어 포인트만 바꾼 Δ라 시뮬레이터 변경(적용해 보기)을 그대로 준다.
+        assertThat(candidate.at("/change/kind").asText()).isEqualTo("ARK_GRID_CORE");
+        assertThat(candidate.at("/change/slotIndex").isInt()).isTrue();
         firstUnpricedCore = Math.min(firstUnpricedCore, i);
       }
     }
@@ -217,9 +221,93 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       assertThat(row.at("/cost/basis").asText())
           .isEqualTo(com.loakraken.specup.domain.SpecUpCost.CORE_GEM_SWAP_BASIS);
       assertThat(row.at("/cost/priceObservedAt").asText()).isEqualTo(at.toString());
-      // 비용은 보이되 효율 순위에는 넣지 않는다(바꾸는 젬의 효과 변화가 Δ에 없음, PM 총괄 12-01 (b)).
-      assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isTrue();
-      assertThat(row.path("krakenScorePer100kGold").isNull()).as(id2).isTrue();
+      // 계획 (a) 1단계: 전투력은 가정한 교체의 기대 변화(바꾸는 젬의 옵션이 빠지는 것까지), 그 교체는 골드당 기대 이득이 가장 큰 것.
+      var matcher = ID.matcher(id2);
+      assertThat(matcher.matches()).isTrue();
+      int slot = Integer.parseInt(matcher.group(1));
+      int target = Integer.parseInt(matcher.group(2));
+      Reference best = null;
+      for (int gem = 0; gem < 4; gem++)
+        for (var type : List.of("침식", "왜곡", "붕괴"))
+          for (var grade : List.of("HERO", "RARE")) {
+            var ref =
+                reference(
+                    snapshot,
+                    slot,
+                    gem,
+                    type,
+                    grade,
+                    "HERO".equals(grade) ? 300_000 : 40_000,
+                    target);
+            if (ref == null) continue;
+            boolean better;
+            if (best == null) better = true;
+            else if ((ref.gain() > 0) != (best.gain() > 0)) better = ref.gain() > 0;
+            else if (ref.gain() > 0) better = ref.gain() / ref.gold() > best.gain() / best.gold();
+            else better = ref.gain() > best.gain();
+            if (better) best = ref;
+          }
+      assertThat(best).as(id2).isNotNull();
+      var swap = row.path("coreGemSwap");
+      assertThat(swap.path("gemIndex").asInt()).as(id2).isEqualTo(best.gemIndex());
+      assertThat(swap.path("type").asText()).as(id2).isEqualTo(best.type());
+      assertThat(swap.path("grade").asText()).as(id2).isEqualTo(best.grade());
+      // 화면 문장: 번호는 1부터, 게임의 등급·종류 이름(PM 총괄 12-01).
+      assertThat(swap.path("label").asText())
+          .as(id2)
+          .isEqualTo(
+              (best.gemIndex() + 1)
+                  + "번 젬을 "
+                  + ("HERO".equals(best.grade()) ? "영웅" : "희귀")
+                  + " "
+                  + best.type()
+                  + " 젬으로 바꿀 때");
+      // Δ는 새 젬의 모든 끝에 대한 기대값이라 시뮬레이터 한 변경으로 같은 값을 낼 수 없다: 변경을 주지 않는다(적용해 보기 없음, PM 총괄 (b)).
+      assertThat(row.path("change").isNull() || row.path("change").isMissingNode())
+          .as(id2)
+          .isTrue();
+      assertThat(row.at("/cost/amount").asLong()).as(id2).isEqualTo(Math.round(best.gold()));
+      assertThat(row.path("deltaPercent").decimalValue())
+          .as(id2)
+          .isEqualByComparingTo(
+              BigDecimal.valueOf(best.gain()).setScale(3, java.math.RoundingMode.HALF_UP));
+      var delta = row.path("deltaCombatPower").decimalValue();
+      assertThat(delta.signum()).as(id2).isEqualTo((int) Math.signum(best.gain()));
+      // Δ > 0이면 1만 골드당 효율(순위에 듦), Δ ≤ 0이면 효율 없음.
+      if (delta.signum() > 0)
+        assertThat(row.path("combatPowerPer10kGold").decimalValue())
+            .as(id2)
+            .isEqualByComparingTo(
+                delta
+                    .multiply(BigDecimal.valueOf(10_000))
+                    .divide(
+                        BigDecimal.valueOf(row.at("/cost/amount").asLong()),
+                        2,
+                        java.math.RoundingMode.HALF_UP));
+      else assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isTrue();
+      // Δ크라켄 점수는 단계 2라 비우고 이유를 준다.
+      assertThat(row.path("deltaKrakenScore").isNull()).as(id2).isTrue();
+      assertThat(row.path("krakenScoreReasonCode").asText())
+          .as(id2)
+          .isEqualTo("KRAKEN_SCORE_CORE_GEM_SWAP_PENDING");
+    }
+    // 코어 젬 교체가 아닌 줄에는 coreGemSwap이 없다(응답 글이 예전과 같음).
+    for (var candidate : candidates)
+      if (!"CORE_GEM_SWAP_EXPECTED".equals(candidate.at("/cost/code").asText()))
+        assertThat(candidate.has("coreGemSwap")).as(candidate.path("id").asText()).isFalse();
+    // EFFICIENCY 순서: 효율이 있는 줄은 내림차순, 효율이 없는 OK 줄(Δ ≤ 0 코어 교체 포함)은 그 뒤.
+    BigDecimal previous = null;
+    boolean seenNoEfficiency = false;
+    for (var candidate : candidates) {
+      if (!"OK".equals(candidate.path("status").asText())) continue;
+      var efficiency = candidate.path("combatPowerPer10kGold");
+      if (efficiency.isNull() || efficiency.isMissingNode()) {
+        seenNoEfficiency = true;
+        continue;
+      }
+      assertThat(seenNoEfficiency).as(candidate.path("id").asText()).isFalse();
+      if (previous != null) assertThat(efficiency.decimalValue()).isLessThanOrEqualTo(previous);
+      previous = efficiency.decimalValue();
     }
     // KRAKEN 정렬에서도 코어 젬 교체 비용 줄은 10만 골드당 순위가 없다.
     for (var candidate : guide("KRAKEN").path("candidates"))
@@ -276,7 +364,7 @@ class SpecUpArkGridCoreRowsIntegrationTest {
   }
 
   /** search와 같고 아크 그리드만 grid로 바꾼다(젬 교체 순위 시험과 같은 방법). */
-  private void searchWithGrid(
+  private com.loakraken.character.domain.CharacterDetails searchWithGrid(
       String id, String className, com.loakraken.character.domain.CharacterLoadout.ArkGrid grid)
       throws Exception {
     var raw =
@@ -313,7 +401,58 @@ class SpecUpArkGridCoreRowsIntegrationTest {
         .thenReturn(new FetchedCharacter(details, "{}", "[]", KrakenScoreInputMapper.from(raw)));
     assertThat(get("/api/v1/characters/search?characterName=" + encode(NAME)).statusCode())
         .isEqualTo(200);
+    return details;
   }
+
+  /** 시험이 따로 구하는 한 교체의 기대 비용·기대 변화율(같은 표, T는 성공 확률이 가장 큰 것). 성공할 수 없으면 null. */
+  private record Reference(double gold, double gain, int gemIndex, String type, String grade) {}
+
+  private Reference reference(
+      com.loakraken.character.application.CharacterResult snapshot,
+      int slot,
+      int gemIndex,
+      String type,
+      String grade,
+      long price,
+      int target) {
+    var evaluator = simulator.gemSwapEvaluator(snapshot, slot, gemIndex, type);
+    if (evaluator == null || evaluator.reason() != null) return null;
+    var options = evaluator.options();
+    double bestP = 0;
+    Reference best = null;
+    for (var table : tables.all(grade, false)) {
+      double p = 0;
+      double sum = 0;
+      for (int w = 1; w <= 5; w++)
+        for (int pt = 1; pt <= 5; pt++) {
+          var after = evaluator.corePointAfter(w, pt);
+          if (!evaluator.willFits(w) || after == null || after < target) continue;
+          for (int e1 = 1; e1 <= 5; e1++)
+            for (int e2 = 1; e2 <= 5; e2++) {
+              int t = processing.index(new int[] {w, pt, e1, e2});
+              double weight = table.terminal()[t] / processing.permutations(t);
+              double pairs = 0;
+              for (var a : options)
+                for (var b : options)
+                  if (!a.equals(b)) pairs += (evaluator.ratio(w, pt, a, e1, b, e2) - 1) * 100;
+              p += weight;
+              sum += weight * pairs / 12;
+            }
+        }
+      if (p > bestP + 1e-15) {
+        bestP = p;
+        best = new Reference((price + table.expectedGold()) / p, sum / p, gemIndex, type, grade);
+      }
+    }
+    return best;
+  }
+
+  @Autowired com.loakraken.character.application.CombatPowerSimulationService simulator;
+  private final com.loakraken.character.domain.ArkGridGemTables tables =
+      com.loakraken.character.domain.ArkGridGemTables.load();
+  private final com.loakraken.character.domain.ArkGridGemProcessing processing =
+      new com.loakraken.character.domain.ArkGridGemProcessing(
+          com.loakraken.character.domain.ArkGridGemProcessing.rules());
 
   /** 젬 교체 순위 시험(GemRankingIntegrationTest)의 G1 기준 사례 아크 그리드. */
   private static com.loakraken.character.domain.CharacterLoadout.ArkGrid gemSwapGrid() {

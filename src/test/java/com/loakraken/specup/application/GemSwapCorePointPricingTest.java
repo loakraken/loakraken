@@ -38,19 +38,69 @@ class GemSwapCorePointPricingTest {
   private final ArkGridGemProcessing processing =
       new ArkGridGemProcessing(ArkGridGemProcessing.rules());
 
-  /** 바꾼 뒤 코어 포인트 = base + 새 젬 포인트(1~5), 의지력 효율 minWill 이상이면 맞음. */
+  private static final List<String> OPTIONS = List.of("공격력", "추가 피해", "보스 피해", "낙인력");
+
+  /** 바꾼 뒤 코어 포인트 = base + 새 젬 포인트(1~5), 의지력 효율 minWill 이상이면 맞음. 전투력 비율은 1(변화 없음). */
   private static CombatPowerSimulationService.GemSwapEvaluator evaluator(int base, int minWill) {
+    return evaluator(base, minWill, 0, 0);
+  }
+
+  /**
+   * 전투력 비율 = (1 + coreStep × 새 포인트) × (1 + gemStep × (두 효과 레벨 합) − gemLoss). 옛 젬의 옵션이 빠지는 것은
+   * gemLoss로 흉내 낸다.
+   */
+  private static CombatPowerSimulationService.GemSwapEvaluator evaluator(
+      int base, int minWill, double gemStep, double gemLoss) {
+    var core = new double[6];
+    for (int p = 1; p <= 5; p++) core[p] = 1 + 0.002 * p;
+    var gems = new java.util.HashMap<String, double[][]>();
+    for (int i = 0; i < OPTIONS.size(); i++)
+      for (int j = i + 1; j < OPTIONS.size(); j++) {
+        var table = new double[6][6];
+        for (int a = 1; a <= 5; a++)
+          for (int b = 1; b <= 5; b++) table[a][b] = 1 + gemStep * (a + b) - gemLoss;
+        gems.put(
+            CombatPowerSimulationService.GemSwapEvaluator.pairKey(OPTIONS.get(i), OPTIONS.get(j)),
+            table);
+      }
     return new CombatPowerSimulationService.GemSwapEvaluator(
         0,
         0,
         "안정",
-        List.of("공격력", "추가 피해", "보스 피해", "낙인력"),
+        OPTIONS,
         minWill,
         new int[6],
-        List.of(),
-        List.of(),
+        List.of(core),
+        List.of(java.util.Map.copyOf(gems)),
         new int[] {base},
         null);
+  }
+
+  /** 시험이 따로 구하는 조건부 기대 변화율: 같은 표, 성공한 끝(새 포인트 ≥ need)에서 T는 성공 확률이 가장 큰 것. */
+  private double expectedGain(
+      String grade, int need, CombatPowerSimulationService.GemSwapEvaluator evaluator) {
+    double bestP = 0;
+    double gain = Double.NaN;
+    for (var table : tables.all(grade, false)) {
+      double p = 0;
+      double sum = 0;
+      for (int w = 1; w <= 5; w++)
+        for (int pt = need; pt <= 5; pt++)
+          for (int e1 = 1; e1 <= 5; e1++)
+            for (int e2 = 1; e2 <= 5; e2++) {
+              int t = processing.index(new int[] {w, pt, e1, e2});
+              double weight = table.terminal()[t] / processing.permutations(t);
+              // 이름 쌍 12가지를 고르게: 이 시험의 표는 이름과 상관없어 한 쌍과 같다.
+              double ratio = evaluator.ratio(w, pt, OPTIONS.get(0), e1, OPTIONS.get(1), e2);
+              p += weight;
+              sum += weight * (ratio - 1) * 100;
+            }
+      if (p > bestP + 1e-15) {
+        bestP = p;
+        gain = sum / p;
+      }
+    }
+    return gain;
   }
 
   private static final CharacterLoadout.GridSlot CORE =
@@ -105,9 +155,9 @@ class GemSwapCorePointPricingTest {
     when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString()))
         .thenReturn(evaluator(10, 1));
     // 희귀가 훨씬 비싸면 영웅만 고른다.
-    var costs = pricing(prices(100_000, 100_000_000)).costs(dealer(), CORE, List.of(14, 15));
+    var costs = pricing(prices(100_000, 100_000_000)).swaps(dealer(), CORE, List.of(14, 15));
     assertThat(costs).containsOnlyKeys(14, 15);
-    var c14 = costs.get(14);
+    var c14 = costs.get(14).cost();
     assertThat(c14.code()).isEqualTo("CORE_GEM_SWAP_EXPECTED");
     assertThat(c14.status()).isEqualTo("OK");
     assertThat(c14.basis())
@@ -125,7 +175,7 @@ class GemSwapCorePointPricingTest {
         .isEqualByComparingTo(
             BigDecimal.valueOf(gems14 * 12).setScale(2, java.math.RoundingMode.HALF_UP));
     // 15는 포인트 5가 필요해 더 비싸다.
-    assertThat(costs.get(15).exact()).isGreaterThan(c14.exact());
+    assertThat(costs.get(15).cost().exact()).isGreaterThan(c14.exact());
   }
 
   @Test
@@ -133,28 +183,130 @@ class GemSwapCorePointPricingTest {
     when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString()))
         .thenReturn(evaluator(10, 1));
     // 17 = 10 + 7: 새 젬 포인트는 5까지라 닿을 수 없다.
-    assertThat(pricing(prices(100_000, 50_000)).costs(dealer(), CORE, List.of(17))).isEmpty();
+    assertThat(pricing(prices(100_000, 50_000)).swaps(dealer(), CORE, List.of(17))).isEmpty();
     // 시세가 없다.
-    assertThat(pricing(List.of()).costs(dealer(), CORE, List.of(14))).isEmpty();
+    assertThat(pricing(List.of()).swaps(dealer(), CORE, List.of(14))).isEmpty();
     // 서포터는 젬 순위처럼 매기지 않는다(비용 미확정 그대로).
-    assertThat(pricing(prices(100_000, 50_000)).costs(character("l07", "바드"), CORE, List.of(14)))
+    assertThat(pricing(prices(100_000, 50_000)).swaps(character("l07", "바드"), CORE, List.of(14)))
         .isEmpty();
     // 의지력 효율 6 이상이어야 맞음 → 어느 끝도 맞지 않는다.
     when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString()))
         .thenReturn(evaluator(10, 6));
-    assertThat(pricing(prices(100_000, 50_000)).costs(dealer(), CORE, List.of(14))).isEmpty();
+    assertThat(pricing(prices(100_000, 50_000)).swaps(dealer(), CORE, List.of(14))).isEmpty();
   }
 
   @Test
   void 등급_가운데_더_싼_쪽을_고른다() throws Exception {
     when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString()))
         .thenReturn(evaluator(10, 1));
-    var heroCheap = pricing(prices(1_000, 100_000_000)).costs(dealer(), CORE, List.of(14)).get(14);
-    var rareCheap = pricing(prices(100_000_000, 1_000)).costs(dealer(), CORE, List.of(14)).get(14);
+    var heroCheap =
+        pricing(prices(1_000, 100_000_000)).swaps(dealer(), CORE, List.of(14)).get(14).cost();
+    var rareCheap =
+        pricing(prices(100_000_000, 1_000)).swaps(dealer(), CORE, List.of(14)).get(14).cost();
     assertThat(heroCheap.exact())
         .isCloseTo(expectedGold("HERO", 4, 1_000), org.assertj.core.data.Offset.offset(1e-6));
     assertThat(rareCheap.exact())
         .isCloseTo(expectedGold("RARE", 4, 1_000), org.assertj.core.data.Offset.offset(1e-6));
+  }
+
+  /** 계획 (a) 1단계: 기대 변화율은 같은 표·같은 T에서 시험이 따로 센 조건부 기대값과 같고, 가정한 교체(젬 번호·종류·등급)를 준다. */
+  @Test
+  void 기대_변화율은_성공한_끝의_조건부_기대값이고_가정한_교체를_준다() throws Exception {
+    var evaluator = evaluator(10, 1, 0.003, 0);
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString())).thenReturn(evaluator);
+
+    var swap = pricing(prices(100_000, 100_000_000)).swaps(dealer(), CORE, List.of(14)).get(14);
+
+    assertThat(swap.expectedGainPct())
+        .isCloseTo(expectedGain("HERO", 4, evaluator), org.assertj.core.data.Offset.offset(1e-9))
+        .isPositive();
+    assertThat(swap.gemIndex()).isZero();
+    assertThat(swap.grade()).isEqualTo("HERO");
+    assertThat(GemRankingService.ORDER_TYPES).contains(swap.type());
+  }
+
+  /** 빠른 평균(meanGainPct)은 이름 순서가 다른 쌍까지 ratio()를 12번 부른 평균과 같다(표가 비대칭일 때). */
+  @Test
+  void 빠른_평균은_순서_있는_이름_쌍_12가지_ratio_평균과_같다() {
+    var core = new double[6];
+    for (int p = 1; p <= 5; p++) core[p] = 1 + 0.002 * p;
+    var gems = new java.util.HashMap<String, double[][]>();
+    int k = 0;
+    for (int i = 0; i < OPTIONS.size(); i++)
+      for (int j = i + 1; j < OPTIONS.size(); j++) {
+        var table = new double[6][6];
+        for (int a = 1; a <= 5; a++)
+          for (int b = 1; b <= 5; b++) table[a][b] = 1 + 0.003 * a + 0.001 * b + 0.0005 * k;
+        gems.put(
+            CombatPowerSimulationService.GemSwapEvaluator.pairKey(OPTIONS.get(i), OPTIONS.get(j)),
+            table);
+        k++;
+      }
+    var evaluator =
+        new CombatPowerSimulationService.GemSwapEvaluator(
+            0,
+            0,
+            "안정",
+            OPTIONS,
+            1,
+            new int[6],
+            List.of(core),
+            List.of(java.util.Map.copyOf(gems)),
+            new int[] {10},
+            null);
+    for (int e1 = 1; e1 <= 5; e1++)
+      for (int e2 = 1; e2 <= 5; e2++) {
+        double sum = 0;
+        for (var a : OPTIONS)
+          for (var b : OPTIONS)
+            if (!a.equals(b)) sum += (evaluator.ratio(3, 4, a, e1, b, e2) - 1) * 100;
+        assertThat(evaluator.meanGainPct(3, 4, e1, e2))
+            .isCloseTo(sum / 12, org.assertj.core.data.Offset.offset(1e-12));
+      }
+  }
+
+  /** PM 총괄 12-01 (1): 젬·종류·등급 가운데 골드당 기대 이득이 가장 큰 교체(가장 싼 교체가 아님). */
+  @Test
+  void 골드당_기대_이득이_가장_큰_교체를_고른다() throws Exception {
+    // 안정: 거의 이득 없음(싸다), 견고: 이득이 크다(조금 비싸다).
+    when(simulator.gemSwapEvaluator(
+            any(), anyInt(), anyInt(), org.mockito.ArgumentMatchers.eq("안정")))
+        .thenReturn(evaluator(10, 1, 0.0001, 0));
+    when(simulator.gemSwapEvaluator(
+            any(), anyInt(), anyInt(), org.mockito.ArgumentMatchers.eq("견고")))
+        .thenReturn(evaluator(10, 1, 0.01, 0));
+    var list = new ArrayList<ArkGridGemPriceService.Price>();
+    list.add(new ArkGridGemPriceService.Price(1, "안정", "영웅", 100_000, AT));
+    list.add(new ArkGridGemPriceService.Price(2, "견고", "영웅", 120_000, AT));
+
+    var swap = pricing(list).swaps(dealer(), CORE, List.of(14)).get(14);
+
+    assertThat(swap.type()).isEqualTo("견고");
+    // 가장 싼 교체(안정)보다 비싸다.
+    var cheapest = pricing(list.subList(0, 1)).swaps(dealer(), CORE, List.of(14)).get(14);
+    assertThat(swap.cost().exact()).isGreaterThan(cheapest.cost().exact());
+    assertThat(swap.expectedGainPct() / swap.cost().exact())
+        .isGreaterThan(cheapest.expectedGainPct() / cheapest.cost().exact());
+  }
+
+  /** 바꾸는 젬의 옵션이 빠져 모든 교체가 손해면 덜 잃는 교체를 그 값(음수) 그대로 준다(PM 총괄 12-01). */
+  @Test
+  void 모든_교체가_손해면_덜_잃는_교체를_음수_그대로_준다() throws Exception {
+    when(simulator.gemSwapEvaluator(
+            any(), anyInt(), anyInt(), org.mockito.ArgumentMatchers.eq("안정")))
+        .thenReturn(evaluator(10, 1, 0.001, 0.08));
+    when(simulator.gemSwapEvaluator(
+            any(), anyInt(), anyInt(), org.mockito.ArgumentMatchers.eq("견고")))
+        .thenReturn(evaluator(10, 1, 0.001, 0.03));
+    var list = new ArrayList<ArkGridGemPriceService.Price>();
+    list.add(new ArkGridGemPriceService.Price(1, "안정", "영웅", 1_000, AT));
+    list.add(new ArkGridGemPriceService.Price(2, "견고", "영웅", 500_000, AT));
+
+    var swap = pricing(list).swaps(dealer(), CORE, List.of(14)).get(14);
+
+    assertThat(swap.expectedGainPct()).isNegative();
+    // 싼 안정이 아니라 덜 잃는 견고.
+    assertThat(swap.type()).isEqualTo("견고");
   }
 
   private double bestTableGold(String grade, int need) {

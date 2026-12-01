@@ -2335,13 +2335,32 @@ public class CombatPowerSimulationService {
       return gems * coreRatios.get(state)[point];
     }
 
+    /**
+     * 의지력 효율 w·포인트 p·두 효과 레벨(e1, e2)에서, 두 효과 옵션 이름을 그 종류의 네 옵션 가운데 순서 있는 쌍 12가지로 고르게 둔 바꾼 뒤 전투력
+     * 변화율(%)의 평균. {@link #ratio}를 12번 부른 평균과 같다(이름 쌍 글을 만들지 않고 표를 바로 읽음, 스펙업 코어 줄 기대 변화율). 하나라도 셀 수
+     * 없으면 NaN.
+     */
+    public double meanGainPct(int willEfficiency, int point, int e1, int e2) {
+      if (reason != null) return Double.NaN;
+      int state = stateOfWill[willEfficiency];
+      var tables = gemsRatios.get(state);
+      int pairs = options.size() * (options.size() - 1) / 2;
+      if (tables.size() != pairs) return Double.NaN;
+      double core = coreRatios.get(state)[point];
+      double sum = 0;
+      // 이름 순으로 앞 옵션이 a인 표 t: 순서 (a, b)는 t[e1][e2], 순서 (b, a)는 t[e2][e1].
+      for (var table : tables.values())
+        sum += (table[e1][e2] * core - 1) * 100 + (table[e2][e1] * core - 1) * 100;
+      return sum / (2 * pairs);
+    }
+
     static GemSwapEvaluator blocked(
         int slotIndex, int gemIndex, String type, List<String> options, String reason) {
       return new GemSwapEvaluator(
           slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), null, reason);
     }
 
-    static String pairKey(String a, String b) {
+    public static String pairKey(String a, String b) {
       return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
     }
   }

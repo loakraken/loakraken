@@ -658,8 +658,19 @@ public class SpecUpGoalService {
   /** KRAKEN 요청을 실제 기준으로: 쓸 수 있으면 KRAKEN과 점수 문맥, 아니면 EFFICIENCY와 그 이유. */
   private record KrakenPick(Pick pick, SpecUpKrakenScore.Context context, String unavailable) {}
 
-  /** 예열 결과: 계산한 추천 순서 수, 마지막 순서의 단계 수·멈춘 이유, 마감 전에 다 돌았는지. */
-  public record Warmed(int runs, int steps, String stopReasonCode, boolean deadlineReached) {}
+  /** 예열 결과: 계산한 추천 순서 수, 마지막 순서의 단계 수·멈춘 이유, 마감 전에 다 돌았는지, 그때 캐시에 있던 보석 시세 칸 수와 재련 재료 시세가 있었는지. */
+  public record Warmed(
+      int runs,
+      int steps,
+      String stopReasonCode,
+      boolean deadlineReached,
+      int gemCells,
+      boolean refinePriced) {
+    /** 보석·재련 시세가 비어 있었다(캐시가 막 비었을 때): 보석·재련 단계를 고르지 못해 추천 순서가 짧고 덜 데워진다. */
+    public boolean pricesMissing() {
+      return gemCells == 0 || !refinePriced;
+    }
+  }
 
   /** 예열이 도는 기준 차례: 점수 엔진(KRAKEN)과 전투력 시뮬레이터(EFFICIENCY)를 모두 지나고 JIT가 붙도록 KRAKEN을 한 번 더. */
   static final List<Pick> WARMUP_PICKS = List.of(Pick.KRAKEN, Pick.EFFICIENCY, Pick.KRAKEN);
@@ -672,8 +683,15 @@ public class SpecUpGoalService {
   public Warmed warmUp(CharacterResult snapshot, long deadlineNanos) {
     int runs = 0;
     Path last = null;
+    // 시세는 한 번 읽어 세 순서가 같은 값을 쓴다(캐시에 있는 칸만, 공식 호출 없음).
+    var gems = gemPrices();
+    var materialPrices = materials.cached();
+    int gemCells = 0;
+    for (var cell : gems.values()) if (cell.cell() != null) gemCells++;
+    boolean refinePriced = materialPrices.isPresent();
     for (var requested : WARMUP_PICKS) {
-      if (System.nanoTime() - deadlineNanos > 0) return warmed(runs, last, true);
+      if (System.nanoTime() - deadlineNanos > 0)
+        return warmed(runs, last, true, gemCells, refinePriced);
       if (!specUp.enabled() || specUpBlocked(snapshot)) break;
       var resolved = resolveKraken(snapshot, requested);
       var profile = snapshot.details().profile();
@@ -687,14 +705,14 @@ public class SpecUpGoalService {
               before,
               resolved.pick(),
               30,
-              gemPrices(),
-              SpecUpService.withFree(materials.cached(), java.util.Set.of()),
+              gems,
+              SpecUpService.withFree(materialPrices, java.util.Set.of()),
               specUp.polishSteps(snapshot),
               resolved.context(),
               resolved.unavailable());
       runs++;
     }
-    return warmed(runs, last, false);
+    return warmed(runs, last, false, gemCells, refinePriced);
   }
 
   /** 시험용: path()와 같은 계산을 자리·결과 캐시·지표 없이 한 번(예열과 같은 길). 시간 상한은 그대로다. */
@@ -717,12 +735,15 @@ public class SpecUpGoalService {
         resolved.unavailable());
   }
 
-  private static Warmed warmed(int runs, Path last, boolean deadlineReached) {
+  private static Warmed warmed(
+      int runs, Path last, boolean deadlineReached, int gemCells, boolean refinePriced) {
     return new Warmed(
         runs,
         last == null ? 0 : last.steps().size(),
         last == null ? null : last.stopReasonCode(),
-        deadlineReached);
+        deadlineReached,
+        gemCells,
+        refinePriced);
   }
 
   private KrakenPick resolveKraken(CharacterResult snapshot, Pick requested) {
@@ -2029,7 +2050,9 @@ public class SpecUpGoalService {
         String label =
             empty ? "빈 칸" : gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
         String target =
-            gem.skill() == null ? "보석 " + gem.slot() + "번 · " + label : gem.skill() + " · " + label;
+            gem.skill() == null
+                ? SpecUpService.gemSlotLabel(gem.slot()) + " · " + label
+                : gem.skill() + " · " + label;
         result.add(
             new Option(
                 "GEM_LEVEL:" + gem.slot(),

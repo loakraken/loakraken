@@ -155,6 +155,18 @@ public class SpecUpKrakenScore {
   Double delta(Context context, CharacterLoadout loadout, Change change) {
     if (context == null || !context.available() || change == null || change.kind() == null)
       return null;
+    // 빈 보석 칸 줄(겁화)은 추천 순서와 같은 채우기로 잰다: 넣을 스킬을 점수로 골라 그 Δ(계산 검증 12-01 W-SO P2, 목록과 추천 순서 첫 단계가 같게).
+    // 고를 근거가 없으면(딜 지분 프리셋 '데이터 없음') null이고 줄은 KRAKEN_SCORE_EMPTY_GEM_SLOT 이유를 그대로 준다.
+    if (change.kind()
+            == com.loakraken.character.application.CombatPowerSimulationService.Kind.GEM_LEVEL
+        && change.slot() != null
+        && change.level() != null
+        && emptyGemSlot(loadout, change.slot())) {
+      var scored =
+          chainedScored(
+              context, loadout, Map.of("GEM_LEVEL:" + change.slot(), List.of(change)), Map.of());
+      return scored == null ? null : scored.score() - context.before();
+    }
     var copy = (ObjectNode) context.input().deepCopy();
     boolean applied =
         switch (change.kind()) {
@@ -450,6 +462,7 @@ public class SpecUpKrakenScore {
       Map<String, List<Fill>> memo) {
     if (fills.isEmpty()) return true;
     if (!input.path("gem").isObject()) return false;
+    if (support) return fillSupportGems(input, fills, chosen);
     var preset = KrakenScoreEngine.preset(input, tables);
     if (preset.fallback() && preset.value().isEmpty()) return false;
     var ordered = new ArrayList<>(fills);
@@ -506,6 +519,45 @@ public class SpecUpKrakenScore {
     }
     chosen.addAll(picked);
     if (key != null) memo.put(key, List.copyOf(picked));
+    return true;
+  }
+
+  /**
+   * 서포터 빈 보석 칸 채우기(계산 검증 12-01 W-SO P1, PM 총괄 (a)): 서포터 점수식에는 딜 지분 프리셋이 없고, 피해 보석은 이름이 정해진 스킬(공증
+   * A·B, 아피강 묶음)의 레벨만 읽는다. 그래서 후보는 그 직업의 공식 보석 스킬 옵션 가운데 서포터 점수식이 읽는 스킬이고, 딜러처럼 하나씩 넣어 엔진 점수가 가장 큰
+   * 것을 고른다(기본 공격력만보다 커야, 같으면 공식 옵션 순서). 레벨이 높은 칸부터. 점수식의 값이 다른 단계(쿨 보석·신속 등 가동률)에 따라 바뀌므로 고른 차례를 다시
+   * 쓰지 않는다(후보가 직업마다 두셋이라 계산 시간이 작다).
+   */
+  private boolean fillSupportGems(ObjectNode input, List<int[]> fills, List<Fill> chosen) {
+    var ordered = new ArrayList<>(fills);
+    ordered.sort(
+        (a, b) -> a[1] != b[1] ? Integer.compare(b[1], a[1]) : Integer.compare(a[0], b[0]));
+    var className = input.path("profile").path("class").asString("");
+    var options = gemSkills == null ? List.<String>of() : gemSkills.apply(className);
+    var picked = new ArrayList<Fill>();
+    for (var fill : ordered) {
+      var pct = fillPct(fill[1]);
+      if (pct == null) return false;
+      var base = (ObjectNode) input.deepCopy();
+      addGemRow(base, NO_SKILL, fill[1], pct, false);
+      double baseScore = score(base, true);
+      double bestScore = usable(baseScore) ? baseScore : Double.NEGATIVE_INFINITY;
+      String best = null;
+      for (var skill : options) {
+        if (!KrakenScoreSupport.DAMAGE_GEM_SKILLS.contains(skill)) continue;
+        if (heldDamageSkill(input, skill)) continue;
+        var trial = (ObjectNode) input.deepCopy();
+        addGemRow(trial, skill, fill[1], pct, true);
+        double value = score(trial, true);
+        if (usable(value) && value > bestScore) {
+          bestScore = value;
+          best = skill;
+        }
+      }
+      addGemRow(input, best == null ? NO_SKILL : best, fill[1], pct, best != null);
+      picked.add(new Fill(fill[0], fill[1], best));
+    }
+    chosen.addAll(picked);
     return true;
   }
 

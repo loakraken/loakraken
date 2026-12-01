@@ -54,6 +54,9 @@ class SpecUpWarmupIntegrationTest {
     assertThat(warmed.runs()).isEqualTo(3);
     assertThat(warmed.steps()).isPositive();
     assertThat(warmed.deadlineReached()).isFalse();
+    // 보석 시세 캐시가 비어 있으면 그렇게 알린다(다시 돌지 정하는 값, #1234 P3).
+    assertThat(warmed.gemCells()).isZero();
+    assertThat(warmed.pricesMissing()).isTrue();
 
     verifyNoInteractions(detailsPort);
     assertThat(specUpKeys()).isEqualTo(keysBefore);

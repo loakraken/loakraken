@@ -163,6 +163,53 @@ class SpecUpKrakenGemFillTest {
     assertThat(memo).hasSize(2);
   }
 
+  /**
+   * 서포터(계산 검증 12-01 W-SO P1): 딜 지분 프리셋이 없어도 서포터 점수식이 읽는 스킬(공증 A·B, 아피강 묶음)을 넣어 보고 점수로 고른다. 도화가 서포터
+   * 표본(g04)에서 공증 B(묵법 : 해우물) 9레벨 피해 보석을 빼고 9레벨로 채우면 해우물을 고르고 점수가 원래와 같다.
+   */
+  @Test
+  void 서포터는_점수식이_읽는_스킬에_넣어_보고_고른다() throws IOException {
+    var original = input("g04.json");
+    assertThat(original.at("/profile/supportCheck").asBoolean(false)).isTrue();
+    double before = com.loakraken.character.domain.KrakenScoreSupport.score(original, TABLES);
+
+    var input = (ObjectNode) original.deepCopy();
+    var rows = (tools.jackson.databind.node.ArrayNode) input.at("/gem/gems");
+    int removed = -1;
+    for (int i = 0; i < rows.size(); i++)
+      if ("묵법 : 해우물".equals(rows.get(i).path("skill").asString())
+          && "damage".equals(rows.get(i).path("type").asString())) removed = i;
+    assertThat(removed).isNotNegative();
+    assertThat(rows.get(removed).path("level").asInt()).isEqualTo(9);
+    rows.remove(removed);
+    double without = com.loakraken.character.domain.KrakenScoreSupport.score(input, TABLES);
+    assertThat(without).isLessThan(before);
+
+    var chosen = new ArrayList<SpecUpKrakenScore.Fill>();
+    assertThat(score.fillGems(input, List.of(new int[] {2, 9}), chosen, true)).isTrue();
+    assertThat(chosen)
+        .singleElement()
+        .satisfies(fill -> assertThat(fill.skill()).isEqualTo("묵법 : 해우물"));
+    assertThat(com.loakraken.character.domain.KrakenScoreSupport.score(input, TABLES))
+        .isCloseTo(before, org.assertj.core.data.Offset.offset(1e-6));
+
+    // 서포터 점수식이 읽지 않는 스킬만 남으면 기본 공격력만이다.
+    var plain = new SpecUpKrakenScore(TABLES, null, true);
+    plain.gemSkills(className -> List.of("필법 : 콩콩이", "묵법 : 난치기"));
+    var none = new ArrayList<SpecUpKrakenScore.Fill>();
+    var other = (ObjectNode) original.deepCopy();
+    ((tools.jackson.databind.node.ArrayNode) other.at("/gem/gems")).remove(removed);
+    assertThat(plain.fillGems(other, List.of(new int[] {2, 9}), none, true)).isTrue();
+    assertThat(none).singleElement().satisfies(fill -> assertThat(fill.skill()).isNull());
+  }
+
+  /** 보석 칸 화면 이름은 1부터(칸 0 → 1번, 칸 10 → 11번, 프론트2 12-01). */
+  @Test
+  void 보석_칸_이름은_1부터_센다() {
+    assertThat(SpecUpService.gemSlotLabel(0)).isEqualTo("보석 1번");
+    assertThat(SpecUpService.gemSlotLabel(10)).isEqualTo("보석 11번");
+  }
+
   private static ObjectNode row(String skill, boolean valid) {
     var row = MAPPER.createObjectNode();
     row.put("level", 6);

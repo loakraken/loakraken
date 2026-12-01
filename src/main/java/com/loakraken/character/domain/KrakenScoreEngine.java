@@ -582,9 +582,12 @@ public final class KrakenScoreEngine {
     // 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
     {
       var corePoints = new java.util.HashMap<String, Double>();
-      for (var core : cores)
-        corePoints.merge(
-            coreName(core.path("name").asString("")), core.path("point").asDouble(), Math::max);
+      // NaN 포인트는 어떤 최소와도 맞지 않으므로(원본 비교가 false) 다른 같은 이름 코어의 포인트를 가리지 않게 뺀다.
+      for (var core : cores) {
+        double point = core.path("point").asDouble();
+        if (Double.isNaN(point)) continue;
+        corePoints.merge(coreName(core.path("name").asString("")), point, Math::max);
+      }
       var gemKeys = new java.util.HashSet<GemWant>();
       for (var gem : gems) {
         var skill = gem.path("skill").asString(null);

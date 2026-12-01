@@ -52,6 +52,12 @@ class KrakenScorePresetEquivalenceTest {
         var core = (ObjectNode) lower.path("arkGrid").path("core").get(i);
         core.put("point", core.path("point").asDouble() - 1);
         compared += compare(name + " core" + i + "-1", lower);
+        // 같은 이름 코어가 하나 더 있고 그 포인트가 NaN이어도 원래 코어로 맞는다.
+        var twin = (ObjectNode) input.deepCopy();
+        var twins = (ArrayNode) twin.path("arkGrid").path("core");
+        twins.add(twins.get(i).deepCopy());
+        ((ObjectNode) twins.get(twins.size() - 1)).put("point", Double.NaN);
+        compared += compare(name + " core" + i + " NaN twin", twin);
       }
     }
     assertThat(compared).isGreaterThan(100);

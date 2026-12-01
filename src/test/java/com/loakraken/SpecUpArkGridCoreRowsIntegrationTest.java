@@ -394,13 +394,11 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       int tail = 0;
       for (int i = 0; i < full.path("candidates").size(); i++) {
         var candidate = full.path("candidates").get(i);
-        // EFFICIENCY: 1만 골드당. KRAKEN: 10만 골드당이나 Δk > 0(정렬 묶음 ①·②).
+        // 순위 = 골드당 값이 있는 줄. EFFICIENCY: 1만 골드당. KRAKEN: 10만 골드당(묶음 ①).
         boolean key =
-            "KRAKEN".equals(sort)
-                ? !candidate.path("krakenScorePer100kGold").isNull()
-                    || (candidate.path("deltaKrakenScore").isNumber()
-                        && candidate.path("deltaKrakenScore").decimalValue().signum() > 0)
-                : !candidate.path("combatPowerPer10kGold").isNull();
+            !candidate
+                .path("KRAKEN".equals(sort) ? "krakenScorePer100kGold" : "combatPowerPer10kGold")
+                .isNull();
         if (i < total) assertThat(key).as(sort + " " + candidate.path("id").asText()).isTrue();
         else if ("OK".equals(candidate.path("status").asText())) {
           tail++;
@@ -408,14 +406,13 @@ class SpecUpArkGridCoreRowsIntegrationTest {
           assertThat(cutIds).as(sort).contains(candidate.path("id").asText());
         }
       }
-      if ("EFFICIENCY".equals(sort)) {
-        // 비용 모름 코어 줄(효율 없음)은 모두 꼬리에 있어 limit 5에서도 빠지지 않는다.
-        assertThat(tail).isPositive();
-        long fullCore = fullIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).count();
-        long cutCore = cutIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).count();
-        assertThat(fullCore).isPositive();
-        assertThat(cutCore).isEqualTo(fullCore);
-      }
+      // 비용 모름 코어 줄(골드당 값 없음)은 두 정렬 모두 꼬리에 있어 limit 5에서도 빠지지 않고, 순서도 limit 200과 같다(KRAKEN은 Δk > 0인
+      // 줄이 먼저).
+      assertThat(tail).as(sort).isPositive();
+      var fullCore = fullIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).toList();
+      var cutCore = cutIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).toList();
+      assertThat(fullCore).as(sort).isNotEmpty();
+      assertThat(cutCore).as(sort).isEqualTo(fullCore);
     }
   }
 

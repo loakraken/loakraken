@@ -1377,15 +1377,15 @@ public class SpecUpService {
   }
 
   /**
-   * 이 정렬에서 순위를 매길 키가 있는가(F1, PM 총괄 12-02). 키가 있는 줄은 {@link #order}에서 키가 없는 줄보다 늘 앞이다. EFFICIENCY:
-   * 1만 골드당 전투력. KRAKEN: 묶음 ①·②(10만 골드당, 또는 Δ크라켄 점수 > 0). 묶음 ③(Δ가 0 이하이거나 없음)은 Δ 순이 효율보다 먼저라 효율만으로는
-   * 앞부분이 되지 않으므로 키가 없다. DELTA: 늘 있음(OK 줄은 Δ가 있다).
+   * 이 정렬에서 순위를 매길 키가 있는가(F1, PM 총괄 12-02). 순위 = 골드당 값이 있는 줄(두 정렬 모두). 키가 있는 줄은 {@link #order}에서 키가
+   * 없는 줄보다 늘 앞이다. EFFICIENCY: 1만 골드당 전투력. KRAKEN: 묶음 ①(10만 골드당)만. 묶음 ②(Δ > 0, 골드당 없음)·③은 꼬리에 같은 순서로
+   * 붙는다. DELTA: 늘 있음(OK 줄은 Δ가 있다).
    */
   static boolean hasRankKey(Sort sort, Candidate candidate) {
     return switch (sort) {
       case DELTA -> true;
       case EFFICIENCY -> candidate.combatPowerPer10kGold() != null;
-      case KRAKEN -> krakenGroup(candidate) < 2;
+      case KRAKEN -> krakenGroup(candidate) == 0;
     };
   }
 

@@ -613,7 +613,7 @@ public class SpecUpController {
       int limit,
       @Schema(
               description =
-                  "limit으로 자르기 전 순위 후보 수(정렬 키가 있는 후보만: EFFICIENCY는 1만 골드당 전투력, KRAKEN은 10만 골드당 또는 Δ크라켄 점수 > 0, DELTA는 계산된 모든 후보). 정렬 키가 없는 순위 후보(비용 모름 등, KRAKEN은 Δ크라켄 점수가 0 이하인 후보 포함)는 세지 않고 candidates의 순위 후보 뒤에 늘 붙는다")
+                  "limit으로 자르기 전 순위 후보 수(정렬 키가 있는 후보만: EFFICIENCY는 1만 골드당 전투력, KRAKEN은 10만 골드당, DELTA는 계산된 모든 후보). 정렬 키가 없는 순위 후보(비용 모름 등, KRAKEN은 Δ크라켄 점수만 있는 후보 포함)는 세지 않고 candidates의 순위 후보 뒤에 늘 붙는다")
           int total,
       @Schema(
               description =

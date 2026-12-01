@@ -252,7 +252,7 @@ services:
       COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:-false}
       # 2부 대비(#1125 · #1127): 원본 형태 검사 결과로 전투력 화면을 막기. 기본 끔(세기만). 검사 실패 수가 사흘 0인 뒤, web이 422 문구를 받은 판에서 켠다.
       RAW_SHAPE_GUARD_ENFORCE: ${RAW_SHAPE_GUARD_ENFORCE:-false}
-      # 2부 날 화면별 끄기(켜면 그 화면의 전투력 숫자 대신 '게임 업데이트로 바뀐 장비 정보' 문장). 기본 끔. 요청마다 읽지만 env를 바꾸면 컨테이너를 다시 만든다.
+      # 2부 날 화면별 끄기(켜면 그 화면의 전투력 숫자 대신 '게임 업데이트로 바뀐 캐릭터 정보' 문장). 기본 끔. 요청마다 읽지만 env를 바꾸면 컨테이너를 다시 만든다.
       # 치명·속도 · 영수증은 web이 그 응답을 받는 판 전에는 켜지 않는다.
       CP_KILL_SIMULATOR: ${CP_KILL_SIMULATOR:-false}
       CP_KILL_CARD: ${CP_KILL_CARD:-false}

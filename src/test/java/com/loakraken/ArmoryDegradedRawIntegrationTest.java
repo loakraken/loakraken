@@ -53,7 +53,7 @@ import tools.jackson.databind.node.ObjectNode;
 class ArmoryDegradedRawIntegrationTest {
   private static final String SERVER = "원문형태서버";
   private static final String CODE = "GAME_UPDATE_UNSUPPORTED";
-  private static final String SENTENCE = "게임 업데이트로 바뀐 장비 정보라 아직 계산하지 않아요";
+  private static final String SENTENCE = "게임 업데이트로 바뀐 캐릭터 정보라 아직 계산하지 않아요";
   private static final JsonMapper MAPPER = new JsonMapper();
   private static volatile String armory = "null";
   private static final HttpServer SERVER_STUB = stub();

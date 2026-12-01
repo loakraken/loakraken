@@ -93,7 +93,7 @@ class CombatPowerGuardTest {
   @Test
   void 막을_때의_코드와_문장은_계약과_같다() {
     assertThat(CombatPowerGuard.code()).isEqualTo("GAME_UPDATE_UNSUPPORTED");
-    assertThat(CombatPowerGuard.sentence()).isEqualTo("게임 업데이트로 바뀐 장비 정보라 아직 계산하지 않아요");
+    assertThat(CombatPowerGuard.sentence()).isEqualTo("게임 업데이트로 바뀐 캐릭터 정보라 아직 계산하지 않아요");
     assertThat(CombatPowerReasons.classify(CombatPowerGuard.sentence()))
         .isEqualTo(CombatPowerReasons.GAME_UPDATE_UNSUPPORTED);
     assertThat(KrakenScoreService.Reason.GAME_UPDATE_UNSUPPORTED.text())

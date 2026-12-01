@@ -59,7 +59,7 @@ class RawShapeGuardSwitchIntegrationTest {
   private static final String SERVER = "형태가드서버";
   private static final String NAME = "형태가드캐";
   private static final String CODE = "GAME_UPDATE_UNSUPPORTED";
-  private static final String SENTENCE = "게임 업데이트로 바뀐 장비 정보라 아직 계산하지 않아요";
+  private static final String SENTENCE = "게임 업데이트로 바뀐 캐릭터 정보라 아직 계산하지 않아요";
   private static final String SWITCHES = "raw-shape-guard-test";
   @LocalServerPort int port;
   @Autowired JdbcClient jdbc;

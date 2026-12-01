@@ -861,7 +861,9 @@ class SpecUpIntegrationTest {
     var first = steps.get(0);
     assertThat(first.path("order").asInt()).isEqualTo(1);
     assertThat(first.path("candidateId").asText()).isEqualTo("GEM_LEVEL:10:6");
-    assertThat(first.path("target").asText()).isEqualTo("보석 10번 · 빈 칸");
+    // 화면 이름은 사람이 세는 1부터(칸 10 → '보석 11번', 프론트2 12-01). id·change.slot은 0부터 그대로.
+    assertThat(first.path("target").asText()).isEqualTo("보석 11번 · 빈 칸");
+    assertThat(first.at("/change/slot").asInt()).isEqualTo(10);
     assertThat(first.path("from").asText()).isEqualTo("빈 칸");
     assertThat(first.path("to").asText()).isEqualTo("6레벨 겁화");
     assertThat(first.path("deltaCombatPower").decimalValue()).isEqualByComparingTo("148.05");

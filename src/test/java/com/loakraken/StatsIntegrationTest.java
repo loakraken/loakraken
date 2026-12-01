@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1175,6 +1177,83 @@ class StatsIntegrationTest {
     var other = data("/api/v1/stats/summary?activeDays=7&server=" + encode(SERVER));
     assertThat(other.at("/meta/population").asLong()).isZero();
     assertThat(other.at("/meta/sampleStatus").asText()).isEqualTo("COLLECTING");
+  }
+
+  /**
+   * 랭킹 직업군 필터(PM 총괄 12-01): className을 여러 번 주면 그 직업들 안에서 순위. 직업 하나는 지금과 같은 응답(conditions에
+   * classNames 없음), 순서만 다른 요청은 같은 캐시, 모르는 직업·직업 각인과 함께면 400.
+   */
+  @Test
+  void 랭킹은_직업을_여러_개_받아_그_직업들_안에서_순위를_매긴다() throws Exception {
+    int cp = 3000;
+    for (var cls : List.of("바드", "도화가", "블레이드"))
+      for (int i = 0; i < 2; i++)
+        insert(
+            "직업군" + cls + i,
+            cls,
+            new BigDecimal(1700 + i),
+            new BigDecimal(cp += 10),
+            null,
+            null,
+            null,
+            now.minus(1, ChronoUnit.DAYS));
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    var single = get(base + "&className=" + encode("바드"));
+    assertThat(single.statusCode()).isEqualTo(200);
+    assertThat(single.body()).doesNotContain("classNames");
+    var singleData = mapper.readTree(single.body()).path("data");
+    assertThat(singleData.at("/meta/conditions/className").asText()).isEqualTo("바드");
+    // 응답 조건 칸은 지금과 같은 아홉 개뿐이다.
+    var fields = new ArrayList<String>();
+    for (var entry : singleData.at("/meta/conditions").properties()) fields.add(entry.getKey());
+    assertThat(fields)
+        .containsExactly(
+            "server",
+            "role",
+            "className",
+            "activeDays",
+            "itemLevelMin",
+            "itemLevelMax",
+            "combatPowerMin",
+            "combatPowerMax",
+            "representativeOnly");
+    assertThat(singleData.path("rows")).hasSize(2);
+
+    var many = data(base + "&className=" + encode("바드") + "&className=" + encode("도화가"));
+    assertThat(many.at("/meta/conditions/className").isNull()).isTrue();
+    assertThat(many.at("/meta/conditions/classNames").toString()).isEqualTo("[\"도화가\",\"바드\"]");
+    assertThat(many.at("/meta/population").asLong()).isEqualTo(4);
+    var classes = new ArrayList<String>();
+    var ranks = new ArrayList<Integer>();
+    for (var row : many.path("rows")) {
+      classes.add(row.path("className").asText());
+      ranks.add(row.path("rank").asInt());
+    }
+    assertThat(classes).containsExactly("도화가", "도화가", "바드", "바드");
+    assertThat(ranks).containsExactly(1, 2, 3, 4);
+    // 순서만 다른 요청은 같은 조건(같은 캐시 — 집계 시각까지 같다).
+    var reversed = data(base + "&className=" + encode("도화가") + "&className=" + encode("바드"));
+    assertThat(reversed).isEqualTo(many);
+
+    // 둘 이상일 때 모르는 직업, 직업 각인과 함께, 너무 많은 값은 400.
+    var unknown = get(base + "&className=" + encode("바드") + "&className=" + encode(MAIN_CLASS));
+    assertThat(unknown.statusCode()).isEqualTo(400);
+    var engraving =
+        get(
+            base
+                + "&className="
+                + encode("바드")
+                + "&className="
+                + encode("도화가")
+                + "&classEngraving="
+                + encode("절실한 구원"));
+    assertThat(engraving.statusCode()).isEqualTo(400);
+    var tooMany = new StringBuilder(base);
+    for (int i = 0; i < 65; i++) tooMany.append("&className=").append(encode("바드"));
+    assertThat(get(tooMany.toString()).statusCode()).isEqualTo(400);
+    // 직업 하나는 지금처럼 모르는 직업이어도 빈 순위(200)다.
+    assertThat(get(base + "&className=" + encode(MAIN_CLASS)).statusCode()).isEqualTo(200);
   }
 
   @ParameterizedTest

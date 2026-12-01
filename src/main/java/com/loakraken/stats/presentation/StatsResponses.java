@@ -65,7 +65,15 @@ public final class StatsResponses {
       @NullableResponse BigDecimal itemLevelMax,
       @NullableResponse BigDecimal combatPowerMin,
       @NullableResponse BigDecimal combatPowerMax,
-      @Schema(description = "원정대(같은 서버) 대표 캐릭터(아이템 레벨 최고)만") boolean representativeOnly) {
+      @Schema(description = "원정대(같은 서버) 대표 캐릭터(아이템 레벨 최고)만") boolean representativeOnly,
+      @Schema(
+              description =
+                  "랭킹에 직업을 둘 이상 준 때만: 정렬·중복 없는 직업 이름(이때 className은 null). 직업이 하나거나 없으면 빠진다(응답이 예전과 같음)")
+          @com.loakraken.common.api.NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          List<String> classNames) {
     static StatsConditionsResponse from(StatsConditions conditions) {
       return new StatsConditionsResponse(
           conditions.server(),
@@ -76,7 +84,8 @@ public final class StatsResponses {
           conditions.itemLevelMax(),
           conditions.combatPowerMin(),
           conditions.combatPowerMax(),
-          conditions.representativeOnly());
+          conditions.representativeOnly(),
+          conditions.classNames());
     }
   }
 

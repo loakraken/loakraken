@@ -225,6 +225,7 @@ public final class ClassBuilds {
       BigDecimal coverage,
       boolean ready,
       List<CoreSection> cores,
+      Section<List<String>> coreCombos,
       Section<String> skills,
       List<SkillDetail> skillDetails) {
     public static Details empty(long detailedSamples, BigDecimal coverage) {
@@ -233,6 +234,7 @@ public final class ClassBuilds {
           coverage,
           false,
           List.of(),
+          new Section<>(0, Hidden.NONE, List.of()),
           new Section<>(0, Hidden.NONE, List.of()),
           List.of());
     }
@@ -257,6 +259,9 @@ public final class ClassBuilds {
                     s -> coreName(s, kind, position),
                     limit,
                     Comparator.<String>naturalOrder())));
+    // 코어 조합: 6칸 코어 이름(질서 해·달·별, 혼돈 해·달·별 순, 빈 칸은 null)이 모두 같은 캐릭터 수. 등급은 보지 않는다(PM 총괄 12-02).
+    var coreCombos =
+        perCharacter(detailed, ClassBuilds::coreCombo, limit, ClassBuilds::compareNames);
     var skills = multi(detailed, ClassBuilds::skillNames, limit);
     var skillDetails = new ArrayList<SkillDetail>();
     for (var cell : skills.cells()) {
@@ -276,7 +281,26 @@ public final class ClassBuilds {
                   users, s -> rune(skillUse(s, skill)), limit, Comparator.<String>naturalOrder())));
     }
     return new Details(
-        detailed.size(), coverage, true, List.copyOf(cores), skills, List.copyOf(skillDetails));
+        detailed.size(),
+        coverage,
+        true,
+        List.copyOf(cores),
+        coreCombos,
+        skills,
+        List.copyOf(skillDetails));
+  }
+
+  /**
+   * 6칸 코어 이름(CORE_KINDS × CORE_POSITIONS 순, 빈 칸 null). 코어를 못 읽었거나 낀 코어 가운데 이름을 못 읽은 것이 있으면
+   * null(분모에서 빠짐, 칸별 코어 이름과 같은 규칙: 못 읽은 이름을 빈 칸으로 세지 않음).
+   */
+  private static List<String> coreCombo(Sample sample) {
+    if (sample.cores() == null) return null;
+    for (var core : sample.cores()) if (core == null || core.name() == null) return null;
+    var names = new ArrayList<String>(CORE_KINDS.size() * CORE_POSITIONS.size());
+    for (var kind : CORE_KINDS)
+      for (var position : CORE_POSITIONS) names.add(coreName(sample, kind, position));
+    return java.util.Collections.unmodifiableList(names);
   }
 
   private static String coreName(Sample sample, String kind, String position) {
@@ -643,6 +667,9 @@ public final class ClassBuilds {
         "details",
         "코어 이름·스킬 상세를 저장한 표본(장비 요약 v2)만 셈. detailedSamples는 그 수, coverage는 표본(장비 요약이 있는 캐릭터, meta.population) 대비 %. 그 수가 30 미만이면 칸이 비어 있음(status COLLECTING)");
     definitions.put("arkGridCores", "질서·혼돈 × 해·달·별 6칸마다 장착한 코어 이름별 인원");
+    definitions.put(
+        "arkGridCoreCombos",
+        "6칸 코어 이름(질서 해·달·별, 혼돈 해·달·별 순, 빈 칸은 null)이 모두 같은 캐릭터 수(등급은 보지 않음). 기타 = known − 보이는 칸 count 합");
     definitions.put("skills", "그 스킬을 레벨 2 이상 올린 캐릭터 수 / 스킬을 읽은 캐릭터 수(여러 스킬에 셈)");
     definitions.put(
         "skillDetails",

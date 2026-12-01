@@ -1198,7 +1198,18 @@ class OpenApiIntegrationTest {
     assertThat(schemas.at("/ClassBuildsResponse/required").toString()).contains("details");
     assertThat(schemas.at("/ClassBuildDetails/required").toString())
         .contains(
-            "detailedSamples", "coverage", "status", "arkGridCores", "skills", "skillDetails");
+            "detailedSamples",
+            "coverage",
+            "status",
+            "arkGridCores",
+            "arkGridCoreCombos",
+            "skills",
+            "skillDetails");
+    // 코어 조합(PM 총괄 12-02): 칸의 cores는 6칸 이름 목록(빈 칸 null).
+    assertThat(schemas.at("/ClassBuildCoreComboSection/required").toString())
+        .contains("known", "hidden", "cells");
+    assertThat(schemas.at("/ClassBuildCoreComboCell/required").toString())
+        .contains("cores", "count", "share");
     assertThat(schemas.at("/ClassBuildDetails/properties/coverage/anyOf/1/type").asText())
         .isEqualTo("null");
     assertThat(schemas.at("/ClassBuildCoreSection/required").toString())

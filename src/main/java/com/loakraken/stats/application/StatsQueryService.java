@@ -144,7 +144,8 @@ public class StatsQueryService {
     requireKnownFix(conditions, braceletMin, fix);
     var effectiveBracelet = braceletMin(conditions, braceletMin);
     return cached(
-        "class-builds-v2:"
+        // v3: details에 코어 조합(arkGridCoreCombos)이 더해졌다. 예전 캐시 값에는 없어 새 키로 센다(ruleVersion은 그대로).
+        "class-builds-v3:"
             + (detailMinSample == StatsRules.MIN_SAMPLE ? "" : "dmin=" + detailMinSample + ":")
             + key(conditions)
             + ":"

@@ -1256,6 +1256,68 @@ class StatsIntegrationTest {
     assertThat(get(base + "&className=" + encode(MAIN_CLASS)).statusCode()).isEqualTo(200);
   }
 
+  /**
+   * 랭킹 길드 필터(PM 총괄 12-01): guild는 server와 함께만(아니면 400), 대소문자 없이 맞추고, 행에 guildName이 붙는다. guild를 주지
+   * 않은 요청은 지금과 같은 응답(조건·행 칸 그대로).
+   */
+  @Test
+  void 랭킹은_서버와_함께_길드를_받아_그_길드_캐릭터만_순위를_매긴다() throws Exception {
+    for (int i = 0; i < 3; i++)
+      insert(
+          "길드필터캐" + i,
+          MAIN_CLASS,
+          new BigDecimal(1700 + i),
+          new BigDecimal(3000 + 10 * i),
+          null,
+          null,
+          null,
+          now.minus(1, ChronoUnit.DAYS));
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN ('길드필터캐0', '길드필터캐2')")
+        .update();
+    jdbc.sql("UPDATE characters SET guild_name = 'Other' WHERE character_name = '길드필터캐1'").update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    // 길드 없이: 조건·행 칸이 지금과 같다(guild·guildName이 없다).
+    var plain = get(base);
+    assertThat(plain.statusCode()).isEqualTo(200);
+    assertThat(plain.body()).doesNotContain("guild");
+    var plainData = mapper.readTree(plain.body()).path("data");
+    var rowFields = new ArrayList<String>();
+    for (var entry : plainData.at("/rows/0").properties()) rowFields.add(entry.getKey());
+    assertThat(rowFields)
+        .containsExactly(
+            "rank",
+            "characterName",
+            "serverName",
+            "className",
+            "position",
+            "itemLevel",
+            "combatPower",
+            "topPercent",
+            "tier",
+            "bestCombatPower",
+            "arkPassivePoints",
+            "classEngraving",
+            "estherWeapon",
+            "imageUrl");
+    assertThat(plainData.at("/meta/population").asLong()).isEqualTo(3);
+
+    // 대소문자 없이 그 길드만, 행마다 guildName.
+    var guild = data(base + "&guild=" + encode("kraken"));
+    assertThat(guild.at("/meta/population").asLong()).isEqualTo(2);
+    assertThat(guild.at("/meta/conditions/guild").asText()).isEqualTo("kraken");
+    var names = new ArrayList<String>();
+    for (var row : guild.path("rows")) {
+      names.add(row.path("characterName").asText());
+      assertThat(row.path("guildName").asText()).isEqualTo("Kraken");
+    }
+    assertThat(names).containsExactly("길드필터캐2", "길드필터캐0");
+
+    // 서버 없이 길드만 주면 400.
+    assertThat(get("/api/v1/rankings?guild=" + encode("Kraken")).statusCode()).isEqualTo(400);
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

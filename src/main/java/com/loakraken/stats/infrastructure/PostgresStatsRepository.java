@@ -1029,7 +1029,7 @@ class PostgresStatsRepository implements StatsPort {
     population(conditions, since, classEngraving)
         .statement(
             ", ranked AS (SELECT character_id, character_name, server_name, class_name, position,"
-                + " item_level, combat_power, best_combat_power, image_url, RANK() OVER (ORDER BY "
+                + " item_level, combat_power, best_combat_power, image_url, guild_name, RANK() OVER (ORDER BY "
                 + column
                 + " DESC) AS rnk, COUNT(*) OVER () AS total FROM pop ORDER BY "
                 + order
@@ -1063,7 +1063,8 @@ class PostgresStatsRepository implements StatsPort {
                       row.getBigDecimal("best_combat_power"),
                       arkPassive(row),
                       estherWeapon(row),
-                      row.getString("image_url")));
+                      row.getString("image_url"),
+                      row.getString("guild_name")));
             });
     // 요청 페이지가 범위를 넘으면 행이 없어 total을 따로 센다.
     if (rows.isEmpty())
@@ -1373,6 +1374,11 @@ class PostgresStatsRepository implements StatsPort {
       where.append(" AND c.class_name IN (:classNames)");
       params.put("classNames", c.classNames());
     }
+    // 길드(랭킹, 서버와 함께만 — 컨트롤러가 검사): 대소문자 없이(색인 (server_name, lower(guild_name))).
+    if (c.guild() != null) {
+      where.append(" AND lower(c.guild_name) = lower(:guild)");
+      params.put("guild", c.guild());
+    }
     if (c.representativeOnly())
       // 같은 원정대(같은 서버·같은 roster_key)에서 아이템 레벨이 가장 높은 캐릭터. 동률이면 이름순 첫 캐릭터.
       // 처리정지 목록 캐릭터는 대표 후보에서도 빠진다(목록 캐릭터가 대표면 그 원정대는 다음 캐릭터가 대표).
@@ -1401,7 +1407,8 @@ class PostgresStatsRepository implements StatsPort {
             + " c.combat_power, c.best_combat_power, c.position, c.gem_mean_level, c.bracelet_efficiency_pct,"
             + " c.bracelet_rule_version, c.ark_grid_gem_pct, c.ark_grid_rule_version,"
             + " c.bracelet_real_pct, c.bracelet_real_rule_version, c.ark_grid_real_pct,"
-            + " c.ark_grid_real_rule_version, c.efficiency_observed_at, c.shape_verdict, c.image_url FROM characters c WHERE "
+            + " c.ark_grid_real_rule_version, c.efficiency_observed_at, c.shape_verdict, c.image_url,"
+            + " c.guild_name FROM characters c WHERE "
             + where
             + ") ";
     return new Population(cte, params);

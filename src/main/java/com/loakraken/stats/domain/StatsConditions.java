@@ -11,6 +11,7 @@ import java.util.StringJoiner;
  * @param representativeOnly 원정대(같은 서버·같은 계정)에서 아이템 레벨이 가장 높은 캐릭터만. 원정대를 아직 훑지 않은 캐릭터는 자기 자신이 대표다.
  * @param classNames 직업 여러 개(랭킹만, 직업군 필터, PM 총괄 12-01). 둘 이상일 때만 값이 있고 정렬·중복 없음이다. 하나면 className으로
  *     바꿔 지금과 같다(응답·캐시 키 그대로). classNames가 있으면 className은 null이다.
+ * @param guild 길드 이름(랭킹만, 서버와 함께만, PM 총괄 12-01). 대소문자를 가리지 않고 맞춘다. 없으면 null(응답·캐시 키 그대로).
  */
 public record StatsConditions(
     String server,
@@ -22,9 +23,11 @@ public record StatsConditions(
     BigDecimal combatPowerMin,
     BigDecimal combatPowerMax,
     boolean representativeOnly,
-    java.util.List<String> classNames) {
+    java.util.List<String> classNames,
+    String guild) {
   public StatsConditions {
     server = blankToNull(server);
+    guild = blankToNull(guild);
     className = blankToNull(className);
     if (classNames != null) {
       var names =
@@ -72,6 +75,7 @@ public record StatsConditions(
         combatPowerMin,
         combatPowerMax,
         representativeOnly,
+        null,
         null);
   }
 
@@ -87,7 +91,24 @@ public record StatsConditions(
         combatPowerMin,
         combatPowerMax,
         representativeOnly,
-        values);
+        values,
+        guild);
+  }
+
+  /** 길드(랭킹, 서버와 함께만). */
+  public StatsConditions withGuild(String value) {
+    return new StatsConditions(
+        server,
+        role,
+        className,
+        activeDays,
+        itemLevelMin,
+        itemLevelMax,
+        combatPowerMin,
+        combatPowerMax,
+        representativeOnly,
+        classNames,
+        value);
   }
 
   public static StatsConditions defaults() {
@@ -117,7 +138,8 @@ public record StatsConditions(
         combatPowerMin,
         combatPowerMax,
         representativeOnly,
-        classNames);
+        classNames,
+        guild);
   }
 
   /** 직업 하나로 바꾼다(직업 여러 개는 지운다). */
@@ -132,7 +154,8 @@ public record StatsConditions(
         combatPowerMin,
         combatPowerMax,
         representativeOnly,
-        null);
+        null,
+        guild);
   }
 
   public StatsConditions withItemLevelMin(BigDecimal value) {
@@ -146,7 +169,8 @@ public record StatsConditions(
         combatPowerMin,
         combatPowerMax,
         representativeOnly,
-        classNames);
+        classNames,
+        guild);
   }
 
   public String cacheKey() {
@@ -162,6 +186,8 @@ public record StatsConditions(
         .add(String.valueOf(representativeOnly));
     // 직업 여러 개일 때만 꼬리를 붙인다(하나·없음은 지금과 같은 키). 이미 정렬·중복 없음이다.
     if (classNames != null) key.add("cn=" + String.join(",", classNames));
+    // 길드는 있을 때만 꼬리를 붙인다(없으면 지금과 같은 키).
+    if (guild != null) key.add("g=" + guild);
     return key.toString();
   }
 

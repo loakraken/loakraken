@@ -183,7 +183,8 @@ public interface StatsPort {
       BigDecimal bestCombatPower,
       ArkPassiveSummary arkPassive,
       EstherWeapon estherWeapon,
-      String imageUrl) {}
+      String imageUrl,
+      String guildName) {}
 
   /** 아크 패시브 진화·깨달음·도약 포인트와 직업 각인(공식 ArkPassive.Title). 못 읽은 값은 null. */
   record ArkPassiveSummary(

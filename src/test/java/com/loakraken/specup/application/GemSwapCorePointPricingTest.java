@@ -265,6 +265,69 @@ class GemSwapCorePointPricingTest {
       }
   }
 
+  /** 코어 포인트 → 효과 구간 시작(사이 포인트는 아래 구간, 등급 상한까지). 크라켄 점수 코어 표는 구간 포인트만 있다. */
+  @Test
+  void 코어_포인트는_효과_구간_시작으로_내리고_등급_상한에서_멈춘다() {
+    assertThat(GemSwapCorePointPricing.tierPoint(15, "유물")).isEqualTo(14);
+    assertThat(GemSwapCorePointPricing.tierPoint(16, "고대")).isEqualTo(14);
+    assertThat(GemSwapCorePointPricing.tierPoint(17, "고대")).isEqualTo(17);
+    assertThat(GemSwapCorePointPricing.tierPoint(19, "유물")).isEqualTo(19);
+    assertThat(GemSwapCorePointPricing.tierPoint(23, "고대")).isEqualTo(20);
+    assertThat(GemSwapCorePointPricing.tierPoint(16, "전설")).isEqualTo(14);
+    assertThat(GemSwapCorePointPricing.tierPoint(12, "영웅")).isEqualTo(10);
+  }
+
+  /**
+   * 계획 (a) 2단계: 고른 교체의 끝 분포는 가중 합 1이고, 끝마다 세 젬 효과 레벨 = 상태 레벨 + 새 두 옵션(이름이 맞을 때). 새 옵션 둘 가운데 적어도 하나는
+   * 세 효과 가운데 하나라 상태 레벨 그대로인 끝은 없다. 포인트는 구간 시작이다.
+   */
+  @Test
+  void 교체_끝_분포는_가중_합이_1이고_레벨은_상태_레벨에_새_옵션을_더한_값이다() throws Exception {
+    var plain = evaluator(10, 1, 0.003, 0);
+    var withLevels =
+        new CombatPowerSimulationService.GemSwapEvaluator(
+            0,
+            0,
+            "안정",
+            OPTIONS,
+            1,
+            new int[6],
+            plain.coreRatios(),
+            plain.gemsRatios(),
+            new int[] {10},
+            null,
+            java.util.Collections.singletonList(
+                java.util.Map.of("공격력", 10, "추가 피해", 20, "보스 피해", 5, "낙인력", 7)));
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString())).thenReturn(withLevels);
+
+    var swap = pricing(prices(100_000, 100_000_000)).swaps(dealer(), CORE, List.of(14)).get(14);
+
+    var outcomes = swap.outcomes();
+    assertThat(outcomes).isNotEmpty();
+    assertThat(outcomes.values().stream().mapToDouble(Double::doubleValue).sum())
+        .isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-9));
+    for (var key : outcomes.keySet()) {
+      // 바꾼 뒤 포인트 14·15는 모두 구간 14(유물).
+      assertThat(key.point()).isEqualTo(14);
+      assertThat(key.attack()).isBetween(10, 15);
+      assertThat(key.addDamage()).isBetween(20, 25);
+      assertThat(key.bossDamage()).isBetween(5, 10);
+      int raised =
+          (key.attack() > 10 ? 1 : 0)
+              + (key.addDamage() > 20 ? 1 : 0)
+              + (key.bossDamage() > 5 ? 1 : 0);
+      assertThat(raised).isBetween(1, 2);
+    }
+    // 상태 레벨을 모르는 평가표(예전 생성자)는 분포가 없다.
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString())).thenReturn(plain);
+    assertThat(
+            pricing(prices(100_000, 100_000_000))
+                .swaps(dealer(), CORE, List.of(14))
+                .get(14)
+                .outcomes())
+        .isNull();
+  }
+
   /** PM 총괄 12-01 (1): 젬·종류·등급 가운데 골드당 기대 이득이 가장 큰 교체(가장 싼 교체가 아님). */
   @Test
   void 골드당_기대_이득이_가장_큰_교체를_고른다() throws Exception {

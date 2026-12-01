@@ -167,8 +167,8 @@ class SpecUpArkGridCoreRowsIntegrationTest {
   }
 
   /**
-   * 젬 시세가 있으면 코어 줄은 젬 교체 기대 비용(CORE_GEM_SWAP_EXPECTED, 페온은 골드 밖·pheonCount로 따로)을 받아 효율 순위에 든다(PM 총괄
-   * 12-01). 다른 줄의 비용에는 pheonCount가 없고, 추천 순서·목표 경로는 그대로다.
+   * 젬 시세가 있으면 코어 줄은 젬 교체 기대 비용(CORE_GEM_SWAP_EXPECTED, 페온은 골드 밖·pheonCount로 따로)을 받지만 효율 순위에는 들지
+   * 않는다(PM 총괄 12-01 (b)). 다른 줄의 비용에는 pheonCount가 없고, 추천 순서·목표 경로는 그대로다.
    */
   @Test
   void 젬_시세가_있으면_코어_줄이_젬_교체_기대_비용을_받는다() throws Exception {
@@ -217,12 +217,18 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       assertThat(row.at("/cost/basis").asText())
           .isEqualTo(com.loakraken.specup.domain.SpecUpCost.CORE_GEM_SWAP_BASIS);
       assertThat(row.at("/cost/priceObservedAt").asText()).isEqualTo(at.toString());
-      // 비용이 있으니 효율 순위에 든다.
-      assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isFalse();
+      // 비용은 보이되 효율 순위에는 넣지 않는다(바꾸는 젬의 효과 변화가 Δ에 없음, PM 총괄 12-01 (b)).
+      assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isTrue();
+      assertThat(row.path("krakenScorePer100kGold").isNull()).as(id2).isTrue();
     }
-    // 비용 있는 코어 줄은 비용 모르는 코어 줄보다 앞이다(효율 있음 → 비용 모름).
-    if (firstUnpricedCore != Integer.MAX_VALUE)
-      assertThat(lastPricedCore).isLessThan(firstUnpricedCore);
+    // KRAKEN 정렬에서도 코어 젬 교체 비용 줄은 10만 골드당 순위가 없다.
+    for (var candidate : guide("KRAKEN").path("candidates"))
+      if ("CORE_GEM_SWAP_EXPECTED".equals(candidate.at("/cost/code").asText()))
+        assertThat(candidate.path("krakenScorePer100kGold").isNull())
+            .as(candidate.path("id").asText())
+            .isTrue();
+    assertThat(lastPricedCore).isNotNegative();
+    assertThat(firstUnpricedCore).isLessThan(Integer.MAX_VALUE);
     // 추천 순서·목표 경로에는 여전히 코어가 없다.
     for (var sort : List.of("EFFICIENCY", "DELTA", "KRAKEN"))
       assertNoCore(

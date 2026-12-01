@@ -27,7 +27,7 @@ class CombatPowerGemModelTest {
   void 교차_검증_표본_5명_30건과_0_01_안에서_같다() throws Exception {
     JsonNode root;
     try (var input =
-        new ClassPathResource("verification/combat-power/sample-a-gem-deltas-2026-10-10.json")
+        new ClassPathResource("verification/combat-power/baseline-a-gem-deltas-2026-10-10.json")
             .getInputStream()) {
       root = new JsonMapper().readTree(input);
     }

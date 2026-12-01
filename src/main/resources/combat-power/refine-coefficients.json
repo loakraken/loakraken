@@ -1,6 +1,6 @@
 {
   "ruleVersion": "combat-power-refine-v5",
-  "source": "계산 검증 2026-10-11 18:05 모델 확정(비교 기준 A 서버 계산 대조 통과, 표본 src/test/resources/verification/combat-power/sample-a-refine-model-2026-10-11.json). 단계표는 공식 장비 Tooltip 31칸과 같다.",
+  "source": "계산 검증 2026-10-11 18:05 모델 확정(비교 기준 A 서버 계산 대조 통과, 표본 src/test/resources/verification/combat-power/baseline-a-refine-model-2026-10-11.json). 단계표는 공식 장비 Tooltip 31칸과 같다.",
   "petStatPct": 0.01,
   "petAssumption": "펫 효과(힘민지 +1%)는 공식 응답에 없어 있다고 가정한다(두 출처가 같은 가정, PM-백엔드 16:57).",
   "mainStatOffset": 2400,
@@ -201,7 +201,7 @@
     "30": 0.02,
     "40": 0.03
   },
-  "armGuardSource": "팔 보호구(완갑) 단계·등급(표본 src/test/resources/verification/combat-power/sample-a-bracer-armguard-2026-10-11.json, 공식 Tooltip 380명 + 대조 7건). confirmed=false는 5단계 주기로 채운 칸이라 계산하지 않는다.",
+  "armGuardSource": "팔 보호구(완갑) 단계·등급(표본 src/test/resources/verification/combat-power/baseline-a-bracer-armguard-2026-10-11.json, 공식 Tooltip 380명 + 대조 7건). confirmed=false는 5단계 주기로 채운 칸이라 계산하지 않는다.",
   "armGuardTable": {
     "0": {
       "weaponAttack": 3500,

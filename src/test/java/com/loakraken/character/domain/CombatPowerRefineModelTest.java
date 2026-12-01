@@ -15,7 +15,7 @@ import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 재련 단계 모델(#319): 계산 검증 표본(sample-a-refine-model-2026-10-11.json)의 세 캐릭터를 공식 응답과 같은 형식의 입력으로 다시
+ * 재련 단계 모델(#319): 계산 검증 표본(baseline-a-refine-model-2026-10-11.json)의 세 캐릭터를 공식 응답과 같은 형식의 입력으로 다시
  * 만들어, 기대 전투력을 ±0.01로 맞춘다.
  */
 class CombatPowerRefineModelTest {
@@ -543,7 +543,8 @@ class CombatPowerRefineModelTest {
 
   @Test
   void 팔_보호구_단계와_등급을_바꾸면_표본_7건과_같다() {
-    // #341 표본(sample-a-bracer-armguard-2026-10-11.json): 표본 A 완갑 +13 전설, q 7.45%(보석 4.95 + 스톤 1.50
+    // #341 표본(baseline-a-bracer-armguard-2026-10-11.json): 표본 A 완갑 +13 전설, q 7.45%(보석 4.95 + 스톤
+    // 1.50
     // +
     // 완갑 1.00).
     var base =

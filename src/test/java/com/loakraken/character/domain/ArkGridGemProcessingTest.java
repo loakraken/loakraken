@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 젬 가공 정확 풀이(M49 2단계, 계산 검증 명세 §5 검증 1~3). 사례는
- * src/test/resources/verification/arkgrid-gem/ref-g-2026-10-09.json: computed(10-09 표본 스크립트)
+ * src/test/resources/verification/arkgrid-gem/baseline-g-2026-10-09.json: computed(10-09 표본 스크립트)
  * ±0.3%p, expected(비교 기준, 정수 %) ±0.5%p. 옵션 번호 0 의지력 효율 · 1 질서/혼돈 포인트 · 2 효과1 · 3 효과2, 추가 비율 0, 초기화
  * 없음.
  */

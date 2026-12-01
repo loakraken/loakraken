@@ -29,7 +29,7 @@ class CombatPowerEquipmentModelTest {
     JsonNode root;
     try (var input =
         new ClassPathResource(
-                "verification/combat-power/sample-a-equip-engraving-deltas-2026-10-10.json")
+                "verification/combat-power/baseline-a-equip-engraving-deltas-2026-10-10.json")
             .getInputStream()) {
       root = new JsonMapper().readTree(input);
     }
@@ -187,7 +187,7 @@ class CombatPowerEquipmentModelTest {
     }
     // #344 표본의 기여 0(두 출처) 가운데 실드 관통은 공략 표와 달라 빠지고, 나머지 8종은 배수 1이다.
     try (var in =
-        new ClassPathResource("verification/combat-power/sample-a-engraving-cp-2026-10-11.json")
+        new ClassPathResource("verification/combat-power/baseline-a-engraving-cp-2026-10-11.json")
             .getInputStream()) {
       var sample = new JsonMapper().readTree(in);
       for (var name : sample.path("zeroContribution").path("twoSources")) {
@@ -195,7 +195,7 @@ class CombatPowerEquipmentModelTest {
         if ("실드 관통".equals(name.asText())) assertThat(factor).isNull();
         else assertThat(factor).as(name.asText()).isEqualByComparingTo("1");
       }
-      for (var name : sample.path("zeroContribution").path("sampleAOnly"))
+      for (var name : sample.path("zeroContribution").path("baselineAOnly"))
         assertThat(CombatPowerEquipmentModel.supportsEngraving(COEFFICIENTS, name.asText()))
             .isFalse();
     }

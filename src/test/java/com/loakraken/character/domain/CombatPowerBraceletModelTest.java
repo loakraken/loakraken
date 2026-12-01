@@ -15,7 +15,7 @@ import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 팔찌 모델(#327): 계산 검증 표본(sample-a-bracelet-2026-10-11.json)의 전투력 기여 %(표본 A 12.60·c02 16.86·c01
+ * 팔찌 모델(#327): 계산 검증 표본(baseline-a-bracelet-2026-10-11.json)의 전투력 기여 %(표본 A 12.60·c02 16.86·c01
  * 15.38, 계산 검증 정정)와 추가 피해 +3.50% 한 줄 빼기(3,345.24 → 3,257.54)를 공식 문구 형식 입력으로 맞춘다. 전투 특성 합 T와 도약 P는
  * 표본 줄별 배수에서 나온 값이다.
  */

@@ -6,7 +6,9 @@ import java.math.BigDecimal;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** 연마 줄 배수(#325): 검증 표본 sample-a-polish-arkpassive-2026-10-11.json sampleAPct(줄 하나의 기여 %)와 같다. */
+/**
+ * 연마 줄 배수(#325): 검증 표본 baseline-a-polish-arkpassive-2026-10-11.json baselineAPct(줄 하나의 기여 %)와 같다.
+ */
 class CombatPowerPolishModelTest {
   @Test
   void 줄마다_독립_배수가_표본_기여와_같다() {

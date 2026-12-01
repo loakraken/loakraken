@@ -340,7 +340,7 @@ public class CombatPowerController {
       @Schema(description = "근거 문장") String basis,
       @Schema(
               description =
-                  "UNSUPPORTED 이유 코드(문자열, 값이 늘 수 있음, 스펙업·전투력 기여와 같은 코드). CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 툴팁 숫자·줄 — 를 읽지 못함, basis에 원래 문장), MODEL_UNCONFIRMED(계산식 확인 중). GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보 — 2부 대비 막기·끄기 스위치가 켜졌을 때만, 모든 줄이 이 코드이고 after·delta·deltaPercent는 null). OK면 null",
+                  "UNSUPPORTED 이유 코드(문자열, 값이 늘 수 있음, 스펙업·전투력 기여와 같은 코드). CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 툴팁 숫자·줄 — 를 읽지 못함, basis에 원래 문장), MODEL_UNCONFIRMED(계산식 확인 중). GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보 — 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만, 모든 줄이 이 코드이고 after·delta·deltaPercent는 null). OK면 null",
               example = "SUPPORTER_MODEL_PENDING")
           @NullableResponse
           String reasonCode,

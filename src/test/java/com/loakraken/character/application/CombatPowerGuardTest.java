@@ -45,6 +45,24 @@ class CombatPowerGuardTest {
         .isEqualTo(1.0);
   }
 
+  /** 관대하게 읽은 조회(D1)는 막기 스위치가 꺼져 있어도 모든 화면에서 막는다(PM 총괄 12-01, 추측한 숫자를 내지 않음). */
+  @Test
+  void 관대하게_읽은_조회는_막기_스위치와_상관없이_모든_화면에서_막는다() {
+    var degraded = List.of("H1_NO_EQUIPMENT", CombatPowerGuard.DEGRADED);
+
+    for (var surface : CombatPowerGuard.Surface.values())
+      assertThat(guard.blocks(degraded, surface)).as(surface.name()).isTrue();
+    assertThat(CombatPowerGuard.degraded(degraded)).isTrue();
+    assertThat(CombatPowerGuard.degraded(FAILED)).isFalse();
+    assertThat(CombatPowerGuard.degraded(null)).isFalse();
+    assertThat(
+            registry
+                .counter(
+                    "loakraken.raw_shape_guard.blocked", "surface", "card", "cause", "degraded")
+                .count())
+        .isEqualTo(1.0);
+  }
+
   @Test
   void 끄기_스위치는_그_화면만_원문과_상관없이_막는다() {
     environment.setProperty("combat-power.kill.gem-ranking", "true");

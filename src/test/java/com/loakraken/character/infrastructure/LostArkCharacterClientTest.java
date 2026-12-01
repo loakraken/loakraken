@@ -101,7 +101,7 @@ class LostArkCharacterClientTest {
       // 원본 형태 검사 태그 값은 고정 목록뿐(이름·원문 없음).
       assertThat(id.getTags())
           .filteredOn(tag -> tag.getKey().equals("rule"))
-          .allMatch(tag -> tag.getValue().matches("ALL|H[1-7]|W[1-3]"));
+          .allMatch(tag -> tag.getValue().matches("ALL|H[1-7]|W[1-3]|D1"));
     }
     server.stop(0);
     executor.close();
@@ -576,6 +576,83 @@ class LostArkCharacterClientTest {
         .containsExactlyInAnyOrder("ALL", "H1");
   }
 
+  /** 기본 최소 본문에 칸 하나를 더한다. */
+  private void withField(String field) {
+    var base = body.strip();
+    body = "{" + field + "," + base.substring(1);
+  }
+
+  /**
+   * 2부 대비 관대한 읽기(PM 총괄 12-01): 정해 둔 칸이 바뀐 형태(빈 문자열·다른 종류)로 오면 검색 전체를 실패시키지 않고 그 칸만 비워 읽는다. 판정에 D1을
+   * 붙여 계산 화면이 모두 막히게 하고, 지표 rule=D1을 하나 센다.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\"ArkPassive\":\"\"",
+        "\"ArkPassive\":{\"IsArkPassive\":true,\"Points\":\"\",\"Effects\":[]}",
+        "\"ArkPassive\":{\"Points\":[],\"Effects\":{}}",
+        "\"ArmoryEquipment\":{}",
+        "\"ArmoryEquipment\":[{\"Type\":\"무기\",\"Name\":\"무기\",\"Tooltip\":{\"Element_000\":{}}}]",
+        "\"ArmoryEngraving\":\"\"",
+        "\"ArmoryEngraving\":{\"ArkPassiveEffects\":\"\"}",
+        "\"ArkGrid\":[]",
+        "\"ArkGrid\":{\"Slots\":\"\",\"Effects\":[]}"
+      })
+  void 바뀐_형태의_칸은_비우고_읽어_판정에_D1을_붙인다(String field) {
+    withField(field);
+
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    assertThat(fetched.details().profile().itemLevel()).isEqualByComparingTo("1700.50");
+    assertThat(fetched.shapeVerdict()).contains("D1_DEGRADED_FIELD");
+    // 원문은 받은 그대로 남긴다(형태 검사·덤프가 바뀐 모양을 본다).
+    assertThat(fetched.armoryJson()).isEqualTo(body);
+    assertThat(
+            registry.counter(RawShapeGuardRecorder.METER, "rule", "D1", "outcome", "fail").count())
+        .isEqualTo(1.0);
+  }
+
+  @Test
+  void 빈_문자열_아크_패시브는_없음으로_읽는다() {
+    withField("\"ArkPassive\":\"\"");
+
+    var loadout = client("test", Duration.ofSeconds(2)).fetch("모험가").details().loadout();
+
+    assertThat(loadout.arkPassive()).isNull();
+  }
+
+  @Test
+  void 정수인_실수는_정수로_읽고_D1을_붙인다() {
+    withField(
+        "\"ArkPassive\":{\"Points\":[{\"Name\":\"진화\",\"Value\":140.0,\"Description\":\"\"}],"
+            + "\"Effects\":[]},\"ArmoryEngraving\":{\"ArkPassiveEffects\":"
+            + "[{\"Name\":\"원한\",\"Grade\":\"유물\",\"Level\":4.0,\"AbilityStoneLevel\":0.0}]}");
+
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    assertThat(fetched.details().loadout().arkPassive().points().getFirst().value()).isEqualTo(140);
+    var engraving = fetched.details().loadout().engravings().arkPassiveEffects().getFirst();
+    assertThat(engraving.level()).isEqualTo(4);
+    assertThat(engraving.abilityStoneLevel()).isZero();
+    assertThat(fetched.shapeVerdict()).contains("D1_DEGRADED_FIELD");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // 소수가 남는 실수는 정수로 만들지 않는다.
+        "\"ArkPassive\":{\"Points\":[{\"Name\":\"진화\",\"Value\":0.5}]}",
+        // 정해 둔 칸 밖은 오늘처럼 실패한다.
+        "\"ArmoryGem\":\"\"",
+        "\"ArmoryCard\":[]"
+      })
+  void 소수가_남는_실수나_목록_밖의_칸은_오늘처럼_외부_응답_오류다(String field) {
+    withField(field);
+    assertError(client("test", Duration.ofSeconds(2)), CharacterErrorCode.LOST_ARK_API_ERROR);
+    assertThat(registry.find(RawShapeGuardRecorder.METER).tag("rule", "D1").counter()).isNull();
+  }
+
   @Test
   void 원본_형태_검사가_실패해도_조회와_점수_입력은_그대로_간다() {
     shapeGuard =
@@ -615,7 +692,10 @@ class LostArkCharacterClientTest {
         new LostArkConfiguration().lostArkRestClient(properties),
         properties,
         new LostArkRequestGate(Clock.systemUTC(), properties, metrics),
-        new JsonMapper(),
+        // 앱 설정과 같이 실수를 정수로 받지 않는다(application.yaml accept-float-as-int: false).
+        JsonMapper.builder()
+            .disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .build(),
         metrics,
         new StaticListableBeanFactory().getBeanProvider(ArmoryRawDump.class),
         (userKeys == null

@@ -176,7 +176,7 @@ public class GemRankingController {
       @Schema(description = "OK·UNSUPPORTED(문자열, 값이 늘 수 있음)", example = "OK") String status,
       @Schema(
               description =
-                  "UNSUPPORTED 이유 코드(시뮬레이터와 같은 코드). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만)면 rows 빈 목록. OK면 null")
+                  "UNSUPPORTED 이유 코드(시뮬레이터와 같은 코드). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만)면 rows 빈 목록. OK면 null")
           @NullableResponse
           String reasonCode,
       @Schema(description = "UNSUPPORTED 이유 문장. OK면 null") @NullableResponse String basis,

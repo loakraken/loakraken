@@ -95,9 +95,13 @@ public class CharacterCardService {
       writer.execute(
           () -> {
             // 팔찌·젬 효율 재계산은 검색 응답 시간을 늘리지 않도록 작업자에서 한다(#443 성능 조건).
-            var observation =
-                base.withEfficiency(
-                    withVerdict(efficiency(details, krakenScoreInput, observedAt), shapeVerdict));
+            // 관대하게 읽은 조회는 계산하지 않고 효율을 비운다(옛 값이 랭킹에 남지 않음, PM 총괄 12-01).
+            var efficiency =
+                CombatPowerGuard.degraded(shapeVerdict)
+                    ? new CharacterCardPort.Efficiency(
+                        null, null, null, null, null, null, null, null)
+                    : efficiency(details, krakenScoreInput, observedAt);
+            var observation = base.withEfficiency(withVerdict(efficiency, shapeVerdict));
             write(observation);
             writeSummary(observation, summary);
             writeCollectibles(observation, collectibles);

@@ -285,6 +285,71 @@ class SkillCritDamageTest {
     assertThat(bonuses).isEmpty();
   }
 
+  /**
+   * 스킬별 기본 치명타 피해(damageBase, 계산 검증 12-01): damage = damageBase + damageTripod + damageNodes 합이 그대로
+   * 맞는다(기본이 소수 셋째 자리여도).
+   */
+  @Test
+  void 기본_트라이포드_노드를_더하면_스킬_치명타_피해다() {
+    var bonus =
+        new CritSpeedCalculation.NodeBonus(
+            "일격 Lv.2",
+            CritSpeedCalculation.Axis.CRIT_DAMAGE,
+            CritEffectTable.Target.DIRECTIONAL,
+            null,
+            new BigDecimal("32"),
+            "방향성 공격 스킬의 치명타 피해가 32.0% 증가합니다.");
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                skill("백", AttackType.BACK_ATTACK, tripod("파괴하는 창", "치명타 피해가 60.0% 증가한다.")),
+                skill("없음", AttackType.NONE),
+                skill("옛", AttackType.NONE, new CharacterLoadout.Tripod(1, 1, "옛 캐시", null))),
+            BigDecimal.TEN,
+            new BigDecimal("100"),
+            new BigDecimal("208.437"),
+            new ArrayList<>(),
+            List.of(bonus),
+            CritSpeedCalculation.Assumptions.NONE,
+            new ArrayList<>());
+    for (var skill : skills) {
+      assertThat(skill.damageBase()).as(skill.name()).isEqualByComparingTo("208.44");
+      var sum =
+          skill
+              .damageBase()
+              .add(skill.damageTripod() == null ? BigDecimal.ZERO : skill.damageTripod())
+              .add(
+                  skill.damageNodes().stream()
+                      .map(CritSpeedCalculation.SkillTripod::value)
+                      .reduce(BigDecimal.ZERO, BigDecimal::add));
+      assertThat(sum).as(skill.name()).isEqualByComparingTo(skill.damage());
+    }
+    assertThat(find(skills, "백").damage()).isEqualByComparingTo("300.44");
+  }
+
+  /** 켠 치명타 피해 가정 가운데 스킬별 값에 넣지 않은 것은 한 문장으로 알린다. 직업 상태 가정·분류 한정 토글은 스킬별 값에 있어 빼고 센다. */
+  @Test
+  void 스킬별_값에_넣지_않은_켠_가정은_한_문장으로_알린다() {
+    var sources =
+        List.of(
+            assumed("선봉장의 함성(진격 태세 랜스 스킬)(선봉장의 함성)", "18"),
+            assumed("악마화 상태 가정(악마화)", "30"),
+            assumed("해방 스킬 코어 3개 소모 가정(치명타 피해)(분노의 망치)", "51"));
+    assertThat(CritSpeedCalculation.skillExcludedDamageNote(sources))
+        .isEqualTo("켠 가정(선봉장의 함성) 치명타 피해 +18%는 스킬별 값에 넣지 않았어요.");
+    assertThat(CritSpeedCalculation.skillExcludedDamageNote(List.of(sources.get(1)))).isNull();
+  }
+
+  private static CritSpeedCalculation.Source assumed(String name, String value) {
+    return new CritSpeedCalculation.Source(
+        CritSpeedCalculation.Kind.ASSUMED,
+        CritSpeedCalculation.Category.ASSUMPTION,
+        CritSpeedCalculation.Axis.CRIT_DAMAGE,
+        name,
+        new BigDecimal(value),
+        "가정");
+  }
+
   private static CharacterLoadout.GridSlot core(
       String name, int point, CharacterLoadout.CoreOption... options) {
     return new CharacterLoadout.GridSlot(

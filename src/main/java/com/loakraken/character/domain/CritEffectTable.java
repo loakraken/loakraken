@@ -901,6 +901,51 @@ public final class CritEffectTable {
           List.of("해방 스킬"));
 
   /**
+   * 사용자 자신의 상태 가정 라벨(계산 검증 12-01 (a)). 켜면 스킬별 기본(skills[].total·damageBase)에도 넣는다. 출처 이름이 라벨 그대로거나
+   * '라벨('로 시작하면 해당한다(노드 토글 출처는 '라벨(노드 Lv.N)', 팔찌는 '라벨(팔찌)'). 여기 없는 가정은 바깥 가정이라 스킬별 값에 넣지
+   * 않는다(시너지·펫·서포터·기타 요청 가정, 자기 시너지 스킬 한정 토글, 급소 노출 중복). 분류 한정 노드 토글은 이 표와 상관없이 그 분류 스킬의 노드 몫에만 붙는다.
+   *
+   * <p>예전에는 이름에 ' 가정('이 있는지로 정해 라벨 문구를 고치면 소리 없이 쪽이 바뀌었다. 지금은 이 표로 정하고, 표
+   * 시험(CritOwnStateTableTest)이 모든 표의 라벨을 자기 상태와 바깥 가정 가운데 하나로 고정한다.
+   */
+  public static final java.util.Set<String> OWN_STATE_LABELS =
+      java.util.Set.of(
+          // 노드 토글(TOGGLES)
+          "악마화 상태 가정",
+          "연가공법 16초 유지 가정",
+          "우산 스킬 사용 후 8초 가정",
+          "기상 스킬 사용 후 8초 가정",
+          "마력 해방 상태 가정",
+          "마력 해방 상태 가정(치명타 피해)",
+          "샷건 스탠스 변경 후 9초 가정",
+          "방어 태세 가정",
+          // 직업 상태 가정(CritSpeedCalculation.CLASS_STATE_ASSUMPTIONS: 상태 + ' 가정')
+          "혼돈 상태 가정",
+          // 직업 코어 상황 토글(CLASS_CORES SITUATIONAL)
+          "운명: 천둥의 가호 20초 가정",
+          // 팔찌(BRACELET_TOGGLES)
+          "팔찌 치명타 저항 감소 8초 가정",
+          "팔찌 치명타 피해 저항 감소 8초 가정",
+          // 직업 버프(CLASS_BUFFS). 버서커 폭주('폭주 상태 가정(특화 증폭)')도 '폭주 상태 가정('으로 해당한다.
+          "폭주 상태 가정",
+          "용맹의 포효 버프 유지 가정",
+          "번개의 속삭임 버프 유지 가정",
+          "급소 노출 시너지(자신)",
+          "나를 위한 연주 버프 상시 유지 가정",
+          "빛의 성장 버프 상시 유지 가정",
+          "청룡진 연가공법 유지 가정",
+          "다크니스 엣지 최대 중첩 가정",
+          "데런의 족쇄 버프 가정");
+
+  /** 가정 출처 이름이 사용자 자신의 상태 가정(OWN_STATE_LABELS)인가. 분류 한정 노드 토글은 아니다. */
+  public static boolean ownStateSource(String sourceName) {
+    if (sourceName == null || categoryLimitedToggleSource(sourceName)) return false;
+    if (OWN_STATE_LABELS.contains(sourceName)) return true;
+    for (var label : OWN_STATE_LABELS) if (sourceName.startsWith(label + "(")) return true;
+    return false;
+  }
+
+  /**
    * 분류 한정 노드 토글(CATEGORY_LIMITED_TOGGLES)의 가정 출처 이름('라벨(노드 Lv.N)')인가. 모든 스킬 기본에 넣는 직업 상태 가정이 아니다.
    */
   public static boolean categoryLimitedToggleSource(String sourceName) {

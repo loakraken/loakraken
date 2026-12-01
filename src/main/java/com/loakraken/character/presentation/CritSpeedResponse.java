@@ -189,7 +189,7 @@ public record CritSpeedResponse(
           List<CritSpeedSkillTripodResponse> damageConditional,
       @Schema(
               description =
-                  "이 스킬의 기본 치명타 피해(%): 200 + 관측 + 직업 상태 가정. damage = damageBase + damageTripod(null이면 0) + damageNodes 값 합. 켠 가정(crit.damage.skillExcludedNote)은 들지 않는다")
+                  "이 스킬의 기본 치명타 피해(%): 200 + 관측 + 켠 자기 상태 가정(직업 상태·직업 버프·자기 상황 토글, 예: 단련·팔찌 8초). damage = damageBase + damageTripod(null이면 0) + damageNodes 값 합. 바깥 가정(crit.damage.skillExcludedNote)은 들지 않는다")
           @OptionalResponse
           BigDecimal damageBase) {
     static CritSpeedSkillResponse from(CritSpeedCalculation.SkillCrit skill) {
@@ -298,8 +298,8 @@ public record CritSpeedResponse(
           List<CritSpeedSkillTripodResponse> skillUnconfirmed,
       @Schema(
               description =
-                  "켠 치명타 피해 가정 가운데 skills[].damage에 넣지 않은 것을 알리는 문장(직업 상태 가정은 스킬별 기본, 분류 한정 토글은 그 스킬 노드 몫에 들어 있어 빠짐). 없으면 null",
-              example = "켠 가정(단련) 치명타 피해 +12%는 스킬별 값에 넣지 않았어요.")
+                  "켠 치명타 피해 가정 가운데 skills[].damage에 넣지 않은 바깥 가정(예: 자기 시너지의 스킬 한정 토글)을 알리는 문장. 사용자 자신의 상태 가정(직업 상태·직업 버프·자기 상황 토글, 예: 단련·팔찌 8초)은 스킬별 기본에, 분류 한정 토글은 그 스킬 노드 몫에 들어 있어 빠진다. 없으면 null",
+              example = "켠 가정(선봉장의 함성) 치명타 피해 +18%는 스킬별 값에 넣지 않았어요.")
           @NullableResponse
           @OptionalResponse
           String skillExcludedNote) {}

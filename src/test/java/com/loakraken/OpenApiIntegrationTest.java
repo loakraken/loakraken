@@ -1210,6 +1210,11 @@ class OpenApiIntegrationTest {
         .contains("known", "hidden", "cells");
     assertThat(schemas.at("/ClassBuildCoreComboCell/required").toString())
         .contains("cores", "count", "share");
+    // 빈 칸은 null이라 항목은 문자열 또는 null이다(코드 리뷰 #1283 P2: 웹이 계약으로 응답을 검사함).
+    var coreItems = schemas.at("/ClassBuildCoreComboCell/properties/cores/items/anyOf");
+    assertThat(coreItems.size()).isEqualTo(2);
+    assertThat(coreItems.at("/0/type").asText()).isEqualTo("string");
+    assertThat(coreItems.at("/1/type").asText()).isEqualTo("null");
     assertThat(schemas.at("/ClassBuildDetails/properties/coverage/anyOf/1/type").asText())
         .isEqualTo("null");
     assertThat(schemas.at("/ClassBuildCoreSection/required").toString())

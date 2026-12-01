@@ -85,6 +85,116 @@ class SpecUpKrakenGemFillTest {
     assertThat(KrakenScoreEngine.dealerScore(input, TABLES)).isGreaterThanOrEqualTo(before);
   }
 
+  /**
+   * 지분이 없는 스킬(프리셋 값에 없고 넣어도 다른 프리셋이 맞지 않음)은 기본 공격력만 넣은 점수와 같다. 그래서 재지 않고, 그런 스킬만 남으면 기본 공격력만으로
+   * 알린다(같은 점수에 첫 옵션 이름을 대지 않음, 계산 검증 12-01 P2).
+   */
+  @Test
+  void 지분_없는_스킬은_기본_공격력만과_같아_고르지_않는다() throws IOException {
+    var input = input("g02.json");
+    var preset = KrakenScoreEngine.preset(input, TABLES);
+    var flips = presetGemSkills();
+    var plain =
+        options("기상술사").stream()
+            .filter(skill -> !preset.value().containsKey(skill) && !flips.contains(skill))
+            .toList();
+    assertThat(plain).isNotEmpty();
+
+    var base = (ObjectNode) input.deepCopy();
+    base.withArray("/gem/gems").add(row(SpecUpKrakenScore.NO_SKILL, false));
+    double baseScore = KrakenScoreEngine.dealerScore(base, TABLES);
+    for (var skill : plain) {
+      var trial = (ObjectNode) input.deepCopy();
+      trial.withArray("/gem/gems").add(row(skill, true));
+      assertThat(KrakenScoreEngine.dealerScore(trial, TABLES)).as(skill).isEqualTo(baseScore);
+    }
+
+    var only = new SpecUpKrakenScore(TABLES, null, true);
+    only.gemSkills(className -> plain);
+    var chosen = new ArrayList<SpecUpKrakenScore.Fill>();
+    var filled = (ObjectNode) input.deepCopy();
+    assertThat(only.fillGems(filled, List.of(new int[] {0, 6}), chosen, false)).isTrue();
+    assertThat(chosen).singleElement().satisfies(fill -> assertThat(fill.skill()).isNull());
+    assertThat(filled.at("/gem/gems/0/valid").asBoolean(true)).isFalse();
+  }
+
+  /**
+   * 한 추천 순서 안의 기억: 같은 프리셋·같은 채우기 수면 처음 고른 스킬 차례를 레벨이 높은 칸부터 다시 쓴다. 칸·레벨이 달라도 새로 고른 결과와 같고(점수도 같음),
+   * 채우기 수가 다르면 다시 고른다.
+   */
+  @Test
+  void 같은_수의_채우기는_기억한_스킬_차례를_다시_쓴다() throws IOException {
+    var input = input("g02.json");
+    var memo = new java.util.HashMap<String, List<SpecUpKrakenScore.Fill>>();
+    var primed = (ObjectNode) input.deepCopy();
+    assertThat(
+            score.fillGems(
+                primed,
+                List.of(new int[] {0, 8}, new int[] {2, 6}, new int[] {4, 7}),
+                new ArrayList<>(),
+                false,
+                memo))
+        .isTrue();
+    assertThat(memo).hasSize(1);
+
+    // 다른 칸·레벨: 기억을 쓰면 옵션을 다시 재지 않는데(옵션 목록을 비워도) 새로 고른 결과와 같다.
+    var levels = List.of(new int[] {3, 6}, new int[] {1, 7}, new int[] {5, 6});
+    var fresh = new ArrayList<SpecUpKrakenScore.Fill>();
+    var freshInput = (ObjectNode) input.deepCopy();
+    assertThat(score.fillGems(freshInput, levels, fresh, false)).isTrue();
+    var empty = new SpecUpKrakenScore(TABLES, null, true);
+    empty.gemSkills(className -> List.of());
+    var again = new ArrayList<SpecUpKrakenScore.Fill>();
+    var memoInput = (ObjectNode) input.deepCopy();
+    assertThat(empty.fillGems(memoInput, levels, again, false, memo)).isTrue();
+    assertThat(again).isEqualTo(fresh);
+    assertThat(again).extracting(SpecUpKrakenScore.Fill::slot).containsExactly(1, 3, 5);
+    assertThat(again.get(0).skill()).isNotNull();
+    assertThat(again.get(1).skill()).isNotNull().isNotEqualTo(again.get(0).skill());
+    assertThat(KrakenScoreEngine.dealerScore(memoInput, TABLES))
+        .isEqualTo(KrakenScoreEngine.dealerScore(freshInput, TABLES));
+
+    var other = new ArrayList<SpecUpKrakenScore.Fill>();
+    assertThat(
+            empty.fillGems(
+                (ObjectNode) input.deepCopy(), List.of(new int[] {0, 7}), other, false, memo))
+        .isTrue();
+    assertThat(other).singleElement().satisfies(fill -> assertThat(fill.skill()).isNull());
+    assertThat(memo).hasSize(2);
+  }
+
+  private static ObjectNode row(String skill, boolean valid) {
+    var row = MAPPER.createObjectNode();
+    row.put("level", 6);
+    row.put("type", "damage");
+    row.put("skill", skill);
+    row.put("attackBonus", gemPct6());
+    row.put("valid", valid);
+    return row;
+  }
+
+  /** 6레벨 겁화(4티어) 기본 공격력 %: 채우기가 넣는 값과 같게 실제 행에서 읽는다. */
+  private static double gemPct6() {
+    try {
+      var input = input("g02.json");
+      var filled = (ObjectNode) input.deepCopy();
+      var only = new SpecUpKrakenScore(TABLES, null, true);
+      only.gemSkills(className -> List.of());
+      only.fillGems(filled, List.of(new int[] {0, 6}), new ArrayList<>(), false);
+      return filled.at("/gem/gems/0/attackBonus").asDouble();
+    } catch (IOException exception) {
+      throw new IllegalStateException(exception);
+    }
+  }
+
+  private static java.util.Set<String> presetGemSkills() {
+    var names = new java.util.HashSet<String>();
+    for (var preset : TABLES.tables().path("WR"))
+      for (var want : preset.path("gems"))
+        for (var entry : want.properties()) names.add(entry.getKey());
+    return names;
+  }
+
   private static List<String> options(String className) {
     return catalog().find(className).orElseThrow().skills().stream()
         .map(GemSkillCatalog.GemSkill::name)

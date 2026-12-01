@@ -1174,6 +1174,8 @@ public class SpecUpGoalService {
     var krakenExcluded =
         kraken == null ? java.util.Set.<String>of() : SpecUpService.krakenExcludedGemSlots(loadout);
     var appliedEdits = new HashMap<String, SpecUpKrakenScore.Edit>();
+    // 빈 보석 칸 채우기의 스킬 고르기 차례(같은 프리셋·같은 채우기 수면 같음)를 이 경로 안에서 다시 쓴다(계산 시간, 계산 검증 12-01 P1).
+    var krakenFillMemo = new HashMap<String, List<SpecUpKrakenScore.Fill>>();
     Double scoreNow = kraken == null ? null : kraken.before();
     // 추천 순서와 목표 경로 모두 어빌리티 스톤 목표 조합도 고른다(목표 경로 v3).
     var state =
@@ -1288,7 +1290,8 @@ public class SpecUpGoalService {
           if (polishStep != null && polishStep.kraken() != null)
             trialEdits.put(option.slot(), polishStep.kraken());
           else trialEdits.remove(option.slot());
-          var scoredKraken = specUp.chainedKrakenScored(kraken, loadout, trial, trialEdits);
+          var scoredKraken =
+              specUp.chainedKrakenScored(kraken, loadout, trial, trialEdits, krakenFillMemo);
           score = scoredKraken == null ? null : scoredKraken.score();
           if (score == null || score - scoreNow <= 0) continue;
           krakenRound.add(new KrakenCandidate(option, marginal, score, scoredKraken.fills()));

@@ -210,8 +210,9 @@ public class SpecUpService {
       SpecUpKrakenScore.Context context,
       CharacterLoadout loadout,
       Map<String, List<Change>> slots,
-      Map<String, SpecUpKrakenScore.Edit> edits) {
-    return kraken.chainedScored(context, loadout, slots, edits);
+      Map<String, SpecUpKrakenScore.Edit> edits,
+      Map<String, List<SpecUpKrakenScore.Fill>> fillMemo) {
+    return kraken.chainedScored(context, loadout, slots, edits, fillMemo);
   }
 
   /**

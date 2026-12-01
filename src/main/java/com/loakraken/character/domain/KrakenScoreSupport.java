@@ -227,14 +227,14 @@ public final class KrakenScoreSupport {
             + ringSum(e, "ring2", RING_ATK)
             + bangleAtk
             + evolutionAtk
-            + maxDamageGem(e, List.of("신의 분노", "천상의 연주", "묵법 : 해그리기", "숭고한 맹세"))
+            + maxDamageGem(e, DAMAGE_GEM_A)
             + gemAtk;
     double atkB =
         ringSum(e, "ring1", RING_ATK)
             + ringSum(e, "ring2", RING_ATK)
             + bangleAtk
             + evolutionAtk
-            + maxDamageGem(e, List.of("천상의 축복", "음파 진동", "묵법 : 해우물", "숭고한 도약"))
+            + maxDamageGem(e, DAMAGE_GEM_B)
             + gemAtk;
     // 아피강
     double rd = ringSum(e, "ring1", RING_DMG);
@@ -244,13 +244,7 @@ public final class KrakenScoreSupport {
     double coreDmg = 0;
     var faith = core(e, "혼돈의 해 코어 : 신념의 강화");
     if (faith != null) coreDmg = afValue(tables, faith, "damageBuff", 0);
-    double damage =
-        rd
-            + ld
-            + bangleDmg
-            + maxDamageGem(e, List.of("신앙 스킬", "세레나데 스킬", "음양 스킬"))
-            + gemDmg
-            + coreDmg;
+    double damage = rd + ld + bangleDmg + maxDamageGem(e, DAMAGE_GEM_IDENTITY) + gemDmg + coreDmg;
     double damageAwaken = rd + ld + bangleDmg + gemDmg + coreDmg;
     // 진화 버프
     double evolutionBuff = 0;
@@ -558,6 +552,24 @@ public final class KrakenScoreSupport {
         return effect.path("effect").isNumber() ? effect.path("effect").asDouble() : 0;
     return 0;
   }
+
+  /** 아공강 A(첫 공증 스킬) 피해 보석 스킬. */
+  static final List<String> DAMAGE_GEM_A = List.of("신의 분노", "천상의 연주", "묵법 : 해그리기", "숭고한 맹세");
+
+  /** 아공강 B(둘째 공증 스킬) 피해 보석 스킬. */
+  static final List<String> DAMAGE_GEM_B = List.of("천상의 축복", "음파 진동", "묵법 : 해우물", "숭고한 도약");
+
+  /** 아피강(각성·아이덴티티 스킬 묶음) 피해 보석 스킬. */
+  static final List<String> DAMAGE_GEM_IDENTITY = List.of("신앙 스킬", "세레나데 스킬", "음양 스킬");
+
+  /**
+   * 서포터 점수식이 피해 보석(겁화) 레벨을 읽는 스킬 전부(A·B·아피강 순). 빈 보석 칸 채우기는 서포터면 이 스킬만 넣어 본다(딜 지분 프리셋이 서포터에는 없음, 계산
+   * 검증 12-01 W-SO P1).
+   */
+  public static final List<String> DAMAGE_GEM_SKILLS =
+      java.util.stream.Stream.of(DAMAGE_GEM_A, DAMAGE_GEM_B, DAMAGE_GEM_IDENTITY)
+          .flatMap(List::stream)
+          .toList();
 
   private static double maxDamageGem(JsonNode e, List<String> skills) {
     double max = 0;

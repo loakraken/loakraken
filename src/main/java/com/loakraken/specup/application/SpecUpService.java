@@ -1456,7 +1456,8 @@ public class SpecUpService {
       String skill = skills.get(gem.slot());
       String label = gem.level() + "레벨 " + (kind == null ? "보석" : kind);
       var tier = kind == null ? null : coefficients.tierOf(kind);
-      String target = skill == null ? "보석 " + gem.slot() + "번 · " + label : skill + " · " + label;
+      String target =
+          skill == null ? gemSlotLabel(gem.slot()) + " · " + label : skill + " · " + label;
       // 슬롯마다 다음 레벨부터 10까지 단계별 후보를 각각 낸다(PM-프론트·PM-백엔드 16:37 ①).
       for (int next = gem.level() + 1; next <= 10; next++)
         planned.add(
@@ -1477,6 +1478,11 @@ public class SpecUpService {
                 gemType(kind, effects.get(gem.slot()))));
     }
     emptySlot(loadout.gems(), coefficients, prices, pricesAt, planned);
+  }
+
+  /** 화면에 보이는 보석 칸 이름(사람은 1부터 센다, 프론트2 12-01): 칸 0 → '보석 1번'. id·change.slot은 0부터 그대로. */
+  static String gemSlotLabel(int slot) {
+    return "보석 " + (slot + 1) + "번";
   }
 
   /**

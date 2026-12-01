@@ -2028,7 +2028,9 @@ public class SpecUpGoalService {
         String label =
             empty ? "빈 칸" : gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
         String target =
-            gem.skill() == null ? "보석 " + gem.slot() + "번 · " + label : gem.skill() + " · " + label;
+            gem.skill() == null
+                ? SpecUpService.gemSlotLabel(gem.slot()) + " · " + label
+                : gem.skill() + " · " + label;
         result.add(
             new Option(
                 "GEM_LEVEL:" + gem.slot(),

@@ -1482,7 +1482,7 @@ public class SpecUpService {
 
   /** 화면에 보이는 보석 칸 이름(사람은 1부터 센다, 프론트2 12-01): 칸 0 → '보석 1번'. id·change.slot은 0부터 그대로. */
   static String gemSlotLabel(int slot) {
-    return "보석 " + (slot + 1) + "번";
+    return CombatPowerGemModel.slotLabel(slot);
   }
 
   /**

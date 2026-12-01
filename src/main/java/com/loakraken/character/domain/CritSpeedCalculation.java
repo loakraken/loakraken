@@ -576,7 +576,8 @@ public final class CritSpeedCalculation {
                   CritEffectTable.Target.CATEGORY,
                   category,
                   toggle.value(),
-                  toggle.text()));
+                  toggle.text(),
+                  CritEffectTable.CATEGORY_TOGGLE_CONDITIONS.get(toggle.key())));
     var classStateCrit =
         sources.stream()
             .filter(

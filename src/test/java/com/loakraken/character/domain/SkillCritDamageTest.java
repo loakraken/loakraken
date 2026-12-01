@@ -332,12 +332,16 @@ class SkillCritDamageTest {
   void 스킬별_값에_넣지_않은_켠_가정은_한_문장으로_알린다() {
     var sources =
         List.of(
-            assumed("선봉장의 함성(진격 태세 랜스 스킬)(선봉장의 함성)", "18"),
+            // 바깥 가정(자기 상태·분류 한정이 아닌 이름)의 예. 지금 표에는 이런 치명타 피해 가정이 없다.
+            assumed("파티 치명타 피해 가정(시험)", "18"),
             assumed("악마화 상태 가정(악마화)", "30"),
-            assumed("해방 스킬 코어 3개 소모 가정(치명타 피해)(분노의 망치)", "51"));
+            assumed("해방 스킬 코어 3개 소모 가정(치명타 피해)(분노의 망치)", "51"),
+            // 분류 한정 토글(랜스 스킬 몫)도 스킬별 값에 있어 빠진다(계산 검증 12-01).
+            assumed("선봉장의 함성(진격 태세 랜스 스킬)(선봉장의 함성)", "45"));
     assertThat(CritSpeedCalculation.skillExcludedDamageNote(sources))
-        .isEqualTo("켠 가정(선봉장의 함성) 치명타 피해 +18%는 스킬별 값에 넣지 않았어요.");
+        .isEqualTo("켠 가정(파티 치명타 피해 가정) 치명타 피해 +18%는 스킬별 값에 넣지 않았어요.");
     assertThat(CritSpeedCalculation.skillExcludedDamageNote(List.of(sources.get(1)))).isNull();
+    assertThat(CritSpeedCalculation.skillExcludedDamageNote(List.of(sources.get(3)))).isNull();
   }
 
   private static CritSpeedCalculation.Source assumed(String name, String value) {

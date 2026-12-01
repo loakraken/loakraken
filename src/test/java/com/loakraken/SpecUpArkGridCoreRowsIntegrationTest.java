@@ -117,6 +117,33 @@ class SpecUpArkGridCoreRowsIntegrationTest {
         .filteredOn(core -> core.path("id").asText().matches("ARK_GRID_CORE:\\d+:20"))
         .isNotEmpty();
 
+    // 줄 상세(웹 카드): 코어 줄 id도 200이고 목록과 같은 줄(전투력 Δ·Δk·비용 미확정 이유)을 준다. 404면 웹이 '후보가 바뀌었어요'로 목록을 다시 부른다.
+    for (var core : cores) {
+      var id = core.path("id").asText();
+      var detail =
+          data(
+              get(
+                  "/api/v1/characters/spec-up/candidates/"
+                      + encode(id)
+                      + "?characterName="
+                      + encode(NAME)));
+      var row = detail.path("candidate");
+      assertThat(row.path("id").asText()).isEqualTo(id);
+      assertThat(row.path("deltaCombatPower").decimalValue())
+          .isEqualByComparingTo(core.path("deltaCombatPower").decimalValue());
+      assertThat(row.path("deltaKrakenScore").toString())
+          .isEqualTo(core.path("deltaKrakenScore").toString());
+      assertThat(row.at("/cost/code").asText()).isEqualTo("CORE_COST_UNCONFIRMED");
+      // 비용을 모르는 이유 문장(웹 툴팁)이 비어 있지 않다.
+      assertThat(row.at("/cost/basis").asText()).contains("코어 포인트").isNotBlank();
+      assertThat(detail.path("combatPowerAfter").decimalValue())
+          .isEqualByComparingTo(
+              detail
+                  .path("combatPowerBefore")
+                  .decimalValue()
+                  .add(core.path("deltaCombatPower").decimalValue()));
+    }
+
     // 목록에만: 추천 순서(세 기준)·목표 경로의 단계와 비용 모름 목록에 코어가 없다.
     for (var sort : List.of("EFFICIENCY", "DELTA", "KRAKEN")) {
       var path =

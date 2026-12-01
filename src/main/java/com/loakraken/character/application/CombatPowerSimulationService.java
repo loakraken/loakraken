@@ -2569,7 +2569,6 @@ public class CombatPowerSimulationService {
     return armorGate.state(snapshot) != ArmorCpGate.State.OPEN;
   }
 
-  /** 방어구 전투력 문 스위치가 켜졌는지(캐시 키·규칙 버전에 쓴다). */
   /**
    * 스펙업 코어 줄의 목표 포인트(지금 포인트보다 큰 코어 표 구간 시작, 등급 상한까지). ARK_GRID_CORE 변경으로 이 값을 주면 같은 코어 표로 계산된다.
    * 계산하지 않는 코어는 빈 목록.
@@ -2587,6 +2586,7 @@ public class CombatPowerSimulationService {
     return CombatPowerArkGridModel.core(arkGridCoefficients, slot).reason() == null;
   }
 
+  /** 방어구 전투력 문 스위치가 켜졌는지(캐시 키·규칙 버전에 쓴다). */
   public boolean armorGateEnabled() {
     return armorGate.enabled();
   }

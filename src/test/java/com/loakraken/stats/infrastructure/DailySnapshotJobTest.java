@@ -64,6 +64,16 @@ class DailySnapshotJobTest {
     verify(service, never()).build();
   }
 
+  /** 처리정지 반영은 임대를 잡은 인스턴스만 한다(코드 리뷰 #1281 P3-1: 다른 인스턴스의 만들기와 겹치지 않게). */
+  @Test
+  void 임대를_못_잡으면_처리정지_반영도_하지_않는다() {
+    when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+    when(ops.get(DailySnapshotJob.LEASE)).thenReturn("other");
+    job.check();
+    verify(service, never()).applyExclusion();
+    verify(service, never()).build();
+  }
+
   @Test
   void 만들면_성공_지표를_남긴다() {
     when(service.build())

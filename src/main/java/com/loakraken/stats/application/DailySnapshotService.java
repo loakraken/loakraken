@@ -56,8 +56,9 @@ public class DailySnapshotService {
             now,
             conditions,
             conditions.since(now),
-            today.minusDays(KEEP_RANK_DAYS),
-            today.minusDays(KEEP_SHARE_DAYS));
+            // 오늘을 넣어 순위 35개·직업 비율 365개 날짜를 남긴다.
+            today.minusDays(KEEP_RANK_DAYS - 1),
+            today.minusDays(KEEP_SHARE_DAYS - 1));
     // 만들기는 시작 때 스냅숏을 본다. 그 사이 처리정지 목록에 든 캐릭터의 줄은 커밋 바로 뒤 여기서 지운다(보안 12-02).
     var after = snapshots.applyExclusion();
     return new DailySnapshotPort.Built(

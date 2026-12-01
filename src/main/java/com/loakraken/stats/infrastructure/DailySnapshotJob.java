@@ -74,6 +74,9 @@ class DailySnapshotJob {
       initialDelayString = "${stats.daily-snapshot.check:10m}",
       fixedDelayString = "${stats.daily-snapshot.check:10m}")
   synchronized void check() {
+    // 임대를 잡은 인스턴스만 반영한다(여러 인스턴스가 만들기와 겹쳐 직렬화 오류로 시도를 쓰지 않게, 코드 리뷰 #1281 P3-1). 임대를 못 잡으면 잡은 쪽이
+    // 반영한다.
+    if (!hold(Duration.ofMinutes(10))) return;
     try {
       var purged = snapshots.applyExclusion();
       if (purged.any()) {

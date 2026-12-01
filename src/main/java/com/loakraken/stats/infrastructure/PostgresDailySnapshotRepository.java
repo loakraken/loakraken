@@ -100,7 +100,7 @@ class PostgresDailySnapshotRepository implements DailySnapshotPort {
               .param("date", date)
               .param("metric", metric.name())
               .update();
-    // 전체 서버만, 1~4명 칸은 NULL(역할 둘 가운데 하나라도 1~4면 둘 다).
+    // 전체 서버만, 1~4명 칸은 NULL(딜러·서포터·역할 모름 가운데 하나라도 1~4면 딜러·서포터 둘 다, 보안 12-02).
     long shareRows =
         PostgresStatsRepository.population(conditions, since, null)
             .statement(
@@ -111,17 +111,21 @@ class PostgresDailySnapshotRepository implements DailySnapshotPort {
                 INSERT INTO class_share_daily (snapshot_date, class_name, characters, dealers, supports)
                 SELECT :date, class_name,
                   CASE WHEN n BETWEEN 1 AND :small THEN NULL ELSE n END,
-                  CASE WHEN d BETWEEN 1 AND :small OR s BETWEEN 1 AND :small THEN NULL ELSE d END,
-                  CASE WHEN d BETWEEN 1 AND :small OR s BETWEEN 1 AND :small THEN NULL ELSE s END
+                  CASE WHEN d BETWEEN 1 AND :small OR s BETWEEN 1 AND :small
+                    OR n - d - s BETWEEN 1 AND :small THEN NULL ELSE d END,
+                  CASE WHEN d BETWEEN 1 AND :small OR s BETWEEN 1 AND :small
+                    OR n - d - s BETWEEN 1 AND :small THEN NULL ELSE s END
                 FROM counted
                 """,
                 jdbc)
             .param("date", date)
             .param("small", MIN_CELL - 1)
             .update();
+    // 분모는 저장한 칸의 합이다(참 모집단이 아님, 보안 12-02 F1): 참 모집단을 두면 숨긴 칸이 하나뿐인 날 그 칸 = 모집단 − 보이는 칸 합으로 드러난다.
     long population =
-        PostgresStatsRepository.population(conditions, since, null)
-            .statement("SELECT COUNT(*) FROM pop", jdbc)
+        jdbc.sql(
+                "SELECT COALESCE(SUM(characters), 0) FROM class_share_daily WHERE snapshot_date = :date")
+            .param("date", date)
             .query(Long.class)
             .single();
     insertRun(date, RANK, builtAt, revision, rankRows, null);

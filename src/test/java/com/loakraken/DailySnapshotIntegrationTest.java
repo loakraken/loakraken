@@ -132,6 +132,10 @@ class DailySnapshotIntegrationTest {
   @Test
   void 직업_비율은_전체_서버만이고_1에서_4명_칸은_비운다() {
     표본();
+    // 라: 5명 가운데 4명 딜러·1명 역할 모름 → 역할 모름이 1~4라 딜러·서포터 둘 다 비움.
+    var day = now.minus(1, ChronoUnit.DAYS);
+    for (int i = 0; i < 5; i++)
+      insert(SERVER, "스냅숏라" + i, "스냅숏직업라", "1700", "2000", i < 4 ? "DEALER" : null, day);
     inWindow().build();
     var shares = new HashMap<String, Long[]>();
     jdbc.sql(
@@ -152,7 +156,9 @@ class DailySnapshotIntegrationTest {
     assertThat(shares.get(CLASS_B)).containsExactly(5L, 5L, 0L);
     // 다: 2명이라 인원도 비움(서포터 2명도 비움).
     assertThat(shares.get(CLASS_C)).containsExactly(null, null, null);
-    // 서버별 줄은 없다(표에 서버 열이 없음). 분모는 그날 모집단이고 /rankings 기본 모집단과 같다.
+    assertThat(shares.get("스냅숏직업라")).containsExactly(5L, null, null);
+    // 서버별 줄은 없다(표에 서버 열이 없음). 분모는 저장한 칸의 합이다(보안 12-02 F1): 숨긴 칸(다 2명)을 분모 − 보이는 칸
+    // 합으로 되살릴 수 없다(늘 0).
     long population =
         jdbc.sql(
                 "SELECT population FROM stats_daily_run WHERE snapshot_date = :d"
@@ -160,9 +166,16 @@ class DailySnapshotIntegrationTest {
             .param("d", inWindow().today())
             .query(Long.class)
             .single();
+    long visible =
+        jdbc.sql(
+                "SELECT COALESCE(SUM(characters), 0) FROM class_share_daily WHERE snapshot_date = :d")
+            .param("d", inWindow().today())
+            .query(Long.class)
+            .single();
+    assertThat(population).isEqualTo(visible);
     clearCache();
-    assertThat(population)
-        .isEqualTo(data("/api/v1/rankings?size=1").at("/meta/population").asLong());
+    long truePopulation = data("/api/v1/rankings?size=1").at("/meta/population").asLong();
+    assertThat(truePopulation - population).isGreaterThanOrEqualTo(2);
   }
 
   @Test
@@ -222,23 +235,28 @@ class DailySnapshotIntegrationTest {
     var service = inWindow();
     var today = service.today();
     var keep = today.minusDays(10);
-    var oldRank = today.minusDays(DailySnapshotService.KEEP_RANK_DAYS + 1);
-    var oldShare = today.minusDays(DailySnapshotService.KEEP_SHARE_DAYS + 1);
-    for (var date : List.of(keep, oldRank))
+    // 오늘을 넣어 35개·365개 날짜: 가장 오래 남는 날은 34일 전·364일 전, 그 하루 전은 지운다.
+    var edgeRank = today.minusDays(DailySnapshotService.KEEP_RANK_DAYS - 1);
+    var oldRank = today.minusDays(DailySnapshotService.KEEP_RANK_DAYS);
+    var edgeShare = today.minusDays(DailySnapshotService.KEEP_SHARE_DAYS - 1);
+    var oldShare = today.minusDays(DailySnapshotService.KEEP_SHARE_DAYS);
+    for (var date : List.of(keep, edgeRank, oldRank))
       jdbc.sql(
               "INSERT INTO ranking_daily SELECT :d, 'COMBAT_POWER', character_id, 1, 1, 1"
                   + " FROM characters WHERE character_name = '스냅숏가0' AND server_name = :s")
           .param("d", date)
           .param("s", SERVER)
           .update();
-    for (var date : List.of(keep, oldShare))
+    for (var date : List.of(keep, edgeShare, oldShare))
       jdbc.sql("INSERT INTO class_share_daily VALUES (:d, :c, 5, 5, 0)")
           .param("d", date)
           .param("c", CLASS_A)
           .update();
     service.build();
-    assertThat(dates("ranking_daily")).contains(keep, today).doesNotContain(oldRank);
-    assertThat(dates("class_share_daily")).contains(keep, today).doesNotContain(oldShare);
+    assertThat(dates("ranking_daily")).contains(keep, edgeRank, today).doesNotContain(oldRank);
+    assertThat(dates("class_share_daily"))
+        .contains(keep, edgeShare, today)
+        .doesNotContain(oldShare);
 
     // 캐릭터 행을 지우면(보관 정리·삭제 요청) 그 캐릭터의 순위 줄도 함께 지워진다.
     jdbc.sql("DELETE FROM characters WHERE character_name = '스냅숏가0' AND server_name = :s")

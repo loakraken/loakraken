@@ -75,7 +75,8 @@ public record CritSpeedResponse(
                 crit.damage().skillLimited(),
                 crit.damage().skillUnconfirmed().stream()
                     .map(CritSpeedSkillTripodResponse::from)
-                    .toList()),
+                    .toList(),
+                crit.damage().skillExcludedNote()),
             crit.unavailableReason(),
             crit.mainSkillRate(),
             crit.mainSkillCount(),
@@ -185,7 +186,12 @@ public record CritSpeedResponse(
               description =
                   "조건부라 합산하지 않은 트라이포드 치명타 피해(확률로 걸리는 효과, 다른 대상, '…상태에서'·'…일 때' 등). condition에 조건이 늘 있다")
           @OptionalResponse
-          List<CritSpeedSkillTripodResponse> damageConditional) {
+          List<CritSpeedSkillTripodResponse> damageConditional,
+      @Schema(
+              description =
+                  "이 스킬의 기본 치명타 피해(%): 200 + 관측 + 직업 상태 가정. damage = damageBase + damageTripod(null이면 0) + damageNodes 값 합. 켠 가정(crit.damage.skillExcludedNote)은 들지 않는다")
+          @OptionalResponse
+          BigDecimal damageBase) {
     static CritSpeedSkillResponse from(CritSpeedCalculation.SkillCrit skill) {
       return new CritSpeedSkillResponse(
           skill.name(),
@@ -203,7 +209,8 @@ public record CritSpeedResponse(
           skill.damageNodes().stream().map(CritSpeedSkillTripodResponse::from).toList(),
           skill.damageTripod(),
           skill.damageTripods().stream().map(CritSpeedSkillTripodResponse::from).toList(),
-          skill.damageConditional().stream().map(CritSpeedSkillTripodResponse::from).toList());
+          skill.damageConditional().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageBase());
     }
   }
 
@@ -288,7 +295,14 @@ public record CritSpeedResponse(
               description =
                   "소속 스킬을 공식 자료로 가릴 수 없는 분류(포격 스킬, 핸드건 및 라이플 스킬)의 치명타 피해: 어느 스킬에도 넣지 않았고 condition에 이유를 담는다. 없으면 빈 목록")
           @OptionalResponse
-          List<CritSpeedSkillTripodResponse> skillUnconfirmed) {}
+          List<CritSpeedSkillTripodResponse> skillUnconfirmed,
+      @Schema(
+              description =
+                  "켠 치명타 피해 가정 가운데 skills[].damage에 넣지 않은 것을 알리는 문장(직업 상태 가정은 스킬별 기본, 분류 한정 토글은 그 스킬 노드 몫에 들어 있어 빠짐). 없으면 null",
+              example = "켠 가정(단련) 치명타 피해 +12%는 스킬별 값에 넣지 않았어요.")
+          @NullableResponse
+          @OptionalResponse
+          String skillExcludedNote) {}
 
   public record CritSpeedBluntThornResponse(
       @Schema(description = "EQUIPPED_NODE: 장착 노드 공식 문구, REFERENCE_LEVEL_2: 미장착이라 공식 Lv.2 문구 기준")

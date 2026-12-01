@@ -330,7 +330,9 @@ public final class CritSpeedCalculation {
       // 켠 스킬 한정 치명타 피해 토글 합(total에 포함). 없으면 null.
       BigDecimal skillLimited,
       // 소속 스킬을 공식 자료로 가릴 수 없어 어느 스킬에도 넣지 않은 분류 치명타 피해(조건 칸에 이유).
-      List<SkillTripod> skillUnconfirmed) {}
+      List<SkillTripod> skillUnconfirmed,
+      // 켠 가정 가운데 스킬별 치명타 피해에 넣지 않은 것(직업 상태·분류 한정 토글이 아닌 가정)을 알리는 문장. 없으면 null(계산 검증 12-01).
+      String skillExcludedNote) {}
 
   public record SpeedAxis(
       BigDecimal observed,
@@ -392,7 +394,10 @@ public final class CritSpeedCalculation {
       List<SkillTripod> damageNodes,
       BigDecimal damageTripod,
       List<SkillTripod> damageTripods,
-      List<SkillTripod> damageConditional) {}
+      List<SkillTripod> damageConditional,
+      // 스킬별 기본 치명타 피해: 200 + 관측 + 직업 상태 가정. damage = damageBase + damageTripod(null이면 0) +
+      // damageNodes 합.
+      BigDecimal damageBase) {}
 
   /** 스킬 한정 노드 하나(정답표 6-1). target·skill은 CritEffectTable.SkillBonus와 같다. value는 배수까지 곱한 값. */
   record NodeBonus(
@@ -665,7 +670,8 @@ public final class CritSpeedCalculation {
                         .add(sum(sources, Kind.ASSUMED, Axis.CRIT_DAMAGE))),
                 scale(sum(sources, Kind.ASSUMED, Axis.CRIT_DAMAGE)),
                 skillLimited(toggles, Axis.CRIT_DAMAGE),
-                List.copyOf(skillUnconfirmed)),
+                List.copyOf(skillUnconfirmed),
+                skillExcludedDamageNote(sources)),
             critRead ? null : "치명 스탯을 읽지 못해 치명타 적중률을 계산하지 않았어요.",
             mainSkill == null ? null : mainSkill.rate(),
             mainSkill == null ? null : mainSkill.count(),
@@ -910,6 +916,33 @@ public final class CritSpeedCalculation {
     }
   }
 
+  /**
+   * 켠 치명타 피해 가정 가운데 스킬별 값(skills[].damage)에 넣지 않은 것을 한 번 알린다(계산 검증 12-01, 스킬별 치명타 적중률과 같은 규칙). 직업
+   * 상태 가정은 스킬별 기본에, 분류 한정 토글(해방 스킬 등)은 그 스킬 노드 몫에 들어 있어 빼고 센다. 없으면 null.
+   */
+  static String skillExcludedDamageNote(List<Source> sources) {
+    var names = new java.util.LinkedHashSet<String>();
+    var total = BigDecimal.ZERO;
+    for (var source : sources)
+      if (source.kind() == Kind.ASSUMED
+          && source.axis() == Axis.CRIT_DAMAGE
+          && !source.classState()
+          && !CritEffectTable.categoryLimitedToggleSource(source.name())
+          && source.value() != null
+          && source.value().signum() != 0) {
+        var name = source.name() == null ? "" : source.name();
+        int open = name.indexOf('(');
+        names.add(open > 0 ? name.substring(0, open).strip() : name);
+        total = total.add(source.value());
+      }
+    if (names.isEmpty()) return null;
+    return "켠 가정("
+        + String.join("·", names)
+        + ") 치명타 피해 +"
+        + plain(scale(total))
+        + "%는 스킬별 값에 넣지 않았어요.";
+  }
+
   private static BigDecimal classState(List<Source> sources, Axis axis) {
     return sources.stream()
         .filter(source -> source.axis() == axis && source.classState())
@@ -1125,15 +1158,16 @@ public final class CritSpeedCalculation {
               List.copyOf(conditional),
               scale(nodeSum),
               List.copyOf(nodes),
-              // 트라이포드 문구를 못 읽은 스킬은 트라이포드 몫을 더하지 않는다(damageTripod null).
-              scale(
-                  critDamage
-                      .add(damageSum)
-                      .add(damageTripodSum == null ? BigDecimal.ZERO : damageTripodSum)),
+              // 트라이포드 문구를 못 읽은 스킬은 트라이포드 몫을 더하지 않는다(damageTripod null). 부분은 모두 소수 둘째 자리라 합이 그대로
+              // 맞는다.
+              scale(critDamage)
+                  .add(damageSum)
+                  .add(damageTripodSum == null ? BigDecimal.ZERO : damageTripodSum),
               List.copyOf(damageNodes),
               damageTripodSum == null ? null : scale(damageTripodSum),
               known ? List.copyOf(damageCounted) : List.of(),
-              List.copyOf(damageConditional)));
+              List.copyOf(damageConditional),
+              scale(critDamage)));
     }
     result.sort(java.util.Comparator.comparing(SkillCrit::name));
     for (var hit : coreHits.entrySet()) {

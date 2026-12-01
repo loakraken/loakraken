@@ -131,6 +131,7 @@ class SpecUpDetailMismatchTest {
             "DAMAGE",
             null,
             null,
+            null,
             null);
     return new SpecUpService.Guide(
         "캐릭터",

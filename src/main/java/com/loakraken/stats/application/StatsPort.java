@@ -184,7 +184,9 @@ public interface StatsPort {
       ArkPassiveSummary arkPassive,
       EstherWeapon estherWeapon,
       String imageUrl,
-      String guildName) {}
+      String guildName,
+      /** 내부 캐릭터 ID(응답에 없음). 일별 스냅숏의 어제 순위를 찾는 데만 쓴다. */
+      java.util.UUID characterId) {}
 
   /** 아크 패시브 진화·깨달음·도약 포인트와 직업 각인(공식 ArkPassive.Title). 못 읽은 값은 null. */
   record ArkPassiveSummary(

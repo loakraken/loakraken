@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>막기 스위치({@code combat-power.raw-shape-guard.enforce})가 켜져 있고, 조회 때 남긴 형태 판정에 HARD 규칙이 하나라도
  *       있으면 막는다. 판정이 없는 옛 캐시(null)는 막지 않는다.
+ *   <li>관대하게 읽은 조회({@link #DEGRADED})는 막기 스위치와 상관없이 막는다.
  *   <li>화면별 끄기 스위치({@code combat-power.kill.<화면>})가 켜져 있으면 원문과 상관없이 막는다.
  * </ul>
  *
@@ -22,6 +23,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class CombatPowerGuard {
   public static final String ENFORCE = "combat-power.raw-shape-guard.enforce";
+
+  /**
+   * 공식 원문의 정해 둔 칸이 바뀐 형태(빈 문자열·다른 종류·정수인 실수)로 와서 그 칸을 비우고 읽은 조회의 판정 id. 모델이 쓰는 칸을 잃었을 수 있어 막기 스위치와
+   * 상관없이 모든 계산 화면이 막는다(PM 총괄 12-01, 숫자를 추측으로 내지 않음).
+   */
+  public static final String DEGRADED = "D1_DEGRADED_FIELD";
 
   /** 끄기 스위치 단위. key는 설정 이름 끝(combat-power.kill.key)이자 지표 태그 값. */
   public enum Surface {
@@ -73,8 +80,14 @@ public class CombatPowerGuard {
     return cause(result == null ? null : result.shapeVerdict(), surface) != null;
   }
 
+  /** 관대하게 읽은 조회인가(막기 스위치와 상관없이 막힌다). */
+  public static boolean degraded(List<String> shapeVerdict) {
+    return shapeVerdict != null && shapeVerdict.contains(DEGRADED);
+  }
+
   private String cause(List<String> shapeVerdict, Surface surface) {
     if (killed(surface)) return "kill";
+    if (degraded(shapeVerdict)) return "degraded";
     if (failed(shapeVerdict) && enforced()) return "shape";
     return null;
   }

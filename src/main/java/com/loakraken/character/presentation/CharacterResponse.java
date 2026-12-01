@@ -209,7 +209,7 @@ public record CharacterResponse(
       @Schema(
               description =
                   "UNSUPPORTED 이유 코드(화면은 이 코드로 그림). 그 밖에는 null. 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회"
-                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 무기·아크 패시브·팔 보호구 칸 등 — 를 읽지 못함, reason에 읽지 못한 부분)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때만). 열린"
+                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 무기·아크 패시브·팔 보호구 칸 등 — 를 읽지 못함, reason에 읽지 못한 부분)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). 열린"
                       + " 값이라 단계마다 늘 수 있음 — 모르는 코드는 '-'로 그림",
               example = "INPUT_PENDING")
           @NullableResponse
@@ -451,7 +451,7 @@ public record CharacterResponse(
               description =
                   "UNSUPPORTED 이유 코드(열린 값, 모르는 코드는 '준비 중'으로 그림). 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회 결과 —"
                       + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·UNAVAILABLE(팔찌 옵션·무기·아크 패시브가 없거나 계산"
-                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때만). OK면 null",
+                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). OK면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String reasonCode,
@@ -558,7 +558,7 @@ public record CharacterResponse(
               description =
                   "UNSUPPORTED 이유 코드(열린 값, 모르는 코드는 '준비 중'으로 그림). 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회 결과 —"
                       + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·UNAVAILABLE(아크 그리드·무기·아크 패시브가 없거나 계산"
-                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때만). OK면 null",
+                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). OK면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String reasonCode,

@@ -1,0 +1,352 @@
+package com.loakraken;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import com.loakraken.market.application.MarketAuctionService;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * 2부 대비 관대한 읽기(PM 총괄 12-01): 공식 armory 원문의 정해 둔 칸이 바뀐 형태(빈 문자열·다른 종류·정수인 실수)로 와도 검색 전체가 502가 되지
+ * 않는다. 그 칸만 비워 읽고, 프로필·장비 목록은 그대로 보이며, 막기 스위치가 꺼져 있어도 모든 전투력·스펙업 화면이 숫자 없이
+ * GAME_UPDATE_UNSUPPORTED다. 저장 효율도 비운다. 소수가 남는 실수는 오늘처럼 오류다. 공식 API는 이 시험의 대역 서버다.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {
+      "spec-up.enabled=true",
+      "kraken-score.enabled=true",
+      "combat-power-sim.enabled=true",
+      "combat-power-sim.gem-ranking.enabled=true",
+      "crit-speed.enabled=true"
+    })
+@DirtiesContext
+class ArmoryDegradedRawIntegrationTest {
+  private static final String SERVER = "원문형태서버";
+  private static final String CODE = "GAME_UPDATE_UNSUPPORTED";
+  private static final String SENTENCE = "게임 업데이트로 바뀐 캐릭터 정보라 아직 계산하지 않아요";
+  private static final JsonMapper MAPPER = new JsonMapper();
+  private static volatile String armory = "null";
+  private static final HttpServer SERVER_STUB = stub();
+  @LocalServerPort int port;
+  @Autowired JdbcClient jdbc;
+  @Autowired StringRedisTemplate redis;
+  @MockitoBean MarketAuctionService auctions;
+
+  @DynamicPropertySource
+  static void properties(DynamicPropertyRegistry properties) {
+    properties.add(
+        "lostark.base-url", () -> "http://127.0.0.1:" + SERVER_STUB.getAddress().getPort());
+    properties.add("lostark.api-key", () -> "local-test-token");
+  }
+
+  @AfterAll
+  static void stop() {
+    SERVER_STUB.stop(0);
+  }
+
+  @BeforeEach
+  @AfterEach
+  void 정리() {
+    jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
+    var keys = redis.keys("*원문형태*");
+    if (keys != null && !keys.isEmpty()) redis.delete(keys);
+  }
+
+  @Test
+  void 아크_패시브가_빈_문자열이면_검색은_200이고_모든_전투력_화면이_막히며_저장_효율은_비어_있다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var name = "원문형태캐";
+    serve(name, raw -> raw.put("ArkPassive", ""));
+
+    var card = ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+
+    // 프로필·장비 목록은 그대로 보인다.
+    assertThat(card.at("/characterName").asString()).isEqualTo(name);
+    assertThat(card.at("/itemLevel").isNumber()).isTrue();
+    assertThat(card.at("/loadout/equipment").size())
+        .isEqualTo(raw().path("ArmoryEquipment").size())
+        .isPositive();
+    // 막기 스위치는 꺼져 있다. 그래도 카드의 계산 값은 모두 숫자 없이 같은 이유다.
+    for (var path : List.of("/braceletEfficiency", "/arkGridEfficiency", "/krakenScore")) {
+      var section = card.at(path);
+      if (section.isMissingNode() || section.isNull()) continue;
+      assertThat(section.path("status").asString()).as(path).isEqualTo("UNSUPPORTED");
+      assertThat(section.path("reasonCode").asString()).as(path).isEqualTo(CODE);
+    }
+    assertThat(card.at("/krakenScore/score").isNull()).isTrue();
+
+    var simulate =
+        ok(
+            post(
+                "/api/v1/characters/combat-power/simulate",
+                "{\"characterName\":\"" + name + "\",\"changes\":[" + gemChange() + "]}"));
+    assertThat(simulate.path("after").isNull()).isTrue();
+    assertThat(simulate.path("delta").isNull()).isTrue();
+    assertThat(simulate.path("contributions"))
+        .isNotEmpty()
+        .allMatch(row -> CODE.equals(row.path("reasonCode").asString()))
+        .allMatch(row -> SENTENCE.equals(row.path("basis").asString()));
+    var contributions =
+        ok(get("/api/v1/characters/combat-power/contributions?characterName=" + encode(name)));
+    assertThat(contributions.path("items"))
+        .allMatch(row -> CODE.equals(row.path("reasonCode").asString()));
+    var guide = ok(get("/api/v1/characters/spec-up?characterName=" + encode(name) + "&limit=5"));
+    assertThat(guide.path("candidates").size()).isZero();
+    assertThat(guide.path("krakenSortUnavailableReason").asString()).isEqualTo(CODE);
+    var path = ok(get("/api/v1/characters/spec-up/path?limit=1&characterName=" + encode(name)));
+    assertThat(path.path("stopReasonCode").asString()).isEqualTo(CODE);
+    assertThat(path.path("steps").size()).isZero();
+    var goal =
+        ok(
+            get(
+                "/api/v1/characters/spec-up/goal?characterName="
+                    + encode(name)
+                    + "&targetCombatPower=999999999"));
+    assertThat(goal.path("stopReasonCode").asString()).isEqualTo(CODE);
+    assertThat(goal.path("finalCombatPower").isNull()).isTrue();
+    var ranking =
+        ok(
+            post(
+                "/api/v1/characters/combat-power/gem-ranking",
+                "{\"characterName\":\"" + name + "\",\"grade\":\"HERO\"}"));
+    assertThat(ranking.path("reasonCode").asString()).isEqualTo(CODE);
+    assertThat(ranking.path("rows").size()).isZero();
+    var crit = post("/api/v1/characters/crit-speed", "{\"characterName\":\"" + name + "\"}");
+    assertThat(crit.statusCode()).as(crit.body()).isEqualTo(422);
+    assertThat(MAPPER.readTree(crit.body()).path("code").asString()).isEqualTo(CODE);
+
+    // 저장 효율은 계산하지 않고 비운다(판정은 남긴다).
+    var row = storedEfficiency(name);
+    assertThat(row.get("shape_verdict").toString()).contains("D1_DEGRADED_FIELD");
+    for (var column :
+        List.of(
+            "bracelet_efficiency_pct",
+            "ark_grid_gem_pct",
+            "bracelet_real_pct",
+            "ark_grid_real_pct")) assertThat(row.get(column)).as(column).isNull();
+  }
+
+  @Test
+  void 같은_원문을_오늘_모양으로_받으면_계산하고_효율을_저장한다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var name = "원문형태대조";
+    serve(name, raw -> {});
+
+    var card = ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+
+    assertThat(card.toString()).doesNotContain(CODE);
+    assertThat(card.at("/krakenScore/status").asString()).isEqualTo("OK");
+    var row = storedEfficiency(name);
+    assertThat(String.valueOf(row.get("shape_verdict"))).doesNotContain("D1_DEGRADED_FIELD");
+    assertThat(
+            java.util.stream.Stream.of(
+                    "bracelet_efficiency_pct",
+                    "ark_grid_gem_pct",
+                    "bracelet_real_pct",
+                    "ark_grid_real_pct")
+                .map(row::get))
+        .anyMatch(java.util.Objects::nonNull);
+  }
+
+  @Test
+  void 포인트_값이_정수인_실수면_읽고_막으며_소수가_남으면_오늘처럼_오류다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var whole = "원문형태정수";
+    serve(
+        whole,
+        raw -> {
+          for (var point : raw.path("ArkPassive").path("Points"))
+            ((ObjectNode) point).put("Value", point.path("Value").asInt() + 0.0);
+        });
+    var card = ok(get("/api/v1/characters/search?characterName=" + encode(whole)));
+    assertThat(card.at("/krakenScore/reasonCode").asString()).isEqualTo(CODE);
+    assertThat(card.at("/loadout/arkPassive/points/0/value").asInt())
+        .isEqualTo(raw().path("ArkPassive").path("Points").get(0).path("Value").asInt());
+
+    var fraction = "원문형태소수";
+    serve(
+        fraction,
+        raw -> ((ObjectNode) raw.path("ArkPassive").path("Points").get(0)).put("Value", 0.5));
+    var error = get("/api/v1/characters/search?characterName=" + encode(fraction));
+    assertThat(error.statusCode()).as(error.body()).isEqualTo(502);
+    assertThat(MAPPER.readTree(error.body()).path("code").asString())
+        .isEqualTo("LOST_ARK_API_ERROR");
+  }
+
+  /**
+   * 리뷰 P3, PM 총괄 12-01: 관대하게 읽은 조회는 장비 요약·수집품·연마 줄을 쓰지 않는다. 비운 칸이 통계에서 '없음'으로 읽히지 않게 예전 행을 그대로
+   * 둔다(효율 행에는 판정만 남는다).
+   */
+  @Test
+  void 관대하게_읽은_조회는_저장된_장비_요약을_바꾸지_않는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var name = "원문형태요약";
+    serve(name, raw -> {});
+    ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+    storedEfficiency(name);
+    var before = summaryRows(name);
+    assertThat(before).hasSize(1);
+
+    // 캐시를 비우고 같은 캐릭터를 바뀐 모양으로 다시 조회한다.
+    var keys = redis.keys("*원문형태*");
+    if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    serve(name, raw -> raw.put("ArkPassive", ""));
+    ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+    for (int i = 0;
+        i < 100 && !String.valueOf(storedEfficiency(name).get("shape_verdict")).contains("D1");
+        i++) Thread.sleep(50);
+    assertThat(String.valueOf(storedEfficiency(name).get("shape_verdict")))
+        .contains("D1_DEGRADED_FIELD");
+    // 작업자의 나머지 쓰기가 있었다면 끝났을 만큼 기다린 뒤 본다.
+    Thread.sleep(500);
+
+    assertThat(summaryRows(name)).isEqualTo(before);
+  }
+
+  private List<Map<String, Object>> summaryRows(String name) {
+    return jdbc.sql(
+            """
+        SELECT s.summary_id, s.observed_at, s.last_confirmed_at, s.ark_passive_title, s.features_hash
+        FROM character_equipment_summary s JOIN characters c ON c.character_id = s.character_id
+        WHERE c.server_name = :s AND c.character_name = :n ORDER BY s.summary_id
+        """)
+        .param("s", SERVER)
+        .param("n", name)
+        .query()
+        .listOfRows();
+  }
+
+  /** 저장된 효율 행(쓰기는 작업자에서 하므로 관측 시각이 생길 때까지 기다린다). */
+  private Map<String, Object> storedEfficiency(String name) throws Exception {
+    Map<String, Object> row = Map.of();
+    for (int i = 0; i < 100; i++) {
+      var rows =
+          jdbc.sql(
+                  """
+              SELECT bracelet_efficiency_pct, ark_grid_gem_pct, bracelet_real_pct,
+                ark_grid_real_pct, shape_verdict, efficiency_observed_at
+              FROM characters WHERE server_name = :s AND character_name = :n
+              """)
+              .param("s", SERVER)
+              .param("n", name)
+              .query()
+              .listOfRows();
+      if (!rows.isEmpty() && rows.getFirst().get("efficiency_observed_at") != null)
+        return rows.getFirst();
+      Thread.sleep(50);
+    }
+    assertThat(row).as("효율 행이 저장되지 않음").isNotEmpty();
+    return row;
+  }
+
+  private static JsonNode raw() throws Exception {
+    return MAPPER
+        .readTree(
+            new ClassPathResource("kraken-score/l01.json")
+                .getContentAsString(StandardCharsets.UTF_8))
+        .path("raw");
+  }
+
+  /** 표본 A 원문을 이름만 바꾸고 change를 적용해 대역 서버가 내게 한다. */
+  private static void serve(String name, Consumer<ObjectNode> change) throws Exception {
+    var raw = (ObjectNode) raw();
+    var profile = (ObjectNode) raw.path("ArmoryProfile");
+    profile.put("CharacterName", name);
+    profile.put("ServerName", SERVER);
+    // 익명화한 표본 원문은 프로필 숫자가 없어 공식 응답 모양으로 채운다.
+    profile.put("CharacterLevel", 70);
+    profile.put("ItemAvgLevel", "1,770.00");
+    profile.put("CombatPower", "4,070.75");
+    change.accept(raw);
+    armory = MAPPER.writeValueAsString(raw);
+  }
+
+  private String gemChange() throws Exception {
+    var gem = raw().path("ArmoryGem").path("Gems").get(0);
+    int level = gem.path("Level").asInt();
+    return "{\"kind\":\"GEM_LEVEL\",\"slot\":"
+        + gem.path("Slot").asInt()
+        + ",\"level\":"
+        + (level >= 10 ? 9 : level + 1)
+        + "}";
+  }
+
+  private static HttpServer stub() {
+    try {
+      var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      server.createContext(
+          "/",
+          exchange -> {
+            var path = exchange.getRequestURI().getPath();
+            var json = path.endsWith("/siblings") ? "[]" : armory;
+            var bytes = json.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+          });
+      server.start();
+      return server;
+    } catch (java.io.IOException exception) {
+      throw new IllegalStateException(exception);
+    }
+  }
+
+  private JsonNode ok(HttpResponse<String> response) throws Exception {
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return MAPPER.readTree(response.body()).path("data");
+  }
+
+  private HttpResponse<String> get(String pathAndQuery) throws Exception {
+    return HttpClient.newHttpClient()
+        .send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + pathAndQuery))
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> post(String path, String body) throws Exception {
+    return HttpClient.newHttpClient()
+        .send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+}

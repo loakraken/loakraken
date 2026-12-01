@@ -102,7 +102,7 @@ public record ReceiptResponse(
           Instant observedAt,
       @Schema(
               description =
-                  "UNAVAILABLE의 이유 코드. 지금 값: GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보라 계산하지 않음 — 2부 대비 막기·끄기 스위치가 켜졌을 때만, 골드에 넣지 않음). 그 밖(캐릭터를 찾지 못한 UNAVAILABLE 포함)은 null",
+                  "UNAVAILABLE의 이유 코드. 지금 값: GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보라 계산하지 않음 — 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만, 골드에 넣지 않음). 그 밖(캐릭터를 찾지 못한 UNAVAILABLE 포함)은 null",
               example = "GAME_UPDATE_UNSUPPORTED")
           @NullableResponse
           String unavailableReasonCode) {

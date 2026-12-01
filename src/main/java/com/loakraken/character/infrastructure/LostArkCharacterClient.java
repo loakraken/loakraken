@@ -79,7 +79,7 @@ class LostArkCharacterClient implements CharacterDetailsPort {
             armory.toLoadout(),
             toDomain(siblings),
             armory.coverage(Arrays.asList(siblings)));
-    var inputs = armoryInputs(armoryPayload.json());
+    var inputs = armoryInputs(armoryPayload);
     return new FetchedCharacter(
         details,
         armoryPayload.json(),
@@ -97,7 +97,7 @@ class LostArkCharacterClient implements CharacterDetailsPort {
     if (!UserKeyContext.applied())
       rawDump.ifAvailable(dump -> dump.write(profile, armoryPayload.json()));
     var details = new CharacterDetails(profile, armory.toLoadout(), null, armory.coverage(null));
-    var inputs = armoryInputs(armoryPayload.json());
+    var inputs = armoryInputs(armoryPayload);
     return new FetchedCharacter(
         details, armoryPayload.json(), null, inputs.krakenScoreInput(), inputs.shapeVerdict());
   }
@@ -109,6 +109,17 @@ class LostArkCharacterClient implements CharacterDetailsPort {
    * 원문을 한 번 읽어 2부 대비 원본 형태 판정과 크라켄 점수 엔진 입력(#559, 엔진이 읽는 값만 — 원문은 남기지 않음)을 만든다. 둘 다 만들지 못해도 조회는 그대로
    * 성공하고, 그 값만 null이다(로그에 캐릭터 이름 없음). 점수 입력을 만들지 못해도 판정은 남긴다.
    */
+  private ArmoryInputs armoryInputs(Payload<LostArkArmoryResponse> payload) {
+    var inputs = armoryInputs(payload.json());
+    if (payload.degraded().isEmpty()) return inputs;
+    // 관대하게 읽은 조회: 전투력 모델이 쓰는 칸을 잃었을 수 있어 판정에 고정 id를 붙인다. 막기 스위치와 상관없이 모든 계산 화면이 막는다.
+    var verdict = new java.util.ArrayList<String>();
+    if (inputs.shapeVerdict() != null) verdict.addAll(inputs.shapeVerdict());
+    verdict.add(com.loakraken.character.application.CombatPowerGuard.DEGRADED);
+    shapeGuard.ifAvailable(guard -> guard.recordDegraded());
+    return new ArmoryInputs(inputs.krakenScoreInput(), verdict);
+  }
+
   private ArmoryInputs armoryInputs(String armoryJson) {
     tools.jackson.databind.JsonNode armory;
     try {
@@ -204,7 +215,47 @@ class LostArkCharacterClient implements CharacterDetailsPort {
         .toList();
   }
 
-  private record Payload<T>(T value, String json) {}
+  /** degraded: 관대한 읽기로 비운 칸(엄격하게 읽었으면 빈 목록). */
+  private record Payload<T>(T value, String json, List<ArmoryRawLeniency.Degraded> degraded) {
+    Payload {
+      degraded = degraded == null ? List.of() : List.copyOf(degraded);
+    }
+  }
+
+  /**
+   * 엄격하게 읽는다(오늘의 원문은 이 길만 지난다). armory를 읽지 못했을 때만 허용 목록 칸을 비워 다시 읽는다(2부 대비, PM 총괄 12-01). 조회마다 경고
+   * 로그 한 줄에 비운 칸을 모은다(고정 경로 이름·모양·횟수만, 캐릭터 이름·원문 없음). 비울 칸이 없거나 다시 읽어도 실패하면 처음 오류를 그대로 던진다.
+   */
+  private <T> Payload<T> read(String json, Class<T> responseType, Endpoint endpoint) {
+    try {
+      return new Payload<>(mapper.readValue(json, responseType), json, null);
+    } catch (JacksonException strict) {
+      if (endpoint != Endpoint.ARMORY) throw strict;
+      tools.jackson.databind.JsonNode tree;
+      try {
+        tree = mapper.readTree(json);
+      } catch (JacksonException unreadable) {
+        throw strict;
+      }
+      var degraded = ArmoryRawLeniency.normalize(tree);
+      if (degraded.isEmpty()) throw strict;
+      // 조회마다 한 줄(보안 12-01): 고정 경로·모양 쌍을 겹치지 않게 모으고 몇 번인지 센다. 목록 항목마다 줄을 늘리지 않는다.
+      var counts = new java.util.TreeMap<String, Integer>();
+      for (var field : degraded)
+        counts.merge(field.field() + ":" + field.shape().key(), 1, Integer::sum);
+      log.warn(
+          "event=armory_field_degraded fields={}",
+          counts.entrySet().stream()
+              .map(entry -> entry.getKey() + "*" + entry.getValue())
+              .collect(java.util.stream.Collectors.joining(",", "[", "]")));
+      try {
+        return new Payload<>(mapper.treeToValue(tree, responseType), json, degraded);
+      } catch (JacksonException stillUnreadable) {
+        log.warn("event=armory_lenient_read_failed fields={}", degraded.size());
+        throw strict;
+      }
+    }
+  }
 
   /**
    * 공식 캐릭터 응답 본문 상한(#995 리뷰 뒤속, 거래소 응답과 같은 방식): 전체 필터 armory 원본은 실측 100 KB 안팎이라 넉넉히 4 MiB. 넘으면 끝까지
@@ -284,7 +335,7 @@ class LostArkCharacterClient implements CharacterDetailsPort {
                 String json = readCapped(response.getBody(), endpoint);
                 if (json == null || json.isBlank())
                   throw new CharacterException(CharacterErrorCode.LOST_ARK_API_ERROR);
-                var payload = new Payload<>(mapper.readValue(json, responseType), json);
+                var payload = read(json, responseType, endpoint);
                 outcome.set(ApiOutcome.SUCCESS);
                 return payload;
               });

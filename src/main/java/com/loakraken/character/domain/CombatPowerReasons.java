@@ -64,7 +64,7 @@ public final class CombatPowerReasons {
    * 숫자를 하나도 내지 않는다. 스위치가 모두 꺼져 있으면 나오지 않는다.
    */
   public static final Reason GAME_UPDATE_UNSUPPORTED =
-      new Reason("GAME_UPDATE_UNSUPPORTED", "게임 업데이트로 바뀐 장비 정보라 아직 계산하지 않아요");
+      new Reason("GAME_UPDATE_UNSUPPORTED", "게임 업데이트로 바뀐 캐릭터 정보라 아직 계산하지 않아요");
 
   /**
    * 캐릭터 자신의 공식 정보(툴팁 숫자·줄)를 읽지 못해 계산하지 않음(QA v0.3.17 P2-2, PM 총괄 11-30 (A)): 완갑 기본 공격력 +N, 아바타 %,

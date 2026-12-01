@@ -1681,8 +1681,11 @@ public class SpecUpService {
     return com.loakraken.character.domain.GemTrade.bound(gem);
   }
 
-  /** 무기 품질: 지금보다 높은 다음 10 단위 값과 100(추가 피해 식이 0~100 전부를 다룸). */
-  private static void quality(CharacterLoadout loadout, List<Planned> planned) {
+  /**
+   * 무기 품질: 지금보다 높은 다음 10 단위 값과 100(추가 피해 식이 0~100 전부를 다룸). 방어구·장신구 품질 줄은 내지 않는다. 2부에서 품질 0으로 와도(W4)
+   * 0 → 100 같은 가짜 큰 이득 줄이 생기지 않는다.
+   */
+  static void quality(CharacterLoadout loadout, List<Planned> planned) {
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
       if (item == null || !"무기".equals(item.type()) || item.detail() == null) continue;

@@ -223,8 +223,8 @@ class LostArkCharacterClient implements CharacterDetailsPort {
   }
 
   /**
-   * 엄격하게 읽는다(오늘의 원문은 이 길만 지난다). armory를 읽지 못했을 때만 허용 목록 칸을 비워 다시 읽는다(2부 대비, PM 총괄 12-01). 비운 칸마다 경고
-   * 로그 한 줄을 남긴다(고정 경로 이름과 모양만, 캐릭터 이름·원문 없음). 비울 칸이 없거나 다시 읽어도 실패하면 처음 오류를 그대로 던진다.
+   * 엄격하게 읽는다(오늘의 원문은 이 길만 지난다). armory를 읽지 못했을 때만 허용 목록 칸을 비워 다시 읽는다(2부 대비, PM 총괄 12-01). 조회마다 경고
+   * 로그 한 줄에 비운 칸을 모은다(고정 경로 이름·모양·횟수만, 캐릭터 이름·원문 없음). 비울 칸이 없거나 다시 읽어도 실패하면 처음 오류를 그대로 던진다.
    */
   private <T> Payload<T> read(String json, Class<T> responseType, Endpoint endpoint) {
     try {
@@ -239,9 +239,15 @@ class LostArkCharacterClient implements CharacterDetailsPort {
       }
       var degraded = ArmoryRawLeniency.normalize(tree);
       if (degraded.isEmpty()) throw strict;
+      // 조회마다 한 줄(보안 12-01): 고정 경로·모양 쌍을 겹치지 않게 모으고 몇 번인지 센다. 목록 항목마다 줄을 늘리지 않는다.
+      var counts = new java.util.TreeMap<String, Integer>();
       for (var field : degraded)
-        log.warn(
-            "event=armory_field_degraded field={} shape={}", field.field(), field.shape().key());
+        counts.merge(field.field() + ":" + field.shape().key(), 1, Integer::sum);
+      log.warn(
+          "event=armory_field_degraded fields={}",
+          counts.entrySet().stream()
+              .map(entry -> entry.getKey() + "*" + entry.getValue())
+              .collect(java.util.stream.Collectors.joining(",", "[", "]")));
       try {
         return new Payload<>(mapper.treeToValue(tree, responseType), json, degraded);
       } catch (JacksonException stillUnreadable) {

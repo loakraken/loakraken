@@ -203,6 +203,49 @@ class ArmoryDegradedRawIntegrationTest {
         .isEqualTo("LOST_ARK_API_ERROR");
   }
 
+  /**
+   * 리뷰 P3, PM 총괄 12-01: 관대하게 읽은 조회는 장비 요약·수집품·연마 줄을 쓰지 않는다. 비운 칸이 통계에서 '없음'으로 읽히지 않게 예전 행을 그대로
+   * 둔다(효율 행에는 판정만 남는다).
+   */
+  @Test
+  void 관대하게_읽은_조회는_저장된_장비_요약을_바꾸지_않는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var name = "원문형태요약";
+    serve(name, raw -> {});
+    ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+    storedEfficiency(name);
+    var before = summaryRows(name);
+    assertThat(before).hasSize(1);
+
+    // 캐시를 비우고 같은 캐릭터를 바뀐 모양으로 다시 조회한다.
+    var keys = redis.keys("*원문형태*");
+    if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    serve(name, raw -> raw.put("ArkPassive", ""));
+    ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+    for (int i = 0;
+        i < 100 && !String.valueOf(storedEfficiency(name).get("shape_verdict")).contains("D1");
+        i++) Thread.sleep(50);
+    assertThat(String.valueOf(storedEfficiency(name).get("shape_verdict")))
+        .contains("D1_DEGRADED_FIELD");
+    // 작업자의 나머지 쓰기가 있었다면 끝났을 만큼 기다린 뒤 본다.
+    Thread.sleep(500);
+
+    assertThat(summaryRows(name)).isEqualTo(before);
+  }
+
+  private List<Map<String, Object>> summaryRows(String name) {
+    return jdbc.sql(
+            """
+        SELECT s.summary_id, s.observed_at, s.last_confirmed_at, s.ark_passive_title, s.features_hash
+        FROM character_equipment_summary s JOIN characters c ON c.character_id = s.character_id
+        WHERE c.server_name = :s AND c.character_name = :n ORDER BY s.summary_id
+        """)
+        .param("s", SERVER)
+        .param("n", name)
+        .query()
+        .listOfRows();
+  }
+
   /** 저장된 효율 행(쓰기는 작업자에서 하므로 관측 시각이 생길 때까지 기다린다). */
   private Map<String, Object> storedEfficiency(String name) throws Exception {
     Map<String, Object> row = Map.of();

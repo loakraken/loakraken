@@ -613,6 +613,30 @@ class LostArkCharacterClientTest {
         .isEqualTo(1.0);
   }
 
+  /** 보안 12-01: 비운 칸은 조회마다 경고 한 줄에 모은다(목록 항목마다 줄을 늘리지 않음). 고정 경로·모양·횟수만 남긴다. */
+  @Test
+  @org.junit.jupiter.api.extension.ExtendWith(
+      org.springframework.boot.test.system.OutputCaptureExtension.class)
+  void 비운_칸은_조회마다_한_줄로_모은다(org.springframework.boot.test.system.CapturedOutput output) {
+    withField(
+        "\"ArkPassive\":\"\",\"ArmoryEquipment\":["
+            + "{\"Type\":\"무기\",\"Name\":\"무기\",\"Tooltip\":{\"a\":1}},"
+            + "{\"Type\":\"투구\",\"Name\":\"투구\",\"Tooltip\":{\"b\":2}}]");
+
+    client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    var lines =
+        output
+            .getOut()
+            .lines()
+            .filter(line -> line.contains("event=armory_field_degraded"))
+            .toList();
+    assertThat(lines).hasSize(1);
+    assertThat(lines.getFirst())
+        .contains("fields=[ArkPassive:empty_string*1,ArmoryEquipment[].Tooltip:wrong_type*2]")
+        .doesNotContain("모험가", "\"a\"");
+  }
+
   @Test
   void 빈_문자열_아크_패시브는_없음으로_읽는다() {
     withField("\"ArkPassive\":\"\"");

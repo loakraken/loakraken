@@ -697,7 +697,7 @@ public class SpecUpController {
       @Schema(description = "같은 캐릭터·같은 후보면 늘 같은 값(목록 키)", example = "GEM_LEVEL:3:8") String id,
       @Schema(
               description =
-                  "후보 종류(문자열, 값이 늘 수 있음). 시뮬레이터 kind와 같다. POLISH(장신구 연마 교체)·ABILITY_STONE(어빌리티 스톤)·KARMA_LEVEL(깨달음 카르마)은 크라켄 점수를 낼 수 있으면 후보마다 한 줄(change null·전투력 UNSUPPORTED·deltaKrakenScore 있음)이고, 그럴 수 없으면 종류마다 한 줄 UNSUPPORTED 알림. 다만 연마 교체 줄 전투력 스위치가 켜지면 딜러 POLISH 줄은 Δ크라켄 점수와 같은 목표 장신구로, 스톤 줄 전투력 스위치가 켜지면 ABILITY_STONE 줄은 추천 순서와 같은 변경(STONE_ENGRAVING 둘)으로, 카르마 스위치가 켜지면 딜러 KARMA_LEVEL 줄은 무기 공격력 % W 항으로 전투력도 낸다(status OK, change는 그대로 null). ARK_GRID_CORE(아크 그리드 코어)는 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩(id ARK_GRID_CORE:칸:포인트, change ARK_GRID_CORE)이고 cost.code CORE_COST_UNCONFIRMED(금액 없음)라 효율 순위에 들지 않는다. 계산하지 않는 코어만 있고 줄이 없으면 종류 한 줄 UNSUPPORTED 알림. 목록에만 있고 추천 순서·목표 경로에는 없다",
+                  "후보 종류(문자열, 값이 늘 수 있음). 시뮬레이터 kind와 같다. POLISH(장신구 연마 교체)·ABILITY_STONE(어빌리티 스톤)·KARMA_LEVEL(깨달음 카르마)은 크라켄 점수를 낼 수 있으면 후보마다 한 줄(change null·전투력 UNSUPPORTED·deltaKrakenScore 있음)이고, 그럴 수 없으면 종류마다 한 줄 UNSUPPORTED 알림. 다만 연마 교체 줄 전투력 스위치가 켜지면 딜러 POLISH 줄은 Δ크라켄 점수와 같은 목표 장신구로, 스톤 줄 전투력 스위치가 켜지면 ABILITY_STONE 줄은 추천 순서와 같은 변경(STONE_ENGRAVING 둘)으로, 카르마 스위치가 켜지면 딜러 KARMA_LEVEL 줄은 무기 공격력 % W 항으로 전투력도 낸다(status OK, change는 그대로 null). ARK_GRID_CORE(아크 그리드 코어)는 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩(id ARK_GRID_CORE:칸:포인트, change ARK_GRID_CORE)이고 cost.code는 젬 교체 기대 비용 CORE_GEM_SWAP_EXPECTED(딜러·젬 시세가 있을 때, 금액·pheonCount) 또는 CORE_COST_UNCONFIRMED(금액 없음)이고 어느 쪽이든 효율 순위에 들지 않는다(바꾸는 젬의 효과 변화가 Δ에 없음). 계산하지 않는 코어만 있고 줄이 없으면 종류 한 줄 UNSUPPORTED 알림. 목록에만 있고 추천 순서·목표 경로에는 없다",
               example = "GEM_LEVEL")
           String kind,
       @Schema(description = "화면에 그대로 쓰는 대상 이름", example = "블레이드 버스트 · 7레벨 겁화") String target,
@@ -823,7 +823,16 @@ public class SpecUpController {
               description =
                   "보석 비용만: true면 지금(3분 안) 시세가 없어 마지막으로 관측한 이전 시세를 썼다 — 지금 시세처럼 보이지 말고 priceObservedAt과 함께 보인다. 그 밖은 null")
           @NullableResponse
-          Boolean stale) {
+          Boolean stale,
+      @Schema(
+              description =
+                  "코어 젬 교체 비용(CORE_GEM_SWAP_EXPECTED)만: 기대 페온 수(소수 둘째 자리, 반올림). 페온은 amount 골드에 넣지 않았다. 그 밖에는 빠진다(다른 비용 응답은 예전과 같음)",
+              example = "24.50")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          java.math.BigDecimal pheonCount) {
     static CostResponse from(SpecUpCost cost) {
       return cost == null
           ? null
@@ -834,7 +843,8 @@ public class SpecUpController {
               cost.code(),
               cost.basis(),
               cost.priceObservedAt(),
-              cost.stale());
+              cost.stale(),
+              cost.pheonCount());
     }
   }
 

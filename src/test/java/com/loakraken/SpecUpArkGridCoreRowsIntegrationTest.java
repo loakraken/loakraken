@@ -57,6 +57,8 @@ class SpecUpArkGridCoreRowsIntegrationTest {
   @Autowired StringRedisTemplate redis;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
+  // 시세 출처(ArkGridGemPriceSource)의 지금 구현. 젬 순위도 이 구현을 쓰므로 구현 형으로 바꾼다.
+  @MockitoBean com.loakraken.market.application.ArkGridGemPriceService gemPrices;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -164,6 +166,81 @@ class SpecUpArkGridCoreRowsIntegrationTest {
     assertNoCore(goal, "goal");
   }
 
+  /**
+   * 젬 시세가 있으면 코어 줄은 젬 교체 기대 비용(CORE_GEM_SWAP_EXPECTED, 페온은 골드 밖·pheonCount로 따로)을 받지만 효율 순위에는 들지
+   * 않는다(PM 총괄 12-01 (b)). 다른 줄의 비용에는 pheonCount가 없고, 추천 순서·목표 경로는 그대로다.
+   */
+  @Test
+  void 젬_시세가_있으면_코어_줄이_젬_교체_기대_비용을_받는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var at = java.time.Instant.parse("2026-12-01T09:00:00Z");
+    var prices = new ArrayList<com.loakraken.market.application.ArkGridGemPriceService.Price>();
+    long id = 1;
+    for (var type : List.of("안정", "견고", "불변", "침식", "왜곡", "붕괴")) {
+      prices.add(
+          new com.loakraken.market.application.ArkGridGemPriceService.Price(
+              id++, type, "영웅", 300_000, at));
+      prices.add(
+          new com.loakraken.market.application.ArkGridGemPriceService.Price(
+              id++, type, "희귀", 40_000, at));
+    }
+    when(gemPrices.cachedPrices()).thenReturn(prices);
+    // 저장한 원문은 아크 그리드 툴팁(코어 공급 의지력·젬 포인트·의지력)이 빠져 있어, 젬 교체 순위 시험과 같은 G1 기준 사례의 아크 그리드로 바꾼다
+    // (혼돈의 해 코어 : 현란한 공격, 고대 17P, 공급 의지력 17, 젬 필요 의지력 3+4+3+7).
+    searchWithGrid("l01", "블레이드", gemSwapGrid());
+    var candidates = guide("EFFICIENCY").path("candidates");
+    var priced = new ArrayList<JsonNode>();
+    int lastPricedCore = -1;
+    int firstUnpricedCore = Integer.MAX_VALUE;
+    for (int i = 0; i < candidates.size(); i++) {
+      var candidate = candidates.get(i);
+      var cost = candidate.path("cost");
+      if (!"ARK_GRID_CORE".equals(candidate.path("kind").asText())) {
+        assertThat(cost.has("pheonCount")).as(candidate.path("id").asText()).isFalse();
+        continue;
+      }
+      if ("CORE_GEM_SWAP_EXPECTED".equals(cost.path("code").asText())) {
+        priced.add(candidate);
+        lastPricedCore = i;
+      } else {
+        assertThat(cost.path("code").asText()).isEqualTo("CORE_COST_UNCONFIRMED");
+        assertThat(cost.has("pheonCount")).isFalse();
+        firstUnpricedCore = Math.min(firstUnpricedCore, i);
+      }
+    }
+    assertThat(priced).isNotEmpty();
+    for (var row : priced) {
+      var id2 = row.path("id").asText();
+      assertThat(row.at("/cost/status").asText()).as(id2).isEqualTo("OK");
+      assertThat(row.at("/cost/amount").asLong()).as(id2).isPositive();
+      assertThat(row.at("/cost/pheonCount").decimalValue()).as(id2).isPositive();
+      assertThat(row.at("/cost/basis").asText())
+          .isEqualTo(com.loakraken.specup.domain.SpecUpCost.CORE_GEM_SWAP_BASIS);
+      assertThat(row.at("/cost/priceObservedAt").asText()).isEqualTo(at.toString());
+      // 비용은 보이되 효율 순위에는 넣지 않는다(바꾸는 젬의 효과 변화가 Δ에 없음, PM 총괄 12-01 (b)).
+      assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isTrue();
+      assertThat(row.path("krakenScorePer100kGold").isNull()).as(id2).isTrue();
+    }
+    // KRAKEN 정렬에서도 코어 젬 교체 비용 줄은 10만 골드당 순위가 없다.
+    for (var candidate : guide("KRAKEN").path("candidates"))
+      if ("CORE_GEM_SWAP_EXPECTED".equals(candidate.at("/cost/code").asText()))
+        assertThat(candidate.path("krakenScorePer100kGold").isNull())
+            .as(candidate.path("id").asText())
+            .isTrue();
+    assertThat(lastPricedCore).isNotNegative();
+    assertThat(firstUnpricedCore).isLessThan(Integer.MAX_VALUE);
+    // 추천 순서·목표 경로에는 여전히 코어가 없다.
+    for (var sort : List.of("EFFICIENCY", "DELTA", "KRAKEN"))
+      assertNoCore(
+          data(
+              get(
+                  "/api/v1/characters/spec-up/path?sort="
+                      + sort
+                      + "&characterName="
+                      + encode(NAME))),
+          sort);
+  }
+
   @Test
   void 모든_코어가_상한이면_코어_줄이_없다() throws Exception {
     when(auctions.cachedGems()).thenReturn(List.of());
@@ -198,6 +275,108 @@ class SpecUpArkGridCoreRowsIntegrationTest {
     return mapper.readTree(response.body()).path("data");
   }
 
+  /** search와 같고 아크 그리드만 grid로 바꾼다(젬 교체 순위 시험과 같은 방법). */
+  private void searchWithGrid(
+      String id, String className, com.loakraken.character.domain.CharacterLoadout.ArkGrid grid)
+      throws Exception {
+    var raw =
+        mapper
+            .readTree(
+                new ClassPathResource("kraken-score/" + id + ".json")
+                    .getContentAsString(StandardCharsets.UTF_8))
+            .path("raw");
+    var profile =
+        new CharacterProfile(
+            NAME,
+            SERVER,
+            className,
+            70,
+            new BigDecimal("1770.00"),
+            new BigDecimal("4052.77"),
+            null,
+            null,
+            null,
+            null,
+            List.of());
+    var old = ArmoryRawFixtures.loadout(raw);
+    var loadout =
+        new com.loakraken.character.domain.CharacterLoadout(
+            old.equipment(),
+            old.engravings(),
+            old.gems(),
+            old.cards(),
+            old.arkPassive(),
+            grid,
+            old.skills());
+    var details = CharacterTestFixture.details(profile, loadout, List.of());
+    when(detailsPort.fetch(anyString()))
+        .thenReturn(new FetchedCharacter(details, "{}", "[]", KrakenScoreInputMapper.from(raw)));
+    assertThat(get("/api/v1/characters/search?characterName=" + encode(NAME)).statusCode())
+        .isEqualTo(200);
+  }
+
+  /** 젬 교체 순위 시험(GemRankingIntegrationTest)의 G1 기준 사례 아크 그리드. */
+  private static com.loakraken.character.domain.CharacterLoadout.ArkGrid gemSwapGrid() {
+    var gems =
+        List.of(
+            gridGem(0, 4, 3, 8, 5, "혼돈의 젬 : 침식", "추가 피해", 3, "낙인력", 1),
+            gridGem(1, 4, 4, 8, 4, "혼돈의 젬 : 침식", "아군 피해 강화", 2, "낙인력", 5),
+            gridGem(2, 4, 3, 8, 5, "혼돈의 젬 : 침식", "아군 피해 강화", 3, "낙인력", 2),
+            gridGem(3, 5, 7, 9, 2, "혼돈의 젬 : 왜곡", "보스 피해", 4, "공격력", 3));
+    var core =
+        new com.loakraken.character.domain.CharacterLoadout.GridSlot(
+            5,
+            null,
+            "혼돈의 해 코어 : 현란한 공격",
+            17,
+            "고대",
+            gems,
+            new com.loakraken.character.domain.CharacterLoadout.CoreDetail(
+                "혼돈", 17, List.of(), List.of()),
+            null);
+    return new com.loakraken.character.domain.CharacterLoadout.ArkGrid(
+        List.of(core),
+        List.of(
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("추가 피해", 49, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("낙인력", 39, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect(
+                "아군 피해 강화", 24, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("공격력", 34, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect(
+                "보스 피해", 4, null, null)));
+  }
+
+  private static com.loakraken.character.domain.CharacterLoadout.GridGem gridGem(
+      int index,
+      int point,
+      int will,
+      int baseWill,
+      int efficiency,
+      String name,
+      String first,
+      int firstLevel,
+      String second,
+      int secondLevel) {
+    return new com.loakraken.character.domain.CharacterLoadout.GridGem(
+        index,
+        null,
+        true,
+        "전설",
+        new com.loakraken.character.domain.CharacterLoadout.GemDetail(
+            name,
+            "혼돈",
+            point + 11,
+            will,
+            baseWill,
+            efficiency,
+            point,
+            List.of(
+                new com.loakraken.character.domain.CharacterLoadout.GemOption(
+                    first, firstLevel, null, null),
+                new com.loakraken.character.domain.CharacterLoadout.GemOption(
+                    second, secondLevel, null, null))));
+  }
+
   private void search(String id, String className) throws Exception {
     var raw =
         mapper
@@ -208,8 +387,17 @@ class SpecUpArkGridCoreRowsIntegrationTest {
     // 공식 응답의 ArkGrid.Slots에는 Index(0~5)가 있다. 이 시험 원문에는 빠져 있어 순서대로 넣는다(없으면 시뮬레이터가 칸을 찾을 수 없어 줄을 내지
     // 않음).
     int index = 0;
-    for (var slot : raw.path("ArkGrid").path("Slots"))
+    for (var slot : raw.path("ArkGrid").path("Slots")) {
       if (!slot.has("Index")) ((tools.jackson.databind.node.ObjectNode) slot).put("Index", index++);
+      // 젬도 공식 응답처럼 Index·IsActive가 있다(이 원문에는 툴팁만 남아 있음).
+      int gem = 0;
+      for (var each : slot.path("Gems")) {
+        var node = (tools.jackson.databind.node.ObjectNode) each;
+        if (!node.has("Index")) node.put("Index", gem);
+        if (!node.has("IsActive")) node.put("IsActive", true);
+        gem++;
+      }
+    }
     var profile =
         new CharacterProfile(
             NAME,

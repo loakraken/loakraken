@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
  * 초기화권은 이 분류에 없어 사용자 입력 가격이다.
  */
 @Service
-public class ArkGridGemPriceService {
+public class ArkGridGemPriceService implements ArkGridGemPriceSource {
   private final MarketCache cache;
   private final ArkGridGemCatalog catalog = ArkGridGemCatalog.load();
 

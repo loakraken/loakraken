@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -51,6 +52,75 @@ class RawShapeGuardTest {
     var tooltip = (ObjectNode) MAPPER.readTree(item.get("Tooltip").asString());
     edit.accept((ObjectNode) tooltip.path("Element_001").path("value"));
     item.put("Tooltip", tooltip.toString());
+  }
+
+  /** '연마 효과' 칸 본문을 빈 문자열로. */
+  private static void emptyPolishBody(ObjectNode item) {
+    var tooltip = (ObjectNode) MAPPER.readTree(item.get("Tooltip").asString());
+    var found = false;
+    for (var e : tooltip.properties()) {
+      var value = e.getValue().path("value");
+      if ("ItemPartBox".equals(e.getValue().path("type").asString(""))
+          && value.path("Element_000").asString("").contains("연마 효과")) {
+        ((ObjectNode) value).put("Element_001", "<BR> ");
+        found = true;
+      }
+    }
+    assertThat(found).isTrue();
+    item.put("Tooltip", tooltip.toString());
+  }
+
+  private static ObjectNode point(ObjectNode d, String name) {
+    for (var p : d.path("ArkPassive").path("Points"))
+      if (name.equals(p.path("Name").asString(""))) return (ObjectNode) p;
+    throw new AssertionError("fixture has no point " + name);
+  }
+
+  private static void removeEffects(ObjectNode d, String name) {
+    var effects = (ArrayNode) d.path("ArkPassive").path("Effects");
+    for (int i = effects.size() - 1; i >= 0; i--)
+      if (name.equals(effects.get(i).path("Name").asString(""))) effects.remove(i);
+  }
+
+  /** W4·W5(계산 검증 12-01): 세기만 하고 막지 않는다. */
+  @Test
+  void zeroShapesThatMayBeRealAreWatchedOnly() {
+    var armor = base();
+    editQuality(part(armor, "상의"), v -> v.put("qualityValue", 0));
+    var accessory = base();
+    editQuality(part(accessory, "목걸이"), v -> v.put("qualityValue", 0));
+    var unopened = base();
+    point(unopened, "도약").put("Value", 0).put("Description", "");
+    removeEffects(unopened, "도약");
+
+    assertThat(RawShapeGuard.check(armor).watch()).containsExactly(RawShapeGuard.QUALITY_ZERO);
+    assertThat(RawShapeGuard.check(accessory).watch()).containsExactly(RawShapeGuard.QUALITY_ZERO);
+    assertThat(RawShapeGuard.check(unopened).watch())
+        .containsExactly(RawShapeGuard.POINT_ZERO_UNOPENED);
+    assertThat(Stream.of(armor, accessory, unopened).map(RawShapeGuard::check).map(v -> v.hard()))
+        .allMatch(List::isEmpty);
+  }
+
+  /** 저장된 표본 원문 모두에 새 영 모양 규칙이 걸리지 않는다(오늘 모양에서 거짓 막기 없음). */
+  @Test
+  void savedRawsHitNoZeroShapeRule() throws Exception {
+    var resolver = new org.springframework.core.io.support.PathMatchingResourcePatternResolver();
+    var resources = resolver.getResources("classpath:kraken-score/*.json");
+    assertThat(resources).isNotEmpty();
+    var zeroRules =
+        List.of(
+            RawShapeGuard.WEAPON_ADD_DAMAGE,
+            RawShapeGuard.POLISH_EMPTY,
+            RawShapeGuard.POINT_ZERO,
+            RawShapeGuard.QUALITY_ZERO,
+            RawShapeGuard.POINT_ZERO_UNOPENED);
+    for (var resource : resources) {
+      var raw = MAPPER.readTree(resource.getContentAsString(StandardCharsets.UTF_8)).path("raw");
+      if (raw.isMissingNode()) continue;
+      var verdict = RawShapeGuard.check(raw);
+      assertThat(verdict.hard()).as(resource.getFilename()).doesNotContainAnyElementsOf(zeroRules);
+      assertThat(verdict.watch()).as(resource.getFilename()).doesNotContainAnyElementsOf(zeroRules);
+    }
   }
 
   @Test
@@ -151,6 +221,56 @@ class RawShapeGuardTest {
                   for (int i = parts.size() - 1; i >= 0; i--)
                     if ("어빌리티 스톤".equals(parts.get(i).path("Type").asString(""))) parts.remove(i);
                 }),
+        // 2부 영 모양(계산 검증 12-01): 같은 값을 두 곳에서 읽을 수 있으면 어긋난 0은 HARD.
+        Arguments.of(
+            "weapon quality 0 with +30.00% → H8",
+            List.of(RawShapeGuard.WEAPON_ADD_DAMAGE),
+            (Consumer<ObjectNode>) d -> editQuality(part(d, "무기"), v -> v.put("qualityValue", 0))),
+        Arguments.of(
+            "weapon quality 0 with +10.00% stays clean",
+            List.of(),
+            (Consumer<ObjectNode>)
+                d -> {
+                  editQuality(part(d, "무기"), v -> v.put("qualityValue", 0));
+                  replaceInTooltip(part(d, "무기"), "추가 피해 +30.00%", "추가 피해 +10.00%");
+                }),
+        Arguments.of(
+            "weapon 0.01 game rounding stays clean (q 95 shows 28.06)",
+            List.of(),
+            (Consumer<ObjectNode>)
+                d -> {
+                  editQuality(part(d, "무기"), v -> v.put("qualityValue", 95));
+                  replaceInTooltip(part(d, "무기"), "추가 피해 +30.00%", "추가 피해 +28.06%");
+                }),
+        Arguments.of(
+            "weapon add damage line removed → H8",
+            List.of(RawShapeGuard.WEAPON_ADD_DAMAGE),
+            (Consumer<ObjectNode>) d -> replaceInTooltip(part(d, "무기"), "추가 피해 +30.00%", "")),
+        Arguments.of(
+            "ancient ring with an empty 연마 효과 body → H9",
+            List.of(RawShapeGuard.POLISH_EMPTY),
+            (Consumer<ObjectNode>) d -> emptyPolishBody(part(d, "반지"))),
+        Arguments.of(
+            "legendary ring with an empty body stays clean",
+            List.of(),
+            (Consumer<ObjectNode>)
+                d -> {
+                  var ring = part(d, "반지");
+                  ring.put("Grade", "전설");
+                  emptyPolishBody(ring);
+                }),
+        Arguments.of(
+            "진화 Value 0 with 진화 nodes → H10",
+            List.of(RawShapeGuard.POINT_ZERO),
+            (Consumer<ObjectNode>) d -> point(d, "진화").put("Value", 0)),
+        Arguments.of(
+            "도약 Value 0, no nodes, but rank shown → H10",
+            List.of(RawShapeGuard.POINT_ZERO),
+            (Consumer<ObjectNode>)
+                d -> {
+                  point(d, "도약").put("Value", 0);
+                  removeEffects(d, "도약");
+                }),
         Arguments.of(
             "gem skill description as one string stays clean",
             List.of(),
@@ -230,6 +350,10 @@ class RawShapeGuardTest {
   void ruleGroupIsTheFixedTagValue() {
     assertThat(RawShapeGuard.Verdict.group(RawShapeGuard.CORE_PART_MISSING)).isEqualTo("H1");
     assertThat(RawShapeGuard.Verdict.group(RawShapeGuard.POINT_DESCRIPTION_FORM)).isEqualTo("W3");
+    // 두 자리 규칙 번호가 H1로 섞이지 않는다.
+    assertThat(RawShapeGuard.Verdict.group(RawShapeGuard.POINT_ZERO)).isEqualTo("H10");
+    assertThat(RawShapeGuard.Verdict.group(RawShapeGuard.WEAPON_ADD_DAMAGE)).isEqualTo("H8");
+    assertThat(RawShapeGuard.Verdict.group(RawShapeGuard.POINT_ZERO_UNOPENED)).isEqualTo("W5");
   }
 
   /** 코덱스 #1125 P2: 닫는 '>' 없는 '<'가 많아도 한 번 훑기라 빠르고, 상한을 넘는 칸은 읽지 않는다(빈 값). */

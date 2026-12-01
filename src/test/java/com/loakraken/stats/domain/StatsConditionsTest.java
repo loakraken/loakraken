@@ -55,6 +55,19 @@ class StatsConditionsTest {
     assertThat(many.withClassName("바드").classNames()).isNull();
   }
 
+  /** 랭킹 길드 필터: 없으면 지금 키 그대로, 있으면 앞뒤 공백을 지우고 키 꼬리가 붙는다. 직업을 바꿔도 길드는 남는다. */
+  @Test
+  void 길드는_있을_때만_키에_붙는다() {
+    var legacy = new StatsConditions("서버", null, null, 30, null, null, null, null, false);
+    assertThat(legacy.guild()).isNull();
+    assertThat(legacy.withGuild(" ").cacheKey()).isEqualTo(legacy.cacheKey());
+    var guild = legacy.withGuild(" Kraken ");
+    assertThat(guild.guild()).isEqualTo("Kraken");
+    assertThat(guild.cacheKey()).isEqualTo(legacy.cacheKey() + "|g=Kraken");
+    assertThat(guild.withClassName("바드").guild()).isEqualTo("Kraken");
+    assertThat(guild.withClassNames(java.util.List.of("바드", "도화가")).guild()).isEqualTo("Kraken");
+  }
+
   private static StatsConditions conditions(
       String itemMin, String itemMax, String cpMin, String cpMax) {
     return new StatsConditions(

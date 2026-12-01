@@ -189,6 +189,7 @@ public class StatsController {
               + "classEngraving(직업 각인)을 주면 마지막으로 관측한 장비의 직업 각인이 그 값인 캐릭터만 순위·모집단(meta.population)에 넣습니다. "
               + "className과 함께만 받고, 그 직업의 직업 각인(GET /api/v1/rankings/class-engravings)이 아니면 400 INVALID_REQUEST입니다. "
               + "className을 여러 번 주면(className=A&className=B) 그 직업들 안에서 순위를 매깁니다(직업군). 이때 모두 알려진 직업이어야 하고(아니면 400 INVALID_REQUEST) classEngraving은 받지 않습니다(400). meta.conditions.classNames에 정렬한 목록이 있고 className은 null입니다. "
+              + "guild(길드 이름, 대소문자 구분 없음)는 server와 함께만 받고(아니면 400 INVALID_REQUEST) 그 길드 캐릭터만 순위에 넣으며, 이때 행마다 guildName이 붙습니다. 캐릭터의 길드는 마지막으로 조회·수집한 때의 공식 프로필 값입니다. "
               + ERRORS)
   @StandardErrors
   public ApiResponse<StatsResponses.StatsRankingResponse> rankings(

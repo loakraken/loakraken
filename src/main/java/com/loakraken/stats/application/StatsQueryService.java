@@ -1091,7 +1091,8 @@ public class StatsQueryService {
                             row.bestCombatPower(),
                             row.arkPassive(),
                             row.estherWeapon(),
-                            row.imageUrl());
+                            row.imageUrl(),
+                            conditions.guild() == null ? null : row.guildName());
                       })
                   .toList(),
               classEngraving,
@@ -1622,7 +1623,9 @@ public class StatsQueryService {
       BigDecimal bestCombatPower,
       StatsPort.ArkPassiveSummary arkPassive,
       StatsPort.EstherWeapon estherWeapon,
-      String imageUrl) {}
+      String imageUrl,
+      /** 길드 필터를 줬을 때만 그 캐릭터의 길드 이름. 그 밖에는 null(응답에서 빠짐). */
+      String guildName) {}
 
   /** 수집품 랭킹 결과(#295). unit은 ROSTER·CHARACTER(응답에서는 문자열). */
   public record CollectibleRankingResult(

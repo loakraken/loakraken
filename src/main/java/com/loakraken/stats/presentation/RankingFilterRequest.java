@@ -34,7 +34,13 @@ public record RankingFilterRequest(
     @DecimalMin("0") @DecimalMax("100000") BigDecimal combatPowerMin,
     @DecimalMin("0") @DecimalMax("100000") BigDecimal combatPowerMax,
     @Schema(description = "원정대(같은 서버) 대표 캐릭터(아이템 레벨 최고)만", defaultValue = "false")
-        Boolean representativeOnly) {
+        Boolean representativeOnly,
+    @Size(max = 64)
+        @Pattern(regexp = "\\s*[\\p{L}\\p{N}]+\\s*")
+        @Schema(
+            description =
+                "길드 이름(대소문자 구분 없음). 길드 이름은 서버마다 하나라 server와 함께만 받는다(아니면 400 INVALID_REQUEST). 캐릭터의 길드는 그 캐릭터를 마지막으로 조회·수집한 때의 공식 프로필 값이다. 주면 행에 guildName이 붙는다")
+        String guild) {
 
   @AssertTrue(message = "activeDays는 7, 30, 90 중 하나입니다.")
   @Schema(hidden = true)
@@ -67,6 +73,11 @@ public record RankingFilterRequest(
                 combatPowerMax,
                 representativeOnly)
             .toConditions();
+    // 길드는 서버와 함께만(길드 이름은 서버마다 하나, PM 총괄 12-01).
+    if (guild != null && !guild.isBlank()) {
+      if (conditions.server() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+      conditions = conditions.withGuild(guild);
+    }
     if (names.size() <= 1) return conditions;
     if (names.size() > known.size() || !known.containsAll(names))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST);

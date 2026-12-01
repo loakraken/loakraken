@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -194,8 +195,30 @@ public class SpecUpKrakenScore {
       CharacterLoadout loadout,
       Map<String, List<Change>> slots,
       Map<String, Edit> edits) {
+    var scored = chainedScored(context, loadout, slots, edits);
+    return scored == null ? null : scored.score();
+  }
+
+  /** chainedScore와 같고, 빈 보석 칸을 채운 단계가 있으면 점수가 가정한 스킬도 준다. */
+  Scored chainedScored(
+      Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, Edit> edits) {
+    return chainedScored(context, loadout, slots, edits, null);
+  }
+
+  /** chainedScored와 같고, fillMemo(한 추천 순서 안에서만)로 같은 채우기의 스킬 고르기를 다시 쓴다(fillGems). */
+  Scored chainedScored(
+      Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, Edit> edits,
+      Map<String, List<Fill>> fillMemo) {
     if (context == null || !context.available() || slots == null) return null;
     var copy = (ObjectNode) context.input().deepCopy();
+    // 빈 보석 칸(지금 장비에 보석이 없는 칸)을 채우는 변경은 모아 마지막에 넣는다(넣을 스킬을 다른 변경을 적용한 뒤 점수로 고름).
+    var fills = new ArrayList<int[]>();
     // 같은 장비의 일반 재련·상급 재련 변경은 모아 한 번에 적용한다(refineTo). 칸이 둘로 나뉘어 있어도 부위 stat은 하나다.
     var refines = new LinkedHashMap<Integer, Integer[]>();
     for (var changes : slots.values())
@@ -229,7 +252,15 @@ public class SpecUpKrakenScore {
         if (change == null || change.kind() == null) return null;
         boolean applied =
             switch (change.kind()) {
-              case GEM_LEVEL -> gem(copy, loadout, change.slot(), change.level());
+              case GEM_LEVEL -> {
+                if (change.slot() != null
+                    && change.level() != null
+                    && emptyGemSlot(loadout, change.slot())) {
+                  fills.add(new int[] {change.slot(), change.level()});
+                  yield true;
+                }
+                yield gem(copy, loadout, change.slot(), change.level());
+              }
               case ENGRAVING_LEVEL -> engraving(copy, change.name(), change.level());
               case EQUIPMENT_QUALITY -> quality(copy, change.quality());
               // 위에서 장비마다 함께 적용했다.
@@ -260,8 +291,18 @@ public class SpecUpKrakenScore {
         if (!applied) return null;
       }
     }
+    var chosen = new ArrayList<Fill>();
+    if (!fillGems(copy, fills, chosen, context.support(), fillMemo)) return null;
     double score = score(copy, context.support());
-    return usable(score) ? score : null;
+    return usable(score) ? new Scored(score, List.copyOf(chosen)) : null;
+  }
+
+  /** 보석 정보를 받았고 그 칸에 보석이 없다. */
+  static boolean emptyGemSlot(CharacterLoadout loadout, int slot) {
+    if (!com.loakraken.character.domain.CombatPowerGemModel.observed(loadout.gems())) return false;
+    for (var gem : loadout.gems().items())
+      if (gem != null && gem.slot() != null && gem.slot() == slot) return false;
+    return true;
   }
 
   private Double rescore(Context context, ObjectNode copy, boolean applied) {
@@ -349,6 +390,12 @@ public class SpecUpKrakenScore {
     if (target == null) return false;
     target.put("level", level);
     target.put("attackBonus", bonus.pct().doubleValue());
+    resortGems(input, rows);
+    return true;
+  }
+
+  /** 보석 행을 입력 매퍼 순서(딜 → 쿨, 레벨 높은 순, 같은 레벨은 원래 행 순서)로 다시 놓고 gem.attackBonus를 그 순서대로 다시 더한다. */
+  private static void resortGems(ObjectNode input, JsonNode rows) {
     var ordered = new ArrayList<JsonNode>();
     rows.forEach(ordered::add);
     // List.sort는 안정 정렬이라 같은 종류·레벨은 원래 행 순서가 남는다.
@@ -370,7 +417,159 @@ public class SpecUpKrakenScore {
     var gem = (ObjectNode) input.path("gem");
     gem.set("gems", sorted);
     gem.put("attackBonus", total);
+  }
+
+  /** 빈 칸을 채울 때 점수가 가정하는 스킬(칸 → 스킬, 딜 지분 스킬이 남지 않으면 기본 공격력만이라 null). */
+  public record Fill(int slot, int level, String skill) {}
+
+  /** 점수와 빈 칸 채우기에 가정한 스킬. */
+  public record Scored(double score, List<Fill> fills) {}
+
+  /** 빈 칸에 넣는 가상 보석의 스킬 이름(딜 지분 스킬이 남지 않을 때, 기본 공격력만). 지분 계산은 '없음'·valid=false를 무시한다. */
+  static final String NO_SKILL = "없음";
+
+  /**
+   * 빈 보석 칸 채우기(계산 검증 범위 기록 '크라켄 점수 빈 보석 칸 채우기 범위' 12-01, PM 총괄): 칸마다 4티어 겁화 level 보석 한 행을 넣는다. 스킬은
+   * 그 직업의 공식 보석 스킬 옵션 가운데 아직 유효한 피해 보석이 없는 스킬을 하나씩 넣어 보고 점수가 가장 큰 것(같으면 공식 옵션 순서). 남는 지분 스킬이 없으면 기본
+   * 공격력만('없음', valid=false). 레벨이 높은 칸부터 고른다. 딜 지분 프리셋이 없으면(보석·표 맞음이 없는 '데이터 없음') 고를 근거가 없어 false.
+   */
+  boolean fillGems(ObjectNode input, List<int[]> fills, List<Fill> chosen, boolean support) {
+    return fillGems(input, fills, chosen, support, null);
+  }
+
+  /**
+   * fillGems와 같고, memo가 있으면 같은 프리셋·같은 채우기 수의 고른 스킬 차례를 다시 쓴다(한 추천 순서 안에서, 레벨이 높은 칸부터 차례로). 보석 피해 몫은
+   * 지분 × 보석 피해라 레벨이 높은 칸부터 남은 지분이 가장 큰 스킬을 고르는 차례는 칸·레벨과 다른 단계 변경(각인·재련 등)에 따라 바뀌지 않는다. 후보는 지분 스킬과
+   * 넣으면 프리셋이 바뀔 수 있는 스킬만이고, 기본 공격력만 넣은 점수보다 커야 고른다(같으면 기본 공격력만, 계산 검증 12-01 P1·P2).
+   */
+  boolean fillGems(
+      ObjectNode input,
+      List<int[]> fills,
+      List<Fill> chosen,
+      boolean support,
+      Map<String, List<Fill>> memo) {
+    if (fills.isEmpty()) return true;
+    if (!input.path("gem").isObject()) return false;
+    var preset = KrakenScoreEngine.preset(input, tables);
+    if (preset.fallback() && preset.value().isEmpty()) return false;
+    var ordered = new ArrayList<>(fills);
+    ordered.sort(
+        (a, b) -> a[1] != b[1] ? Integer.compare(b[1], a[1]) : Integer.compare(a[0], b[0]));
+    String key = null;
+    if (memo != null) {
+      key = preset.tag() + '|' + preset.value() + '|' + ordered.size();
+      var known = memo.get(key);
+      if (known != null) {
+        for (int i = 0; i < ordered.size(); i++) {
+          var fill = ordered.get(i);
+          var skill = known.get(i).skill();
+          var pct = fillPct(fill[1]);
+          if (pct == null) return false;
+          addGemRow(input, skill == null ? NO_SKILL : skill, fill[1], pct, skill != null);
+          chosen.add(new Fill(fill[0], fill[1], skill));
+        }
+        return true;
+      }
+    }
+    var className = input.path("profile").path("class").asString("");
+    var options = gemSkills == null ? List.<String>of() : gemSkills.apply(className);
+    var flips = presetGemSkills();
+    var picked = new ArrayList<Fill>();
+    for (var fill : ordered) {
+      var pct = fillPct(fill[1]);
+      if (pct == null) return false;
+      // 기준: 기본 공격력만('없음', 지분 없음). 스킬은 이보다 점수가 커야 고른다.
+      var base = (ObjectNode) input.deepCopy();
+      addGemRow(base, NO_SKILL, fill[1], pct, false);
+      double baseScore = score(base, support);
+      double bestScore = usable(baseScore) ? baseScore : Double.NEGATIVE_INFINITY;
+      String best = null;
+      // 지분 없는 스킬은 기본 공격력만과 같은 점수라 재지 않는다. 다만 프리셋이 '데이터 없음'(가진 피해 보석 몫을 똑같이 나눔)이면 넣은
+      // 스킬도 몫을 받으므로 그런 스킬 하나만 재 본다(어느 스킬이든 몫이 같음).
+      boolean plainTried = false;
+      for (var skill : options) {
+        if (heldDamageSkill(input, skill)) continue;
+        if (!preset.value().containsKey(skill) && !flips.contains(skill)) {
+          if (!preset.fallback() || plainTried) continue;
+          plainTried = true;
+        }
+        var trial = (ObjectNode) input.deepCopy();
+        addGemRow(trial, skill, fill[1], pct, true);
+        double value = score(trial, support);
+        if (usable(value) && value > bestScore) {
+          bestScore = value;
+          best = skill;
+        }
+      }
+      addGemRow(input, best == null ? NO_SKILL : best, fill[1], pct, best != null);
+      picked.add(new Fill(fill[0], fill[1], best));
+    }
+    chosen.addAll(picked);
+    if (key != null) memo.put(key, List.copyOf(picked));
     return true;
+  }
+
+  /** 딜 지분 표(WR)의 보석 조건에 나오는 스킬: 그 스킬 보석을 넣으면 다른 프리셋이 맞을 수 있다. */
+  private Set<String> presetGemSkills() {
+    var known = presetGemSkills;
+    if (known != null) return known;
+    var names = new java.util.HashSet<String>();
+    for (var preset : tables.tables().path("WR"))
+      for (var want : preset.path("gems"))
+        for (var entry : want.properties()) names.add(entry.getKey());
+    known = Set.copyOf(names);
+    presetGemSkills = known;
+    return known;
+  }
+
+  private volatile Set<String> presetGemSkills;
+
+  /** 이미 유효한 피해 보석이 있는 스킬(한 스킬에는 피해 보석 하나만 지분에 든다). */
+  private static boolean heldDamageSkill(ObjectNode input, String skill) {
+    for (var row : input.path("gem").path("gems"))
+      if (skill.equals(row.path("skill").asString(null))
+          && "damage".equals(row.path("type").asString(null))
+          && row.path("valid").asBoolean(false)) return true;
+    return false;
+  }
+
+  /** 4티어 겁화 level 보석의 기본 공격력 %(공식 확인 표). 표 밖이면 null. */
+  private static Double fillPct(int level) {
+    var value =
+        GemBaseAttack.of(
+            new CharacterLoadout.Gem(null, level + "레벨 겁화의 보석", null, level, "고대"), List.of());
+    return value == null ? null : value.pct().doubleValue();
+  }
+
+  private static void addGemRow(
+      ObjectNode input, String skill, int level, double pct, boolean valid) {
+    var rows = input.path("gem").path("gems");
+    var row = F.objectNode();
+    row.put("level", level);
+    row.put("type", "damage");
+    row.put("skill", skill);
+    row.put("attackBonus", pct);
+    row.put("valid", valid);
+    if (rows.isArray()) ((ArrayNode) rows).add(row);
+    else {
+      var created = F.arrayNode();
+      created.add(row);
+      ((ObjectNode) input.path("gem")).set("gems", created);
+    }
+    resortGems(input, input.path("gem").path("gems"));
+  }
+
+  /** 직업 → 공식 보석 스킬 옵션 가운데 겁화로 찾을 수 있는 스킬 이름(옵션 순서). 손으로 만든 시험 객체에는 없다(빈 칸 채우기에 스킬을 고르지 않음). */
+  private java.util.function.Function<String, List<String>> gemSkills;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gemSkillFilter(com.loakraken.market.application.GemSkillFilterService service) {
+    this.gemSkills = className -> service.skillNames(className, "겁화");
+  }
+
+  /** 시험용: 직업 → 스킬 이름. */
+  void gemSkills(java.util.function.Function<String, List<String>> gemSkills) {
+    this.gemSkills = gemSkills;
   }
 
   /** 각인 name의 레벨을 level로(등급·스톤 그대로). */

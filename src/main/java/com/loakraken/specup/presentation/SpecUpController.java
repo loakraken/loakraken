@@ -611,8 +611,14 @@ public class SpecUpController {
               example = "EFFICIENCY")
           String sort,
       int limit,
-      @Schema(description = "limit으로 자르기 전 순위 후보 수(KRAKEN은 Δ크라켄 점수가 있는 후보 포함)") int total,
-      @Schema(description = "순위 후보(정렬·limit) 뒤에 나머지 후보 전체") List<CandidateResponse> candidates,
+      @Schema(
+              description =
+                  "limit으로 자르기 전 순위 후보 수(정렬 키가 있는 후보만: EFFICIENCY는 1만 골드당 전투력, KRAKEN은 10만 골드당 또는 Δ크라켄 점수 > 0, DELTA는 계산된 모든 후보). 정렬 키가 없는 순위 후보(비용 모름 등, KRAKEN은 Δ크라켄 점수가 0 이하인 후보 포함)는 세지 않고 candidates의 순위 후보 뒤에 늘 붙는다")
+          int total,
+      @Schema(
+              description =
+                  "순위 후보(정렬·limit, total개까지) → 정렬 키가 없는 순위 후보(limit과 상관없이 모두, 같은 정렬 순서) → 나머지 후보(UNSUPPORTED 등) 전체. 페이지는 없다(limit만)")
+          List<CandidateResponse> candidates,
       @Schema(description = "지금 크라켄 점수(소수 둘째 자리). 낼 수 없으면 null") @NullableResponse
           BigDecimal krakenScore,
       @Schema(description = "Δ크라켄 점수 규칙(낼 수 없으면 null)", example = "spec-up-kraken-v1")

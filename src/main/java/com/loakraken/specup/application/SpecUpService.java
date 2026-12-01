@@ -993,6 +993,7 @@ public class SpecUpService {
     boolean cooldownGemsIncluded =
         includeCooldownGems != null ? includeCooldownGems : requested != Sort.KRAKEN;
     var ok = new ArrayList<Candidate>();
+    var unrankedOk = new ArrayList<Candidate>();
     var unsupported = new ArrayList<Candidate>();
     // 딜러가 아니면 모든 후보를 역할 이유로 UNSUPPORTED(PM-백엔드 P0 10-11 20:23).
     var roleReason = CombatPowerSimulationService.roleReason(snapshot);
@@ -1052,11 +1053,19 @@ public class SpecUpService {
           "OK".equals(candidate.status())
               || (sort == Sort.KRAKEN && candidate.deltaKrakenScore() != null);
       if (!ranked && !allRefineStages && sort != Sort.KRAKEN && laterRefineStage(plan)) continue;
+      // F1(PM 총괄 12-02): 정렬 키가 없는 줄(비용 모름 등)은 순위 끝에서 limit에 잘렸다. limit 밖 꼬리에 늘 붙인다.
+      if (ranked && !hasRankKey(sort, candidate)) {
+        unrankedOk.add(candidate);
+        continue;
+      }
       (ranked ? ok : unsupported).add(candidate);
     }
     ok.sort(order(sort));
     int total = ok.size();
     var result = new ArrayList<Candidate>(ok.subList(0, Math.min(limit, ok.size())));
+    // 꼬리는 같은 정렬 순서다. 키가 있는 줄은 정렬에서 늘 앞이라, limit이 줄 수 이상이면 목록은 꼬리 전과 줄마다 같다(PM 총괄 12-02).
+    unrankedOk.sort(order(sort));
+    result.addAll(unrankedOk);
     result.addAll(unsupported);
     return new Guide(
         profile.characterName(),
@@ -1367,6 +1376,29 @@ public class SpecUpService {
         : kraken.delta(context, loadout, plan.change());
   }
 
+  /**
+   * 이 정렬에서 순위를 매길 키가 있는가(F1, PM 총괄 12-02). 키가 있는 줄은 {@link #order}에서 키가 없는 줄보다 늘 앞이다. EFFICIENCY:
+   * 1만 골드당 전투력. KRAKEN: 묶음 ①·②(10만 골드당, 또는 Δ크라켄 점수 > 0). 묶음 ③(Δ가 0 이하이거나 없음)은 Δ 순이 효율보다 먼저라 효율만으로는
+   * 앞부분이 되지 않으므로 키가 없다. DELTA: 늘 있음(OK 줄은 Δ가 있다).
+   */
+  static boolean hasRankKey(Sort sort, Candidate candidate) {
+    return switch (sort) {
+      case DELTA -> true;
+      case EFFICIENCY -> candidate.combatPowerPer10kGold() != null;
+      case KRAKEN -> krakenGroup(candidate) < 2;
+    };
+  }
+
+  /**
+   * KRAKEN 정렬 묶음. ① Δ > 0·비용 있음: 10만 골드당 내림차순 ② Δ > 0·10만 골드당 없음(비용 0골드와 비용 모름을 나누지 않음): Δ 내림차순 ③
+   * 나머지.
+   */
+  static int krakenGroup(Candidate candidate) {
+    if (candidate.krakenScorePer100kGold() != null) return 0;
+    if (candidate.deltaKrakenScore() != null && candidate.deltaKrakenScore().signum() > 0) return 1;
+    return 2;
+  }
+
   /** 효율 순: 효율 있음(내림차순) → 비용 모름(Δ 내림차순). Δ 순: Δ 내림차순. 같으면 id 순. */
   static Comparator<Candidate> order(Sort sort) {
     Comparator<Candidate> byDelta =
@@ -1375,16 +1407,8 @@ public class SpecUpService {
     Comparator<Candidate> tail = Comparator.comparing(Candidate::id);
     if (sort == Sort.DELTA) return byDelta.thenComparing(tail);
     if (sort == Sort.KRAKEN) {
-      // ① Δ > 0·비용 있음: 10만 골드당 내림차순 ② Δ > 0·10만 골드당 없음(비용 0골드와 비용 모름을 나누지 않음): Δ 내림차순 ③ 나머지: 효율
-      // 순. 같으면 id 순(PM 확정 10-18 — 효율 없는 줄은 효율 있는 줄 뒤, 그 안에서는 Δ 큰 순).
-      Comparator<Candidate> group =
-          Comparator.comparingInt(
-              candidate -> {
-                if (candidate.krakenScorePer100kGold() != null) return 0;
-                if (candidate.deltaKrakenScore() != null
-                    && candidate.deltaKrakenScore().signum() > 0) return 1;
-                return 2;
-              });
+      // 묶음(krakenGroup) 안에서 ③ 나머지는 Δ 큰 순, 그다음 효율 순. 같으면 id 순(PM 확정 10-18 — 효율 없는 줄은 효율 있는 줄 뒤).
+      Comparator<Candidate> group = Comparator.comparingInt(SpecUpService::krakenGroup);
       return group
           .thenComparing(SpecUpService::krakenRank, Comparator.nullsLast(Comparator.reverseOrder()))
           .thenComparing(

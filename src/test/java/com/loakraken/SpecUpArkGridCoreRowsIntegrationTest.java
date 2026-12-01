@@ -369,6 +369,67 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       assertThat(row.path("kind").asText()).as(label).isNotEqualTo("ARK_GRID_CORE");
   }
 
+  /**
+   * F1(PM 총괄 12-02 (a)): 정렬 키가 없는 계산된 줄(비용 모름 코어 줄 등)은 limit에 잘리지 않고 순위 후보 뒤 꼬리에 늘 붙는다. 순위 후보 앞부분은
+   * limit을 크게 준 목록과 같고, total은 키가 있는 순위 후보만 센다. 긴 목록(웹은 limit 50)을 limit 5로 흉내 낸다.
+   */
+  @Test
+  void 정렬_키가_없는_계산된_줄은_limit에_잘리지_않고_꼬리에_붙는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    searchWithGrid("l01", "블레이드", gemSwapGrid());
+    for (var sort : List.of("EFFICIENCY", "KRAKEN")) {
+      var full = guide(sort, 200);
+      var cut = guide(sort, 5);
+      int total = full.path("total").asInt();
+      assertThat(cut.path("total").asInt()).as(sort).isEqualTo(total);
+      var fullIds = new ArrayList<String>();
+      for (var candidate : full.path("candidates")) fullIds.add(candidate.path("id").asText());
+      var cutIds = new ArrayList<String>();
+      for (var candidate : cut.path("candidates")) cutIds.add(candidate.path("id").asText());
+      // 순위 후보 앞부분은 같다.
+      assertThat(cutIds.subList(0, Math.min(5, total)))
+          .as(sort)
+          .isEqualTo(fullIds.subList(0, Math.min(5, total)));
+      // total개 순위 후보는 모두 키가 있고, 그 뒤의 OK 줄은 모두 키가 없으며 잘린 목록에도 모두 있다.
+      int tail = 0;
+      for (int i = 0; i < full.path("candidates").size(); i++) {
+        var candidate = full.path("candidates").get(i);
+        // EFFICIENCY: 1만 골드당. KRAKEN: 10만 골드당이나 Δk > 0(정렬 묶음 ①·②).
+        boolean key =
+            "KRAKEN".equals(sort)
+                ? !candidate.path("krakenScorePer100kGold").isNull()
+                    || (candidate.path("deltaKrakenScore").isNumber()
+                        && candidate.path("deltaKrakenScore").decimalValue().signum() > 0)
+                : !candidate.path("combatPowerPer10kGold").isNull();
+        if (i < total) assertThat(key).as(sort + " " + candidate.path("id").asText()).isTrue();
+        else if ("OK".equals(candidate.path("status").asText())) {
+          tail++;
+          assertThat(key).as(sort + " " + candidate.path("id").asText()).isFalse();
+          assertThat(cutIds).as(sort).contains(candidate.path("id").asText());
+        }
+      }
+      if ("EFFICIENCY".equals(sort)) {
+        // 비용 모름 코어 줄(효율 없음)은 모두 꼬리에 있어 limit 5에서도 빠지지 않는다.
+        assertThat(tail).isPositive();
+        long fullCore = fullIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).count();
+        long cutCore = cutIds.stream().filter(id -> id.startsWith("ARK_GRID_CORE:")).count();
+        assertThat(fullCore).isPositive();
+        assertThat(cutCore).isEqualTo(fullCore);
+      }
+    }
+  }
+
+  private JsonNode guide(String sort, int limit) throws Exception {
+    return data(
+        get(
+            "/api/v1/characters/spec-up?sort="
+                + sort
+                + "&limit="
+                + limit
+                + "&characterName="
+                + encode(NAME)));
+  }
+
   private JsonNode guide(String sort) throws Exception {
     return data(
         get(

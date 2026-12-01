@@ -185,6 +185,11 @@ stats:
   title-snapshot:
     enabled: ${STATS_TITLE_SNAPSHOT_ENABLED:false}
     cron: ${STATS_TITLE_SNAPSHOT_CRON:0 20 5 * * *}
+  # 랭킹·통계 일별 스냅숏(일일 배치 ②, 순위 변화·직업 비율 추이): 매일 03:10(KST), 실패하면 10분마다 05:00까지 다시(하루 5번). 공식 호출 없음.
+  # 순위 35일·직업 비율 365일 보관. 기본 꺼짐, 운영은 api에만 켠다.
+  daily-snapshot:
+    enabled: ${STATS_DAILY_SNAPSHOT_ENABLED:false}
+    cron: ${STATS_DAILY_SNAPSHOT_CRON:0 10 3 * * *}
 
 # 수집품(내실) 랭킹(#295): 웹 화면이 준비될 때까지 기본 꺼짐
 ranking:

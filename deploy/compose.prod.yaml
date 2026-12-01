@@ -208,6 +208,8 @@ services:
       STATS_POPULATION_SNAPSHOT_ENABLED: ${STATS_POPULATION_SNAPSHOT_ENABLED:-false}
       # 칭호 장착 확인 일별 스냅숏(칭호 통계 날짜 비교). 켜면 기동 2분 뒤 첫 스냅숏, 그 뒤 매일 05:20(KST). 365일 보관.
       STATS_TITLE_SNAPSHOT_ENABLED: ${STATS_TITLE_SNAPSHOT_ENABLED:-false}
+      # 랭킹·통계 일별 스냅숏(일일 배치 ②). 켜면 매일 03:10(KST), 실패하면 05:00까지 다시. 켠 날부터 기록이 쌓인다(지난 날짜 없음). api에만 둔다.
+      STATS_DAILY_SNAPSHOT_ENABLED: ${STATS_DAILY_SNAPSHOT_ENABLED:-false}
       MARKET_WARMUP_ENABLED: ${MARKET_WARMUP_ENABLED:-false}
       # 기능 플래그(#214): 비우면 꺼짐. 스테이징은 치명 계산을 켜고(web 치적 도구가 보임), 영수증·젬 가공은 검증 때만 켠다.
       CRIT_SPEED_ENABLED: ${CRIT_SPEED_ENABLED:-false}

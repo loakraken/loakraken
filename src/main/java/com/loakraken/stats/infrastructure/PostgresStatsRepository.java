@@ -1029,9 +1029,9 @@ class PostgresStatsRepository implements StatsPort {
     population(conditions, since, classEngraving)
         .statement(
             ", ranked AS (SELECT character_id, character_name, server_name, class_name, position,"
-                + " item_level, combat_power, best_combat_power, image_url, guild_name, RANK() OVER (ORDER BY "
-                + column
-                + " DESC) AS rnk, COUNT(*) OVER () AS total FROM pop ORDER BY "
+                + " item_level, combat_power, best_combat_power, image_url, guild_name, "
+                + rankOver(metric, null)
+                + " AS rnk, COUNT(*) OVER () AS total FROM pop ORDER BY "
                 + order
                 + " LIMIT :limit OFFSET :offset)"
                 + " SELECT r.*, s.ark_passive_title,"
@@ -1338,7 +1338,19 @@ class PostgresStatsRepository implements StatsPort {
    * classEngraving(공백을 뺀 값)이 있으면 마지막 장비 요약의 직업 각인이 같은(공백 무시) 캐릭터만 남긴다(#618). 요약이 없는 캐릭터는 빠진다. 장비 요약
    * 인덱스(character_id, observed_at DESC)로 캐릭터마다 한 행만 읽는다.
    */
-  private static Population population(StatsConditions c, Instant since, String classEngraving) {
+  /**
+   * 랭킹 순위 식(동률은 같은 순위). /rankings와 일별 스냅숏(DailySnapshot)이 같이 쓴다. partition이 null이면 모집단 전체, 아니면 그 열
+   * 안에서 센다(서버·직업 필터를 준 /rankings와 같은 순위).
+   */
+  static String rankOver(Metric metric, String partition) {
+    return "RANK() OVER ("
+        + (partition == null ? "" : "PARTITION BY " + partition + " ")
+        + "ORDER BY "
+        + metric.column()
+        + " DESC)";
+  }
+
+  static Population population(StatsConditions c, Instant since, String classEngraving) {
     var where =
         new StringBuilder(
             "c.combat_power IS NOT NULL AND c.profile_refreshed_at >= :since AND c.item_level >= :ilMin");
@@ -1414,7 +1426,7 @@ class PostgresStatsRepository implements StatsPort {
     return new Population(cte, params);
   }
 
-  private record Population(String cte, Map<String, Object> params) {
+  record Population(String cte, Map<String, Object> params) {
     JdbcClient.StatementSpec statement(String sql, JdbcClient jdbc) {
       return jdbc.sql(cte + sql).params(params);
     }

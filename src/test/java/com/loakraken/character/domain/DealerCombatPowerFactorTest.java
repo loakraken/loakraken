@@ -30,6 +30,40 @@ class DealerCombatPowerFactorTest {
     assertThat(DealerCombatPower.esther(weapon("고대", 8), tables)).isEqualTo(1);
   }
 
+  /**
+   * 아크 그리드 코어 포인트는 표 구간으로 내린다(계산 검증 D10, PM 총괄 12-01 (ii): 효과는 정해진 포인트에서 켜지고 쌓인다). 11~13은 10,
+   * 15~16은 14와 같고 17~20은 각 값, 10 미만은 곱하지 않는다. 예전에는 표에 없는 포인트(11 등)의 코어를 곱하지 않았다(×1).
+   */
+  @Test
+  void 아크_그리드_코어_포인트는_표_구간으로_내린다() throws Exception {
+    var tables = DealerCombatPowerPinTest.cpTables();
+    java.util.function.IntFunction<Double> sun =
+        point -> {
+          try {
+            return DealerCombatPower.arkGridCore(
+                input(
+                    "{\"arkGrid\":{\"core\":[{\"name\":\"질서의 해 코어 : 시험\",\"grade\":\"유물\",\"point\":"
+                        + point
+                        + "}]}}"),
+                tables);
+          } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+          }
+        };
+    assertThat(sun.apply(10)).isEqualTo(1.015);
+    for (int point : new int[] {11, 12, 13})
+      assertThat(sun.apply(point)).as("" + point).isEqualTo(1.015);
+    assertThat(sun.apply(14)).isEqualTo(1.04);
+    for (int point : new int[] {15, 16})
+      assertThat(sun.apply(point)).as("" + point).isEqualTo(1.04);
+    assertThat(sun.apply(17)).isEqualTo(1.075);
+    assertThat(sun.apply(19)).isEqualTo(1.0783);
+    assertThat(sun.apply(20)).isEqualTo(1.08);
+    // 10 미만은 구간이 없어 곱하지 않는다(예전과 같음).
+    assertThat(sun.apply(9)).isEqualTo(1);
+    assertThat(sun.apply(0)).isEqualTo(1);
+  }
+
   @Test
   void 아크_패시브는_곱을_소수_넷째_자리로_자른다() throws Exception {
     var e =

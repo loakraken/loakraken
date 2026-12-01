@@ -54,7 +54,9 @@ class GemSwapCorePointPricing implements CorePointPricing {
       Instant observedAt,
       int gemIndex,
       String type,
-      String grade) {
+      String grade,
+      CombatPowerSimulationService.GemSwapEvaluator evaluator,
+      ArkGridGemProcessing.Table table) {
     /** 이 교체가 다른 교체보다 나은가: 이득이 있는 교체끼리는 골드당 이득이 큰 것, 이득이 없으면 덜 잃는 것, 같으면 싼 것(PM 총괄 12-01 (1)). */
     boolean betterThan(Best other) {
       if (other == null) return true;
@@ -109,7 +111,15 @@ class GemSwapCorePointPricing implements CorePointPricing {
             double pheon = gems * grade.pheon;
             var candidate =
                 new Best(
-                    gold, pheon, chosen.gain(), unit.observedAt(), gem.index(), type, grade.name());
+                    gold,
+                    pheon,
+                    chosen.gain(),
+                    unit.observedAt(),
+                    gem.index(),
+                    type,
+                    grade.name(),
+                    evaluator,
+                    chosen.table());
             if (candidate.betterThan(best.get(target))) best.put(target, candidate);
           }
         }
@@ -125,7 +135,8 @@ class GemSwapCorePointPricing implements CorePointPricing {
                 chosen.gain(),
                 chosen.gemIndex(),
                 chosen.type(),
-                chosen.grade()));
+                chosen.grade(),
+                outcomes(chosen.evaluator(), chosen.table(), target)));
     }
     return result;
   }
@@ -142,6 +153,51 @@ class GemSwapCorePointPricing implements CorePointPricing {
         for (int e1 = 1; e1 <= 5; e1++)
           for (int e2 = 1; e2 <= 5; e2++) gains[s++] = evaluator.meanGainPct(w, p, e1, e2);
     return gains;
+  }
+
+  /**
+   * 고른 교체의 성공한 끝을 크라켄 점수가 읽는 값으로 묶는다: 가중은 기대 변화율과 같다(terminal ÷ permutations, 이름 쌍 12가지 고르게, 합 1로
+   * 나눔). 바꾼 뒤 공격력·추가 피해·보스 피해 젬 효과 레벨 합은 평가표의 상태별 옵션 레벨에 새 두 옵션을 더한 값. 하나라도 읽지 못하면 null. 코어 포인트는 바꾼
+   * 뒤 실제 포인트 그대로다(구간 시작으로 내리지 않음): 크라켄 점수는 비교 기준처럼 구간 사이 포인트의 코어를 빼므로(PM 총괄 12-01 18시 결정) 그 동작을 엔진에
+   * 맡긴다. 전투력(ΔCP)의 구간 내림(#1259 D10)과 다르다.
+   */
+  private Map<CorePointPricing.Outcome, Double> outcomes(
+      CombatPowerSimulationService.GemSwapEvaluator evaluator,
+      ArkGridGemProcessing.Table table,
+      int target) {
+    var options = evaluator.options();
+    var terminal = table.terminal();
+    var sums = new HashMap<CorePointPricing.Outcome, Double>();
+    double total = 0;
+    for (int w = 1; w <= 5; w++)
+      for (int p = 1; p <= 5; p++) {
+        var after = evaluator.corePointAfter(w, p);
+        if (!evaluator.willFits(w) || after == null || after < target) continue;
+        for (int e1 = 1; e1 <= 5; e1++)
+          for (int e2 = 1; e2 <= 5; e2++) {
+            int t = processing.index(new int[] {w, p, e1, e2});
+            double weight = terminal[t] / processing.permutations(t) / 12;
+            if (weight == 0) continue;
+            for (int a = 0; a < options.size(); a++)
+              for (int b = 0; b < options.size(); b++) {
+                if (a == b) continue;
+                var levels = evaluator.levelsAfter(w, options.get(a), e1, options.get(b), e2);
+                if (levels == null) return null;
+                var key =
+                    new CorePointPricing.Outcome(
+                        after,
+                        levels.getOrDefault("공격력", 0),
+                        levels.getOrDefault("추가 피해", 0),
+                        levels.getOrDefault("보스 피해", 0));
+                sums.merge(key, weight, Double::sum);
+                total += weight;
+              }
+          }
+      }
+    if (total <= 0) return null;
+    var out = new HashMap<CorePointPricing.Outcome, Double>();
+    for (var entry : sums.entrySet()) out.put(entry.getKey(), entry.getValue() / total);
+    return java.util.Collections.unmodifiableMap(out);
   }
 
   @Override

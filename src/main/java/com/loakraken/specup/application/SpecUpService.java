@@ -495,10 +495,13 @@ public class SpecUpService {
 
     static final String EMPTY_GEM_SLOT_TEXT = "빈 보석 칸은 넣을 스킬이 정해지지 않아 크라켄 점수를 매기지 않아요.";
 
-    /** 코어 젬 교체 줄: 바꾸는 젬의 옵션 변화를 점수에 넣는 계산(단계 2)이 아직 없다(PM 총괄 12-01 계획 (a) 1단계). */
+    /**
+     * 코어 젬 교체 줄: 교체 끝의 크라켄 점수를 잴 수 없음(상태의 옵션 레벨을 읽지 못함·점수 입력에 그 코어가 없음 등). 계획 (a) 2단계부터 Δ는 보통 있고, 이
+     * 이유는 잴 수 없을 때만이다.
+     */
     static final String CORE_GEM_SWAP_KRAKEN = "KRAKEN_SCORE_CORE_GEM_SWAP_PENDING";
 
-    static final String CORE_GEM_SWAP_KRAKEN_TEXT = "젬 교체의 크라켄 점수 변화는 아직 계산하지 않아요.";
+    static final String CORE_GEM_SWAP_KRAKEN_TEXT = "젬 교체의 크라켄 점수 변화는 셀 수 없어 매기지 않았어요.";
 
     Candidate withKrakenReason(String code, String text) {
       return new Candidate(
@@ -979,6 +982,7 @@ public class SpecUpService {
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
+    var coreSwapScores = new HashMap<String, Double>();
     others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = removedKinds();
@@ -1017,14 +1021,24 @@ public class SpecUpService {
               : swap != null
                   ? coreSwapCandidate(snapshot, plan, swap)
                   : evaluate(snapshot, models, plan);
-      var raw = swap != null ? null : krakenDelta(krakenContext, loadout, plan);
+      // 코어 젬 교체 줄의 Δ크라켄 점수는 교체 끝 분포의 기대값(같은 목록 만들기 안에서 같은 끝은 한 번만 잼, 계획 (a) 2단계).
+      var raw =
+          swap == null
+              ? krakenDelta(krakenContext, loadout, plan)
+              : kraken.coreSwapDelta(
+                  krakenContext,
+                  loadout,
+                  plan.change().slotIndex(),
+                  plan.change().grade(),
+                  swap.outcomes(),
+                  coreSwapScores);
       candidate =
           candidate.withKraken(
               raw == null ? null : SpecUpKrakenScore.round2(raw), raw, plan.cost());
       if (swap != null) {
         candidate =
             candidate.withCoreGemSwap(CoreGemSwap.of(swap.gemIndex(), swap.type(), swap.grade()));
-        if (krakenContext.available())
+        if (raw == null && krakenContext.available())
           candidate =
               candidate.withKrakenReason(
                   Candidate.CORE_GEM_SWAP_KRAKEN, Candidate.CORE_GEM_SWAP_KRAKEN_TEXT);

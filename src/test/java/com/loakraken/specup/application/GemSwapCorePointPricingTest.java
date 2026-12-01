@@ -265,6 +265,59 @@ class GemSwapCorePointPricingTest {
       }
   }
 
+  /**
+   * 계획 (a) 2단계: 고른 교체의 끝 분포는 가중 합 1이고, 끝마다 세 젬 효과 레벨 = 상태 레벨 + 새 두 옵션(이름이 맞을 때). 새 옵션 둘 가운데 적어도 하나는
+   * 세 효과 가운데 하나라 상태 레벨 그대로인 끝은 없다. 포인트는 바꾼 뒤 실제 포인트다(15는 15 그대로).
+   */
+  @Test
+  void 교체_끝_분포는_가중_합이_1이고_레벨은_상태_레벨에_새_옵션을_더한_값이다() throws Exception {
+    var plain = evaluator(10, 1, 0.003, 0);
+    var withLevels =
+        new CombatPowerSimulationService.GemSwapEvaluator(
+            0,
+            0,
+            "안정",
+            OPTIONS,
+            1,
+            new int[6],
+            plain.coreRatios(),
+            plain.gemsRatios(),
+            new int[] {10},
+            null,
+            java.util.Collections.singletonList(
+                java.util.Map.of("공격력", 10, "추가 피해", 20, "보스 피해", 5, "낙인력", 7)));
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString())).thenReturn(withLevels);
+
+    var swap = pricing(prices(100_000, 100_000_000)).swaps(dealer(), CORE, List.of(14)).get(14);
+
+    var outcomes = swap.outcomes();
+    assertThat(outcomes).isNotEmpty();
+    assertThat(outcomes.values().stream().mapToDouble(Double::doubleValue).sum())
+        .isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-9));
+    assertThat(outcomes.keySet().stream().map(CorePointPricing.Outcome::point).distinct())
+        .containsExactlyInAnyOrder(14, 15);
+    for (var key : outcomes.keySet()) {
+      // 바꾼 뒤 실제 포인트(10 + 새 젬 포인트 4·5): 구간으로 내리지 않는다(PM 총괄 12-01 18시 결정).
+      assertThat(key.point()).isIn(14, 15);
+      assertThat(key.attack()).isBetween(10, 15);
+      assertThat(key.addDamage()).isBetween(20, 25);
+      assertThat(key.bossDamage()).isBetween(5, 10);
+      int raised =
+          (key.attack() > 10 ? 1 : 0)
+              + (key.addDamage() > 20 ? 1 : 0)
+              + (key.bossDamage() > 5 ? 1 : 0);
+      assertThat(raised).isBetween(1, 2);
+    }
+    // 상태 레벨을 모르는 평가표(예전 생성자)는 분포가 없다.
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString())).thenReturn(plain);
+    assertThat(
+            pricing(prices(100_000, 100_000_000))
+                .swaps(dealer(), CORE, List.of(14))
+                .get(14)
+                .outcomes())
+        .isNull();
+  }
+
   /** PM 총괄 12-01 (1): 젬·종류·등급 가운데 골드당 기대 이득이 가장 큰 교체(가장 싼 교체가 아님). */
   @Test
   void 골드당_기대_이득이_가장_큰_교체를_고른다() throws Exception {

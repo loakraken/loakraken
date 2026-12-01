@@ -188,6 +188,82 @@ public class SpecUpKrakenScore {
     return rescore(context, copy, applied);
   }
 
+  /**
+   * 코어 젬 교체 줄의 Δ크라켄 점수(반올림 전, PM 총괄 12-02 계획 (a) 2단계): 교체 끝 분포의 기대값. 끝마다 점수 입력의 그 코어 포인트와 공격력·추가
+   * 피해·보스 피해 젬 효과(레벨 합과 그 레벨의 툴팁 값)를 바꿔 다시 잰다. 같은 (코어, 포인트, 세 레벨)은 cache로 한 번만 잰다(같은 목록 만들기 안에서).
+   * 하나라도 잴 수 없으면 null.
+   */
+  Double coreSwapDelta(
+      Context context,
+      CharacterLoadout loadout,
+      int slotIndex,
+      String grade,
+      Map<CorePointPricing.Outcome, Double> outcomes,
+      Map<String, Double> cache) {
+    if (context == null || !context.available() || outcomes == null || outcomes.isEmpty())
+      return null;
+    double sum = 0;
+    for (var entry : outcomes.entrySet()) {
+      var outcome = entry.getKey();
+      var key =
+          slotIndex
+              + "|"
+              + outcome.point()
+              + "|"
+              + outcome.attack()
+              + "|"
+              + outcome.addDamage()
+              + "|"
+              + outcome.bossDamage();
+      double delta =
+          cache.computeIfAbsent(
+              key,
+              k -> {
+                var copy = (ObjectNode) context.input().deepCopy();
+                boolean applied =
+                    arkGridCore(copy, loadout, slotIndex, grade, outcome.point())
+                        && gemEffects(copy, outcome);
+                var value = rescore(context, copy, applied);
+                return value == null ? Double.NaN : value;
+              });
+      if (Double.isNaN(delta)) return null;
+      sum += entry.getValue() * delta;
+    }
+    return sum;
+  }
+
+  /**
+   * 점수 입력 arkGrid.gemEffects의 공격력·추가 피해·보스 피해를 그 레벨 합과 툴팁 값(⌊레벨 × 비율 × 100⌋ ÷ 100)으로 바꾼다. 없는 효과는
+   * 레벨이 있을 때만 더한다. arkGrid가 없으면 false.
+   */
+  static boolean gemEffects(ObjectNode input, CorePointPricing.Outcome outcome) {
+    if (!(input.get("arkGrid") instanceof ObjectNode grid)) return false;
+    ArrayNode effects =
+        grid.get("gemEffects") instanceof ArrayNode existing
+            ? existing
+            : grid.putArray("gemEffects");
+    setGemEffect(effects, "공격력", outcome.attack());
+    setGemEffect(effects, "추가 피해", outcome.addDamage());
+    setGemEffect(effects, "보스 피해", outcome.bossDamage());
+    return true;
+  }
+
+  private static void setGemEffect(ArrayNode effects, String name, int level) {
+    var value = com.loakraken.character.domain.ArkGridGemEffectValue.value(name, level);
+    for (var effect : effects)
+      if (effect instanceof ObjectNode node && name.equals(node.path("name").asString(""))) {
+        node.put("level", level);
+        node.put("effect", value);
+        return;
+      }
+    if (level > 0) {
+      var node = effects.addObject();
+      node.put("name", name);
+      node.put("level", level);
+      node.put("effect", value);
+    }
+  }
+
   /** 점수 입력 arkGrid.core에서 slotIndex 코어(공식 이름으로 찾음)의 포인트·등급을 바꾼다. 찾지 못하면 false. */
   static boolean arkGridCore(
       ObjectNode input, CharacterLoadout loadout, Integer slotIndex, String grade, Integer point) {

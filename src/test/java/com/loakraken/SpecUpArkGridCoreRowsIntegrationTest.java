@@ -285,11 +285,18 @@ class SpecUpArkGridCoreRowsIntegrationTest {
                         2,
                         java.math.RoundingMode.HALF_UP));
       else assertThat(row.path("combatPowerPer10kGold").isNull()).as(id2).isTrue();
-      // Δ크라켄 점수는 단계 2라 비우고 이유를 준다.
-      assertThat(row.path("deltaKrakenScore").isNull()).as(id2).isTrue();
-      assertThat(row.path("krakenScoreReasonCode").asText())
+      // 계획 (a) 2단계: Δ크라켄 점수도 같은 교체의 기대값(시험이 공개 엔진으로 따로 잰 값과 같음), 잴 수 있으니 이유 없음.
+      assertThat(row.path("deltaKrakenScore").isNumber()).as(id2).isTrue();
+      assertThat(row.path("deltaKrakenScore").decimalValue())
           .as(id2)
-          .isEqualTo("KRAKEN_SCORE_CORE_GEM_SWAP_PENDING");
+          .isCloseTo(
+              BigDecimal.valueOf(krakenReference(snapshot, slot, best, target)),
+              org.assertj.core.data.Offset.offset(new BigDecimal("0.005")));
+      assertThat(
+              row.path("krakenScoreReasonCode").isNull()
+                  || row.path("krakenScoreReasonCode").isMissingNode())
+          .as(id2)
+          .isTrue();
     }
     // 코어 젬 교체가 아닌 줄에는 coreGemSwap이 없다(응답 글이 예전과 같음).
     for (var candidate : candidates)
@@ -309,12 +316,26 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       if (previous != null) assertThat(efficiency.decimalValue()).isLessThanOrEqualTo(previous);
       previous = efficiency.decimalValue();
     }
-    // KRAKEN 정렬에서도 코어 젬 교체 비용 줄은 10만 골드당 순위가 없다.
+    // KRAKEN 정렬: 코어 젬 교체 줄도 Δk > 0이면 10만 골드당(= Δk ÷ 비용 × 10만)이 있고 순위에 든다.
+    int swapRanked = 0;
     for (var candidate : guide("KRAKEN").path("candidates"))
-      if ("CORE_GEM_SWAP_EXPECTED".equals(candidate.at("/cost/code").asText()))
-        assertThat(candidate.path("krakenScorePer100kGold").isNull())
-            .as(candidate.path("id").asText())
-            .isTrue();
+      if ("CORE_GEM_SWAP_EXPECTED".equals(candidate.at("/cost/code").asText())) {
+        var dk = candidate.path("deltaKrakenScore").decimalValue();
+        var per100k = candidate.path("krakenScorePer100kGold");
+        if (dk.signum() > 0) {
+          swapRanked++;
+          assertThat(per100k.decimalValue())
+              .as(candidate.path("id").asText())
+              .isCloseTo(
+                  dk.multiply(BigDecimal.valueOf(100_000))
+                      .divide(
+                          BigDecimal.valueOf(candidate.at("/cost/amount").asLong()),
+                          2,
+                          java.math.RoundingMode.HALF_UP),
+                  org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
+        } else assertThat(per100k.isNull()).as(candidate.path("id").asText()).isTrue();
+      }
+    assertThat(swapRanked).isPositive();
     assertThat(lastPricedCore).isNotNegative();
     assertThat(firstUnpricedCore).isLessThan(Integer.MAX_VALUE);
     // 추천 순서·목표 경로에는 여전히 코어가 없다.
@@ -401,7 +422,95 @@ class SpecUpArkGridCoreRowsIntegrationTest {
         .thenReturn(new FetchedCharacter(details, "{}", "[]", KrakenScoreInputMapper.from(raw)));
     assertThat(get("/api/v1/characters/search?characterName=" + encode(NAME)).statusCode())
         .isEqualTo(200);
+    scoreInput = KrakenScoreInputMapper.from(raw);
     return details;
+  }
+
+  private JsonNode scoreInput;
+  @Autowired com.loakraken.character.domain.KrakenScoreEngine.Tables krakenTables;
+
+  /**
+   * 시험이 따로 재는 고른 교체의 기대 Δ크라켄 점수: 같은 표(T는 성공 확률 최대)의 성공한 끝마다 점수 입력의 그 코어 포인트(바꾼 뒤 실제 포인트)와 공격력·추가
+   * 피해·보스 피해 효과(레벨 합, 값 = ⌊레벨 × 비율 × 100⌋ ÷ 100)를 바꿔 공개 엔진으로 잰 Δ의 가중 평균.
+   */
+  private double krakenReference(
+      com.loakraken.character.application.CharacterResult snapshot,
+      int slot,
+      Reference best,
+      int target) {
+    var evaluator = simulator.gemSwapEvaluator(snapshot, slot, best.gemIndex(), best.type());
+    var options = evaluator.options();
+    var gridSlot =
+        snapshot.details().loadout().arkGrid().slots().stream()
+            .filter(s -> s.index() == slot)
+            .findFirst()
+            .orElseThrow();
+    double before =
+        com.loakraken.character.domain.KrakenScoreEngine.dealerScore(scoreInput, krakenTables);
+    var rates =
+        java.util.Map.of(
+            "공격력",
+            new long[] {11, 300},
+            "추가 피해",
+            new long[] {97, 1200},
+            "보스 피해",
+            new long[] {1, 12});
+    double bestP = 0;
+    double expected = Double.NaN;
+    for (var table : tables.all(best.grade(), false)) {
+      double p = 0;
+      double sum = 0;
+      for (int w = 1; w <= 5; w++)
+        for (int pt = 1; pt <= 5; pt++) {
+          var after = evaluator.corePointAfter(w, pt);
+          if (!evaluator.willFits(w) || after == null || after < target) continue;
+          // 바꾼 뒤 실제 포인트 그대로(구간 사이면 엔진이 그 코어를 뺀다, PM 총괄 12-01 18시 결정).
+          int tier = after;
+          for (int e1 = 1; e1 <= 5; e1++)
+            for (int e2 = 1; e2 <= 5; e2++) {
+              int t = processing.index(new int[] {w, pt, e1, e2});
+              double weight = table.terminal()[t] / processing.permutations(t) / 12;
+              for (var a : options)
+                for (var b : options) {
+                  if (a.equals(b)) continue;
+                  var levels = evaluator.levelsAfter(w, a, e1, b, e2);
+                  var copy = (tools.jackson.databind.node.ObjectNode) scoreInput.deepCopy();
+                  // 앱과 같이 그 코어의 포인트와 등급을 쓴다(운영에서는 점수 입력과 장비가 같은 원문이라 등급은 그대로다. 이 시험은 아크
+                  // 그리드만 G1 기준 사례로 바꿔 등급도 바뀐다).
+                  for (var core : copy.path("arkGrid").path("core"))
+                    if (gridSlot.name().strip().equals(core.path("name").asText().strip()))
+                      ((tools.jackson.databind.node.ObjectNode) core)
+                          .put("point", tier)
+                          .put("grade", gridSlot.grade());
+                  var effects =
+                      (tools.jackson.databind.node.ArrayNode)
+                          copy.path("arkGrid").path("gemEffects");
+                  for (var name : List.of("공격력", "추가 피해", "보스 피해")) {
+                    int level = levels.getOrDefault(name, 0);
+                    double value =
+                        Math.floorDiv(level * rates.get(name)[0] * 100, rates.get(name)[1]) / 100.0;
+                    tools.jackson.databind.node.ObjectNode found = null;
+                    for (var effect : effects)
+                      if (name.equals(effect.path("name").asText()))
+                        found = (tools.jackson.databind.node.ObjectNode) effect;
+                    if (found == null && level > 0) found = effects.addObject().put("name", name);
+                    if (found != null) found.put("level", level).put("effect", value);
+                  }
+                  double delta =
+                      com.loakraken.character.domain.KrakenScoreEngine.dealerScore(
+                              copy, krakenTables)
+                          - before;
+                  p += weight;
+                  sum += weight * delta;
+                }
+            }
+        }
+      if (p > bestP + 1e-15) {
+        bestP = p;
+        expected = sum / p;
+      }
+    }
+    return expected;
   }
 
   /** 시험이 따로 구하는 한 교체의 기대 비용·기대 변화율(같은 표, T는 성공 확률이 가장 큰 것). 성공할 수 없으면 null. */

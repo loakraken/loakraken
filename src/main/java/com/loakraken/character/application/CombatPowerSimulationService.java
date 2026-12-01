@@ -2299,7 +2299,50 @@ public class CombatPowerSimulationService {
       List<double[]> coreRatios,
       List<Map<String, double[][]>> gemsRatios,
       int[] basePoints,
-      String reason) {
+      String reason,
+      /**
+       * 상태마다 새 젬 옵션을 더하기 전 젬 옵션 이름별 레벨 합(공식 합 − 옛 젬(활성) + 켜지는 젬). 그 상태를 읽지 못했으면 원소가 null이고, 표가 없으면
+       * 목록이 null이다(스펙업 코어 줄 Δ크라켄 점수, PM 총괄 12-01 계획 (a) 2단계).
+       */
+      List<Map<String, Integer>> baseLevels) {
+    /** 상태별 옵션 레벨 없이(Δ크라켄 점수 분포 없음). */
+    public GemSwapEvaluator(
+        int slotIndex,
+        int gemIndex,
+        String type,
+        List<String> options,
+        int minWillEfficiency,
+        int[] stateOfWill,
+        List<double[]> coreRatios,
+        List<Map<String, double[][]>> gemsRatios,
+        int[] basePoints,
+        String reason) {
+      this(
+          slotIndex,
+          gemIndex,
+          type,
+          options,
+          minWillEfficiency,
+          stateOfWill,
+          coreRatios,
+          gemsRatios,
+          basePoints,
+          reason,
+          null);
+    }
+
+    /** 의지력 효율 w에서 새 두 옵션(이름·레벨)을 넣은 뒤 젬 옵션 이름별 레벨 합. 그 상태를 읽지 못했거나 표가 없으면 null. */
+    public Map<String, Integer> levelsAfter(
+        int willEfficiency, String first, int firstLevel, String second, int secondLevel) {
+      if (reason != null || baseLevels == null) return null;
+      var base = baseLevels.get(stateOfWill[willEfficiency]);
+      if (base == null) return null;
+      var out = new java.util.HashMap<>(base);
+      out.merge(first, firstLevel, Integer::sum);
+      out.merge(second, secondLevel, Integer::sum);
+      return out;
+    }
+
     /**
      * 바꾼 뒤 코어 포인트(의지력 효율 w에서 켜지는 뒤 젬 포인트 포함 + 새 젬 포인트). 코어 배수 표(coreRatios)와 같은 값이다(스펙업 코어 줄 비용, PM
      * 총괄 12-01). 그 상태를 읽지 못했으면 null.
@@ -2429,6 +2472,7 @@ public class CombatPowerSimulationService {
     }
     var coreRatios = new ArrayList<double[]>();
     var gemsRatios = new ArrayList<Map<String, double[][]>>();
+    var baseLevels = new ArrayList<Map<String, Integer>>();
     var basePoints = new int[states.size()];
     int stateNumber = 0;
     for (var woken : states) {
@@ -2456,6 +2500,7 @@ public class CombatPowerSimulationService {
       java.util.Arrays.fill(coreRatio, Double.NaN);
       var gemsRatio = new LinkedHashMap<String, double[][]>();
       basePoints[stateNumber] = Integer.MIN_VALUE;
+      Map<String, Integer> stateLevels = null;
       if (!wokenUnreadable) {
         // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트 + 켜지는 젬 포인트.
         int base = slot.point() - (active ? old.detail().corePoint() : 0) + extraPoints;
@@ -2491,6 +2536,7 @@ public class CombatPowerSimulationService {
           for (var option : old.detail().options())
             levels.merge(option.name().strip(), -option.level(), Integer::sum);
         extraLevels.forEach((name, level) -> levels.merge(name, level, Integer::sum));
+        stateLevels = Map.copyOf(levels);
         for (int i = 0; i < options.size(); i++)
           for (int j = i + 1; j < options.size(); j++) {
             var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
@@ -2522,6 +2568,7 @@ public class CombatPowerSimulationService {
       }
       coreRatios.add(coreRatio);
       gemsRatios.add(Map.copyOf(gemsRatio));
+      baseLevels.add(stateLevels);
       stateNumber++;
     }
     return new GemSwapEvaluator(
@@ -2534,7 +2581,8 @@ public class CombatPowerSimulationService {
         List.copyOf(coreRatios),
         List.copyOf(gemsRatios),
         basePoints,
-        null);
+        null,
+        java.util.Collections.unmodifiableList(baseLevels));
   }
 
   private static final String ARK_GRID_GEM_UNCOMPUTABLE =

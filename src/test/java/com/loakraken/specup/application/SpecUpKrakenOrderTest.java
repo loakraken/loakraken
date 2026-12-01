@@ -90,6 +90,42 @@ class SpecUpKrakenOrderTest {
         .containsExactly("b-cheaper", "a-pricier");
   }
 
+  /**
+   * F1(PM 총괄 12-02): 순위 = 골드당 값이 있는 줄. KRAKEN의 정렬 키는 묶음 ①(10만 골드당)뿐이다. Δk > 0이어도 골드당 값이 없으면(묶음 ②)
+   * 꼬리다. 키가 있는 줄은 정렬에서 늘 앞이라, 키가 있는 줄은 예전 정렬의 앞부분과 같다.
+   */
+  @Test
+  void KRAKEN_정렬_키는_10만_골드당뿐이다() {
+    var priced = candidate("priced", "10", SpecUpCost.refineExpected(10_000));
+    var unknownPositive = candidate("unknown-positive", "0.01", SpecUpCost.REFINE_COST_UNCONFIRMED);
+    var unknownZero = candidate("unknown-zero", "0", SpecUpCost.REFINE_COST_UNCONFIRMED);
+    var negative = candidate("negative", "-1", SpecUpCost.REFINE_COST_UNCONFIRMED);
+    var none = candidate("none", null, SpecUpCost.REFINE_COST_UNCONFIRMED);
+    var efficientOnly = efficient("efficient-only", new BigDecimal("5"), 50_000L);
+    var kraken = SpecUpService.Sort.KRAKEN;
+    assertThat(SpecUpService.hasRankKey(kraken, priced)).isTrue();
+    assertThat(SpecUpService.hasRankKey(kraken, unknownPositive)).isFalse();
+    assertThat(SpecUpService.hasRankKey(kraken, efficientOnly)).isFalse();
+    assertThat(SpecUpService.hasRankKey(kraken, unknownZero)).isFalse();
+    assertThat(SpecUpService.hasRankKey(kraken, negative)).isFalse();
+    assertThat(SpecUpService.hasRankKey(kraken, none)).isFalse();
+    // 효율만 있는 줄은 EFFICIENCY에서는 키가 있다.
+    assertThat(SpecUpService.hasRankKey(SpecUpService.Sort.EFFICIENCY, efficientOnly)).isTrue();
+    var candidates =
+        new ArrayList<>(
+            List.of(none, unknownZero, efficientOnly, negative, unknownPositive, priced));
+    candidates.sort(SpecUpService.order(kraken));
+    // 꼬리도 같은 순서: 묶음 ②(Δ > 0) 다음 ③(Δ 큰 순, 그다음 효율).
+    assertThat(candidates)
+        .extracting(SpecUpService.Candidate::id)
+        .containsExactly(
+            "priced", "unknown-positive", "unknown-zero", "negative", "efficient-only", "none");
+    assertThat(candidates.subList(0, 1))
+        .allMatch(candidate -> SpecUpService.hasRankKey(kraken, candidate));
+    assertThat(candidates.subList(1, 6))
+        .noneMatch(candidate -> SpecUpService.hasRankKey(kraken, candidate));
+  }
+
   private static SpecUpService.Candidate efficient(String id, BigDecimal delta, long amount) {
     var cost = SpecUpCost.refineExpected(amount);
     return new SpecUpService.Candidate(

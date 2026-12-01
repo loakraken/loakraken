@@ -91,7 +91,8 @@ class SpecUpIntegrationTest {
     assertThat(data.path("supportOrderAvailable").asBoolean(true)).isFalse();
     // 보석은 단계별 후보(8→9, 8→10)가 각각 나오고, 빈 칸 10개는 가장 앞 빈 칸(1번) 하나로 6~10레벨, 무기 품질(90 → 100)도 계산한다.
     // 아크 그리드 코어(유물 질서의 해 17P)는 다음 구간 18·19·20P 줄이 전투력을 내고 비용은 미확정(PM 총괄 12-01).
-    assertThat(data.path("total").asInt()).isEqualTo(11);
+    // total은 정렬 키(효율)가 있는 순위 후보만(F1, PM 총괄 12-02): 보석 7줄. 품질·코어 셋(비용 모름)은 순위 뒤 꼬리에 늘 붙는다(종류 순).
+    assertThat(data.path("total").asInt()).isEqualTo(7);
     var candidates = data.path("candidates");
     // 효율 순: 빈 칸 6·7·8·9·10레벨(24.68·24.56·4.93·2.23·0.83) → 보석 8→9(0.39) → 8→10(0.18) → 품질(비용 모름).
     assertThat(

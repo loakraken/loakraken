@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class SkillCritDamageTest {
   private static final BigDecimal TOTAL = new BigDecimal("283.2");
 
-  /** 선택 트라이포드 "치명타 피해가 60.0% 증가"는 그 스킬에만 더한다(기준 캐릭터 굉열파 343.2, 비교 기준과 같음). */
+  /** 선택 트라이포드 "치명타 피해가 60.0% 증가"는 그 스킬에만 더한다(표본 A 굉열파 343.2, 비교 기준과 같음). */
   @Test
   void 트라이포드_치명타_피해는_그_스킬에만_더한다() {
     var skills =
@@ -129,7 +129,7 @@ class SkillCritDamageTest {
     assertThat(only.damageConditional()).isEmpty();
   }
 
-  /** 일격 "방향성 공격 스킬의 치명타 피해"는 공식 공격 타입 백 어택·헤드 어택 스킬에만(판정 (2), 기준 캐릭터 240.4 / 208.4). */
+  /** 일격 "방향성 공격 스킬의 치명타 피해"는 공식 공격 타입 백 어택·헤드 어택 스킬에만(판정 (2), 표본 A 240.4 / 208.4). */
   @Test
   void 일격은_방향성_공격_스킬에만_더한다() {
     var bonus =

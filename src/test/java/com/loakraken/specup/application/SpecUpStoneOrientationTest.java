@@ -86,7 +86,7 @@ class SpecUpStoneOrientationTest {
         .containsExactly(Map.of("원한", 3, "아드레날린", 2));
   }
 
-  /** 점수 표시 스위치가 꺼져도 배치는 점수로 고른다(비교 기준은 늘 점수로 배치를 정한다, PM 총괄 11-15). 기준 캐릭터 원문 l01. */
+  /** 점수 표시 스위치가 꺼져도 배치는 점수로 고른다(비교 기준은 늘 점수로 배치를 정한다, PM 총괄 11-15). 표본 A 원문 l01. */
   @Test
   void 점수_표시가_꺼져도_안에서_점수로_배치를_고른다() throws Exception {
     var raw =

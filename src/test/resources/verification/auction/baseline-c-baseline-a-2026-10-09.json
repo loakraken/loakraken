@@ -12,8 +12,8 @@
       "price": 100000, "party": 4,
       "expected": { "fee": 5000, "saleGold": 95000, "saleBreakEven": 71250, "preempt": 64772, "useMyself": 75000, "keep75": 66279, "keep50": 67857, "keep25": 69512 },
       "sites": {
-        "refC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 71250, "preempt": 64772, "useMyself": 75000, "keep75": 66279, "keep50": 67857, "keep25": 69512 },
-        "refA": { "observedAt": "2026-10-09 KST(계산 검증)", "saleGold": 95000, "salePurpose": 64773, "useMyself": 71250, "shareAtSalePurpose": 21591, "shareAtUseMyself": 23750 }
+        "baselineC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 71250, "preempt": 64772, "useMyself": 75000, "keep75": 66279, "keep50": 67857, "keep25": 69512 },
+        "baselineA": { "observedAt": "2026-10-09 KST(계산 검증)", "saleGold": 95000, "salePurpose": 64773, "useMyself": 71250, "shareAtSalePurpose": 21591, "shareAtUseMyself": 23750 }
       },
       "agreement": "판매 손익 분기 71,250 일치(비교 기준 A '직접 사용'). 선점은 64,772(비교 기준 C·크라켄 내림)와 64,773(비교 기준 A) 1G 차"
     },
@@ -21,15 +21,15 @@
       "price": 99999, "party": 8,
       "expected": { "fee": 5000, "saleGold": 94999, "saleBreakEven": 83124, "preempt": 75567, "useMyself": 87499, "keep75": 77324, "keep50": 79165, "keep25": 81096 },
       "sites": {
-        "refC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 83124, "preempt": 75567, "useMyself": 87499, "keep75": 77324, "keep50": 79165, "keep25": 81096 },
-        "refA": { "observedAt": "2026-10-09 KST(계산 검증)", "saleGold": 94999, "salePurpose": 75567, "useMyself": 83124, "shareAtSalePurpose": 10795, "shareAtUseMyself": 11875 }
+        "baselineC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 83124, "preempt": 75567, "useMyself": 87499, "keep75": 77324, "keep50": 79165, "keep25": 81096 },
+        "baselineA": { "observedAt": "2026-10-09 KST(계산 검증)", "saleGold": 94999, "salePurpose": 75567, "useMyself": 83124, "shareAtSalePurpose": 10795, "shareAtUseMyself": 11875 }
       },
       "agreement": "수수료 올림 5,000, 판매 손익 분기 83,124, 선점 75,567 모두 두 비교 기준 일치"
     },
     {
       "price": 100000, "party": 30,
       "expected": { "saleBreakEven": 91833, "breakEvenShare": 3166 },
-      "sites": { "refC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 91833, "breakEvenShare": 3166 } },
+      "sites": { "baselineC": { "observedAt": "2026-10-08 23:40 KST(성장 도구팀)", "saleBreakEven": 91833, "breakEvenShare": 3166 } },
       "agreement": "비교 기준 C 단일 출처"
     }
   ],

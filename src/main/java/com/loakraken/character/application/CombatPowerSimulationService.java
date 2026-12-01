@@ -416,8 +416,8 @@ public class CombatPowerSimulationService {
   }
 
   /**
-   * 시뮬레이션 기준 캐릭터(캐시)를 한 번 읽는다. 스펙업 가이드(#315)가 후보마다 {@link #simulate(CharacterResult, List)}를 부를 때
-   * 같은 세팅을 쓰게 한다. 없으면 CHARACTER_NOT_CACHED다.
+   * 시뮬레이션 표본 A(캐시)를 한 번 읽는다. 스펙업 가이드(#315)가 후보마다 {@link #simulate(CharacterResult, List)}를 부를 때 같은
+   * 세팅을 쓰게 한다. 없으면 CHARACTER_NOT_CACHED다.
    */
   public CharacterResult snapshot(String characterName) {
     var name = new SearchCharacterCommand(characterName).characterName();

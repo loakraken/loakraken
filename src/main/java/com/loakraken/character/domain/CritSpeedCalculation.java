@@ -46,7 +46,7 @@ public final class CritSpeedCalculation {
   static final BigDecimal CRIT_CAP = new BigDecimal("100");
   static final BigDecimal SPEED_CAP = new BigDecimal("40");
 
-  /** 기본 치명타 피해 200%. 비교 기준값(기준 캐릭터 208.40% = 200 + 팔찌 8.40)과 같은 규칙이다(2026-10-09 계산 검증). */
+  /** 기본 치명타 피해 200%. 비교 기준값(표본 A 208.40% = 200 + 팔찌 8.40)과 같은 규칙이다(2026-10-09 계산 검증). */
   static final BigDecimal BASE_CRIT_DAMAGE = new BigDecimal("200");
 
   static final BluntThornRule BLUNT_THORN_REFERENCE =

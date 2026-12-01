@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 장신구 연마 줄의 전투력 배수(계산 검증 #325, 검증 표본 ref-a-polish-arkpassive-2026-10-11.json). 줄마다 독립 배수 (1 +
+ * 장신구 연마 줄의 전투력 배수(계산 검증 #325, 검증 표본 baseline-a-polish-arkpassive-2026-10-11.json). 줄마다 독립 배수 (1 +
  * c/100)이고, 무기 공격력 줄은 재련 모델의 W 항(고정 N은 W에, %는 무공%에 더함)으로 넘긴다. 확인하지 않은 옵션·수치는 null이다(추정 금지).
  */
 public final class CombatPowerPolishModel {

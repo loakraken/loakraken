@@ -416,7 +416,10 @@ public final class DealerCombatPower {
     return product;
   }
 
-  /** 아크 그리드 코어: 표 값을 그대로 곱한다(/1e4 없음). */
+  /**
+   * 아크 그리드 코어: 표 값을 그대로 곱한다(/1e4 없음). 포인트는 표 구간으로 내린다(11~13 → 10, 15~16 → 14, 시뮬레이터 코어 표와 같음). 공식
+   * 「아크 그리드」 안내: 효과는 정해진 포인트에서 켜지고 쌓인다(계산 검증 D10, PM 총괄 12-01 (ii)). 10 미만은 곱하지 않는다.
+   */
   static double arkGridCore(JsonNode e, Tables t) {
     double product = 1;
     for (var core : e.path("arkGrid").path("core")) {
@@ -427,10 +430,32 @@ public final class DealerCombatPower {
       else continue;
       var byGrade =
           t.get("arkgrid_core").path("고대".equals(core.path("grade").asString("")) ? "고대" : "유물");
-      double v = lookup(byGrade.path(coreKey), key(core.path("point")));
+      var table = byGrade.path(coreKey);
+      double v = lookup(table, coreTier(table, core.path("point")));
       if (!Double.isNaN(v)) product *= v;
     }
     return product;
+  }
+
+  /** 코어 표의 포인트 구간 키: 포인트 이하인 가장 큰 키(없으면 원래 키라 곱하지 않음). 숫자가 아니면 원래 키. */
+  static String coreTier(JsonNode table, JsonNode point) {
+    if (point == null || !point.isNumber()) return key(point);
+    double value = point.asDouble();
+    String best = null;
+    double bestKey = Double.NEGATIVE_INFINITY;
+    for (var entry : table.properties()) {
+      double tier;
+      try {
+        tier = Double.parseDouble(entry.getKey());
+      } catch (NumberFormatException ignored) {
+        continue;
+      }
+      if (tier <= value && tier > bestKey) {
+        bestKey = tier;
+        best = entry.getKey();
+      }
+    }
+    return best == null ? key(point) : best;
   }
 
   static double orb(JsonNode e, Tables t) {

@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
  * <p>지표(운영에서 물을 것: 사용자 가격 요청이 얼마나 자주 거절되나, 캐시가 듣나, 풀이가 얼마나 걸리나): {@code
  * loakraken.refining.special_stone.user_price.rejected}, {@code
  * ...user_price.cache{result=hit|miss}}, {@code ...user_price.cache.size}, {@code
- * ...user_price.solve}(p50·p95·p99), {@code ...user_price.solving}. 라벨 값은 고정.
+ * ...user_price.solve}(히스토그램 버킷, 서버에서 p50·p95·p99), {@code ...user_price.solving}. 라벨 값은 고정.
  */
 @Component
 public class UserPriceSolvePool {

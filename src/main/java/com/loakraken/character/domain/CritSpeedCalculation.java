@@ -397,7 +397,16 @@ public final class CritSpeedCalculation {
       // 스킬별 기본 치명타 피해: 200 + 관측 + 켠 자기 상태 가정(OWN_STATE_LABELS). damage = damageBase +
       // damageTripod(null이면 0) +
       // damageNodes 합.
-      BigDecimal damageBase) {}
+      BigDecimal damageBase,
+      // 보석 반영 쿨타임(초): 캐릭터 응답 skills[].cooldown.cooldownWithGemsSec와 같은 계산(SkillCooldown). 제목 줄에 재사용
+      // 대기시간이 없으면 null.
+      BigDecimal cooldownWithGemsSec) {}
+
+  /** 캐릭터 응답과 같은 보석 반영 쿨타임(SkillCooldown 하나만 쓴다, 다른 식 없음). */
+  static BigDecimal cooldownWithGems(CharacterLoadout.Skill skill) {
+    var cooldown = SkillCooldown.of(skill);
+    return cooldown == null ? null : cooldown.cooldownWithGemsSec();
+  }
 
   /** 스킬 한정 노드 하나(정답표 6-1). target·skill은 CritEffectTable.SkillBonus와 같다. value는 배수까지 곱한 값. */
   record NodeBonus(
@@ -1168,7 +1177,8 @@ public final class CritSpeedCalculation {
               damageTripodSum == null ? null : scale(damageTripodSum),
               known ? List.copyOf(damageCounted) : List.of(),
               List.copyOf(damageConditional),
-              scale(critDamage)));
+              scale(critDamage),
+              cooldownWithGems(skill)));
     }
     result.sort(java.util.Comparator.comparing(SkillCrit::name));
     for (var hit : coreHits.entrySet()) {

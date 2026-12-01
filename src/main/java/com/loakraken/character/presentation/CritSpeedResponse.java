@@ -191,7 +191,14 @@ public record CritSpeedResponse(
               description =
                   "이 스킬의 기본 치명타 피해(%): 200 + 관측 + 켠 자기 상태 가정(직업 상태·직업 버프·자기 상황 토글, 예: 단련·팔찌 8초). damage = damageBase + damageTripod(null이면 0) + damageNodes 값 합. 바깥 가정(crit.damage.skillExcludedNote)은 들지 않는다")
           @OptionalResponse
-          BigDecimal damageBase) {
+          BigDecimal damageBase,
+      @Schema(
+              description =
+                  "보석 반영 쿨타임(초, 소수 둘째 자리). 캐릭터 응답 skills[].cooldown.cooldownWithGemsSec와 같은 값(같은 계산, 같은 원문): 공식 재사용 대기시간 × (1 − 이 스킬 보석의 재사용 대기시간 감소 합/100). 제목 줄에 재사용 대기시간이 없으면(갱신 전 캐시 등) null",
+              example = "6.72")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal cooldownWithGemsSec) {
     static CritSpeedSkillResponse from(CritSpeedCalculation.SkillCrit skill) {
       return new CritSpeedSkillResponse(
           skill.name(),
@@ -210,7 +217,8 @@ public record CritSpeedResponse(
           skill.damageTripod(),
           skill.damageTripods().stream().map(CritSpeedSkillTripodResponse::from).toList(),
           skill.damageConditional().stream().map(CritSpeedSkillTripodResponse::from).toList(),
-          skill.damageBase());
+          skill.damageBase(),
+          skill.cooldownWithGemsSec());
     }
   }
 

@@ -23,7 +23,10 @@ import org.springframework.stereotype.Component;
  *       포인트(의지력 효율에 따라 켜지는 뒤 젬 포함, 시뮬레이터와 같은 값) ≥ 목표 ∧ 의지력이 맞으면 성공. 효과 옵션은 보지 않는다.
  *   <li>T는 성공 확률이 가장 큰 것(젬 순위와 같음). 기대 젬 수 = 1 ÷ 확률, 비용 = 기대 젬 수 × (젬 1개 시세 + 기대 가공 골드). 페온은 골드에 넣지
  *       않고 기대 페온 수(등급별 1회 페온 × 기대 젬 수)로 따로 준다. 초기화는 쓰지 않는다(초기화권 가격이 없음).
- *   <li>젬·종류·등급 가운데 가장 싼 것. 시세가 없거나 성공할 수 없으면 그 목표는 값이 없다(비용 미확정 그대로).
+ *   <li>기대 전투력 변화율 = 성공한 끝에 대한 조건부 기대값(같은 가중, 같은 T). 바꾸는 젬의 옵션이 빠지고 새 두 옵션이 들어가는 것까지 시뮬레이터와 같은 G1으로
+ *       센다(PM 총괄 12-01 계획 (a) 1단계). 그래서 지금보다 낮거나 음수일 수 있다.
+ *   <li>젬·종류·등급 가운데 골드당 기대 이득이 가장 큰 교체(이득이 있는 교체가 없으면 덜 잃는 교체, 같으면 싼 것). 시세가 없거나 성공할 수 없거나 성공한 끝의
+ *       전투력을 셀 수 없으면 그 목표는 값이 없다(비용 미확정 그대로).
  *   <li>딜러만(젬 순위와 같음). 서포터·계산하지 못하는 캐릭터는 빈 값.
  * </ul>
  *
@@ -44,12 +47,31 @@ class GemSwapCorePointPricing implements CorePointPricing {
 
   private record Unit(long price, Instant observedAt) {}
 
-  private record Best(double gold, double pheon, Instant observedAt) {}
+  private record Best(
+      double gold,
+      double pheon,
+      double gain,
+      Instant observedAt,
+      int gemIndex,
+      String type,
+      String grade) {
+    /** 이 교체가 다른 교체보다 나은가: 이득이 있는 교체끼리는 골드당 이득이 큰 것, 이득이 없으면 덜 잃는 것, 같으면 싼 것(PM 총괄 12-01 (1)). */
+    boolean betterThan(Best other) {
+      if (other == null) return true;
+      boolean mine = gain > 0;
+      boolean theirs = other.gain > 0;
+      if (mine != theirs) return mine;
+      double a = mine ? gain / gold : gain;
+      double b = mine ? other.gain / other.gold : other.gain;
+      if (Math.abs(a - b) > 1e-12 * Math.max(1, Math.abs(b))) return a > b;
+      return gold < other.gold;
+    }
+  }
 
   @Override
-  public Map<Integer, SpecUpCost> costs(
+  public Map<Integer, Swap> swaps(
       CharacterResult snapshot, CharacterLoadout.GridSlot core, List<Integer> targetPoints) {
-    var result = new LinkedHashMap<Integer, SpecUpCost>();
+    var result = new LinkedHashMap<Integer, Swap>();
     if (targetPoints.isEmpty()
         || core == null
         || core.index() == null
@@ -74,18 +96,21 @@ class GemSwapCorePointPricing implements CorePointPricing {
       for (var type : types) {
         var evaluator = simulator.gemSwapEvaluator(snapshot, core.index(), gem.index(), type);
         if (evaluator == null || evaluator.reason() != null) continue;
+        var gains = stateGains(evaluator);
         for (var grade : GemRankingService.Grade.values()) {
           var unit = unitPrices.get(grade.label + "|" + type);
           if (unit == null) continue;
           for (var target : targetPoints) {
-            var chosen = bestTable(evaluator, grade, target);
-            if (chosen == null) continue;
+            var chosen = bestTable(evaluator, gains, grade, target);
+            // 성공할 수 없거나 성공한 끝 가운데 전투력을 셀 수 없는 곳이 있으면 이 교체는 쓰지 않는다(추측한 Δ를 내지 않음).
+            if (chosen == null || Double.isNaN(chosen.gain())) continue;
             double gems = 1 / chosen.p();
             double gold = gems * (unit.price() + chosen.table().expectedGold());
             double pheon = gems * grade.pheon;
-            var now = best.get(target);
-            if (now == null || gold < now.gold())
-              best.put(target, new Best(gold, pheon, unit.observedAt()));
+            var candidate =
+                new Best(
+                    gold, pheon, chosen.gain(), unit.observedAt(), gem.index(), type, grade.name());
+            if (candidate.betterThan(best.get(target))) best.put(target, candidate);
           }
         }
       }
@@ -94,9 +119,29 @@ class GemSwapCorePointPricing implements CorePointPricing {
       var chosen = best.get(target);
       if (chosen != null)
         result.put(
-            target, SpecUpCost.coreGemSwap(chosen.gold(), chosen.pheon(), chosen.observedAt()));
+            target,
+            new Swap(
+                SpecUpCost.coreGemSwap(chosen.gold(), chosen.pheon(), chosen.observedAt()),
+                chosen.gain(),
+                chosen.gemIndex(),
+                chosen.type(),
+                chosen.grade()));
     }
     return result;
+  }
+
+  /**
+   * 순서 있는 네 레벨(w, p, e1, e2)마다 바꾼 뒤 전투력 변화율(%)의 평균: 두 효과 옵션 이름은 그 종류의 네 옵션 가운데 순서 있는 쌍 12가지에 고르게
+   * 나눈다(젬 순위와 같은 가중). 비율은 시뮬레이터와 같은 G1(옛 젬 옵션을 빼고 새 두 옵션·켜지는 젬·새 코어 포인트). 하나라도 셀 수 없으면 NaN.
+   */
+  private static double[] stateGains(CombatPowerSimulationService.GemSwapEvaluator evaluator) {
+    var gains = new double[625];
+    int s = 0;
+    for (int w = 1; w <= 5; w++)
+      for (int p = 1; p <= 5; p++)
+        for (int e1 = 1; e1 <= 5; e1++)
+          for (int e2 = 1; e2 <= 5; e2++) gains[s++] = evaluator.meanGainPct(w, p, e1, e2);
+    return gains;
   }
 
   @Override
@@ -112,11 +157,13 @@ class GemSwapCorePointPricing implements CorePointPricing {
     return parts.isEmpty() ? "" : ":ag" + parts;
   }
 
-  private record Chosen(ArkGridGemProcessing.Table table, double p) {}
+  /** gain: 성공한 끝에 대한 조건부 기대 전투력 변화율(%). 성공한 끝 가운데 셀 수 없는 곳이 있으면 NaN. */
+  private record Chosen(ArkGridGemProcessing.Table table, double p, double gain) {}
 
-  /** 초기화 없이 T마다 성공 확률을 구해 가장 큰 것(같으면 앞 T). 성공할 수 없으면 null. */
+  /** 초기화 없이 T마다 성공 확률을 구해 가장 큰 것(같으면 앞 T)과 그 T의 기대 변화율. 성공할 수 없으면 null. */
   private Chosen bestTable(
       CombatPowerSimulationService.GemSwapEvaluator evaluator,
+      double[] gains,
       GemRankingService.Grade grade,
       int target) {
     // 순서 있는 네 레벨(의지력 효율 w, 포인트 p, 효과 둘)마다 성공인지: 끝 분포는 순서 없는 묶음이라 순서 있는 배치마다 똑같이 나눈다(젬 순위와 같음).
@@ -139,10 +186,16 @@ class GemSwapCorePointPricing implements CorePointPricing {
     for (var table : tables.all(grade.name(), false)) {
       var terminal = table.terminal();
       double p = 0;
-      for (int i = 0; i < success.length; i++)
-        if (success[i]) p += terminal[tuple[i]] / processing.permutations(tuple[i]);
+      double gainSum = 0;
+      for (int i = 0; i < success.length; i++) {
+        if (!success[i]) continue;
+        double weight = terminal[tuple[i]] / processing.permutations(tuple[i]);
+        if (weight == 0) continue;
+        p += weight;
+        gainSum += weight * gains[i];
+      }
       if (p <= 0) continue;
-      if (chosen == null || p > chosen.p() + 1e-15) chosen = new Chosen(table, p);
+      if (chosen == null || p > chosen.p() + 1e-15) chosen = new Chosen(table, p, gainSum / p);
     }
     return chosen;
   }

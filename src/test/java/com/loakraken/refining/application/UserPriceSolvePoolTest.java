@@ -47,6 +47,7 @@ class UserPriceSolvePoolTest {
   @Test
   void 자리가_차면_기다리지_않고_429이고_캐시에_있는_것은_그대로_답한다() throws Exception {
     var registry = new SimpleMeterRegistry();
+    var distributions = com.loakraken.MeterDistributions.capture(registry);
     var pool = new UserPriceSolvePool(registry, 1);
     pool.get("cached", () -> null);
     var started = new CountDownLatch(1);
@@ -71,6 +72,10 @@ class UserPriceSolvePoolTest {
     holder.join(5_000);
     assertThat(pool.get("other", () -> null)).isEmpty();
     assertThat(registry.get(PREFIX + ".solve").timer().count()).isEqualTo(3);
+    // 분포는 히스토그램 버킷으로(서버에서 기간 p95, PM 총괄 12-01), 미리 계산한 백분위는 내지 않는다.
+    var solve = distributions.get(PREFIX + ".solve");
+    assertThat(solve.isPercentileHistogram()).isTrue();
+    assertThat(solve.getPercentiles()).isNullOrEmpty();
     assertThat(registry.get(PREFIX + ".solving").gauge().value()).isZero();
   }
 

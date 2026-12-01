@@ -61,7 +61,8 @@ public class UserPriceSolvePool {
     solveTime =
         Timer.builder(name + ".solve")
             .description("사용자 가격 특재 가치의 캐시에 없는 단계 풀이 하나에 걸린 시간")
-            .publishPercentiles(0.5, 0.95, 0.99)
+            // 히스토그램 버킷(서버에서 기간 p95·p99를 정확히, PM 총괄 12-01).
+            .publishPercentileHistogram()
             .register(registry);
     Gauge.builder(name + ".cache.size", this, UserPriceSolvePool::size)
         .description("사용자 가격 특재 가치 풀이 캐시에 든 결과 수")

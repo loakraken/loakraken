@@ -93,7 +93,8 @@ public class RefiningPlanService {
     this.solveTime =
         Timer.builder("loakraken.refining.optimal.solve")
             .description("캐시에 없는 OPTIMAL 단계 풀이 하나에 걸린 시간")
-            .publishPercentiles(0.5, 0.95, 0.99)
+            // 히스토그램 버킷(서버에서 기간 p95·p99를 정확히, PM 총괄 12-01).
+            .publishPercentileHistogram()
             .register(registry);
     Gauge.builder("loakraken.refining.optimal.solving", this, RefiningPlanService::solving)
         .description("지금 진행 중인 OPTIMAL 단계 풀이 수")

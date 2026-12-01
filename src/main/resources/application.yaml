@@ -247,6 +247,11 @@ combat-power-sim:
 # 스펙업 가이드(#315): 꺼져 있으면 SPEC_UP_DISABLED(404). 시뮬레이터 계산식 검증 뒤 켠다.
 spec-up:
   enabled: ${SPEC_UP_ENABLED:false}
+  # 시작 때 추천 순서 예열(PM 총괄 12-01): 준비 완료 뒤 낮은 우선순위 스레드 하나가 묶음 캐릭터로 추천 순서를 몇 번 계산해 계산 코드를 데운다(공식 호출·캐시·DB
+  # 없음). 막 뜬 서버의 첫 요청이 시간 상한에 잘리지 않게. timeout이 지나면 다음 계산을 시작하지 않는다. 결과는 로그 event=spec_up_warmup.
+  warmup:
+    enabled: ${SPEC_UP_WARMUP_ENABLED:true}
+    timeout: ${SPEC_UP_WARMUP_TIMEOUT:15s}
   # 연마 교체 비용의 시세 칸을 요청에서 채우는가(요청마다 최대 5칸, 사용자 요청 한도 안). 꺼져 있으면 캐시된 칸만 쓰고 없으면 비용 미확정.
   polish-price-fill:
     enabled: ${SPEC_UP_POLISH_PRICE_FILL_ENABLED:false}

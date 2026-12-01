@@ -79,6 +79,24 @@ class SpecUpGoalServiceTest {
   }
 
   /**
+   * 추천 순서도 같다: 시간 상한으로 멈춘 부분 결과는 캐시하지 않아 다음 요청이 다시 계산한다(막 뜬 서버의 첫 요청이 잘려도 그 답이 남지 않음, PM 총괄 12-01).
+   */
+  @Test
+  void 시간_상한으로_멈춘_추천_순서는_캐시하지_않는다() {
+    var calls = new AtomicInteger();
+    LongSupplier clock = () -> calls.getAndIncrement() < 2 ? 0L : Duration.ofSeconds(3).toNanos();
+    var service = service(clock);
+    var path = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 30);
+    assertThat(path.stopReasonCode()).isEqualTo("TIME_LIMIT");
+    assertThat(path.steps().size()).isLessThan(30);
+    assertThat(store.paths).isEmpty();
+    // 시계가 정상이면 같은 요청을 다시 계산해 끝까지 고르고 그때는 캐시한다.
+    var again = service(System::nanoTime).path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 30);
+    assertThat(again.stopReasonCode()).isNotEqualTo("TIME_LIMIT");
+    assertThat(store.paths).hasSize(1);
+  }
+
+  /**
    * 연마 단계 스위치가 꺼져 있으면(연마 후보 없음) 목표 경로·추천 순서 캐시 키는 연마 단계를 넣기 전(develop)과 글자까지 같다. 배포 뒤 기존 캐시를 그대로
    * 쓴다(코드 리뷰 #951 P2: 키 끝에 '-'가 붙어 배포 뒤 캐시가 한꺼번에 비었다).
    */

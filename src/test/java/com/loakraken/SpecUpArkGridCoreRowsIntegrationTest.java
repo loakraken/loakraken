@@ -430,7 +430,7 @@ class SpecUpArkGridCoreRowsIntegrationTest {
   @Autowired com.loakraken.character.domain.KrakenScoreEngine.Tables krakenTables;
 
   /**
-   * 시험이 따로 재는 고른 교체의 기대 Δ크라켄 점수: 같은 표(T는 성공 확률 최대)의 성공한 끝마다 점수 입력의 그 코어 포인트(구간 시작으로 내림)와 공격력·추가
+   * 시험이 따로 재는 고른 교체의 기대 Δ크라켄 점수: 같은 표(T는 성공 확률 최대)의 성공한 끝마다 점수 입력의 그 코어 포인트(바꾼 뒤 실제 포인트)와 공격력·추가
    * 피해·보스 피해 효과(레벨 합, 값 = ⌊레벨 × 비율 × 100⌋ ÷ 100)를 바꿔 공개 엔진으로 잰 Δ의 가중 평균.
    */
   private double krakenReference(
@@ -464,9 +464,8 @@ class SpecUpArkGridCoreRowsIntegrationTest {
         for (int pt = 1; pt <= 5; pt++) {
           var after = evaluator.corePointAfter(w, pt);
           if (!evaluator.willFits(w) || after == null || after < target) continue;
-          int tier = Math.min(after, 20);
-          for (int step : new int[] {10, 14, 17, 18, 19, 20})
-            if (Math.min(after, 20) >= step) tier = step;
+          // 바꾼 뒤 실제 포인트 그대로(구간 사이면 엔진이 그 코어를 뺀다, PM 총괄 12-01 18시 결정).
+          int tier = after;
           for (int e1 = 1; e1 <= 5; e1++)
             for (int e2 = 1; e2 <= 5; e2++) {
               int t = processing.index(new int[] {w, pt, e1, e2});

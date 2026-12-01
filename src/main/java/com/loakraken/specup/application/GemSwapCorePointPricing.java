@@ -136,7 +136,7 @@ class GemSwapCorePointPricing implements CorePointPricing {
                 chosen.gemIndex(),
                 chosen.type(),
                 chosen.grade(),
-                outcomes(chosen.evaluator(), chosen.table(), target, core.grade())));
+                outcomes(chosen.evaluator(), chosen.table(), target)));
     }
     return result;
   }
@@ -157,30 +157,14 @@ class GemSwapCorePointPricing implements CorePointPricing {
 
   /**
    * 고른 교체의 성공한 끝을 크라켄 점수가 읽는 값으로 묶는다: 가중은 기대 변화율과 같다(terminal ÷ permutations, 이름 쌍 12가지 고르게, 합 1로
-   * 나눔). 바꾼 뒤 공격력·추가 피해·보스 피해 젬 효과 레벨 합은 평가표의 상태별 옵션 레벨에 새 두 옵션을 더한 값. 하나라도 읽지 못하면 null.
+   * 나눔). 바꾼 뒤 공격력·추가 피해·보스 피해 젬 효과 레벨 합은 평가표의 상태별 옵션 레벨에 새 두 옵션을 더한 값. 하나라도 읽지 못하면 null. 코어 포인트는 바꾼
+   * 뒤 실제 포인트 그대로다(구간 시작으로 내리지 않음): 크라켄 점수는 비교 기준처럼 구간 사이 포인트의 코어를 빼므로(PM 총괄 12-01 18시 결정) 그 동작을 엔진에
+   * 맡긴다. 전투력(ΔCP)의 구간 내림(#1259 D10)과 다르다.
    */
-  private static final int[] TIER_STEPS = {10, 14, 17, 18, 19, 20};
-
-  private static final Map<String, Integer> GRADE_CAPS =
-      Map.of("고대", 20, "유물", 20, "전설", 14, "영웅", 10);
-
-  /**
-   * 코어 포인트 → 효과 구간 시작(10·14·17~20, 사이 포인트는 아래 구간, 등급 상한까지 — 시뮬레이터 코어 줄과 같은 규칙, #1259 D10 (ii)). 크라켄
-   * 점수 코어 표는 구간 포인트만 있어 사이 포인트를 그대로 넣으면 그 코어 몫이 빠진다. 10 아래면 그 값 그대로.
-   */
-  static int tierPoint(int point, String grade) {
-    int cap = GRADE_CAPS.getOrDefault(grade == null ? "" : grade.strip(), 20);
-    int capped = Math.min(point, cap);
-    int tier = capped;
-    for (int step : TIER_STEPS) if (capped >= step) tier = step;
-    return tier;
-  }
-
   private Map<CorePointPricing.Outcome, Double> outcomes(
       CombatPowerSimulationService.GemSwapEvaluator evaluator,
       ArkGridGemProcessing.Table table,
-      int target,
-      String grade) {
+      int target) {
     var options = evaluator.options();
     var terminal = table.terminal();
     var sums = new HashMap<CorePointPricing.Outcome, Double>();
@@ -201,7 +185,7 @@ class GemSwapCorePointPricing implements CorePointPricing {
                 if (levels == null) return null;
                 var key =
                     new CorePointPricing.Outcome(
-                        tierPoint(after, grade),
+                        after,
                         levels.getOrDefault("공격력", 0),
                         levels.getOrDefault("추가 피해", 0),
                         levels.getOrDefault("보스 피해", 0));

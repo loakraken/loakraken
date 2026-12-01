@@ -27,7 +27,7 @@ public interface CorePointPricing {
        */
       Map<Outcome, Double> outcomes) {}
 
-  /** 교체 끝 하나가 크라켄 점수 입력에 주는 값: 코어 포인트와 세 젬 효과의 레벨 합. */
+  /** 교체 끝 하나가 크라켄 점수 입력에 주는 값: 바꾼 뒤 실제 코어 포인트(구간으로 내리지 않음)와 세 젬 효과의 레벨 합. */
   record Outcome(int point, int attack, int addDamage, int bossDamage) {}
 
   /** 코어 하나의 목표 포인트마다 교체 가정. 값을 매길 수 있는 목표만 들어 있고(없으면 그 줄은 비용 미확정 그대로), 캐시만 읽고 공식 호출은 없다. */

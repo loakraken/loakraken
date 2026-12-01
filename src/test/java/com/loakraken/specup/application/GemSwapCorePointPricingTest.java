@@ -265,21 +265,9 @@ class GemSwapCorePointPricingTest {
       }
   }
 
-  /** 코어 포인트 → 효과 구간 시작(사이 포인트는 아래 구간, 등급 상한까지). 크라켄 점수 코어 표는 구간 포인트만 있다. */
-  @Test
-  void 코어_포인트는_효과_구간_시작으로_내리고_등급_상한에서_멈춘다() {
-    assertThat(GemSwapCorePointPricing.tierPoint(15, "유물")).isEqualTo(14);
-    assertThat(GemSwapCorePointPricing.tierPoint(16, "고대")).isEqualTo(14);
-    assertThat(GemSwapCorePointPricing.tierPoint(17, "고대")).isEqualTo(17);
-    assertThat(GemSwapCorePointPricing.tierPoint(19, "유물")).isEqualTo(19);
-    assertThat(GemSwapCorePointPricing.tierPoint(23, "고대")).isEqualTo(20);
-    assertThat(GemSwapCorePointPricing.tierPoint(16, "전설")).isEqualTo(14);
-    assertThat(GemSwapCorePointPricing.tierPoint(12, "영웅")).isEqualTo(10);
-  }
-
   /**
    * 계획 (a) 2단계: 고른 교체의 끝 분포는 가중 합 1이고, 끝마다 세 젬 효과 레벨 = 상태 레벨 + 새 두 옵션(이름이 맞을 때). 새 옵션 둘 가운데 적어도 하나는
-   * 세 효과 가운데 하나라 상태 레벨 그대로인 끝은 없다. 포인트는 구간 시작이다.
+   * 세 효과 가운데 하나라 상태 레벨 그대로인 끝은 없다. 포인트는 바꾼 뒤 실제 포인트다(15는 15 그대로).
    */
   @Test
   void 교체_끝_분포는_가중_합이_1이고_레벨은_상태_레벨에_새_옵션을_더한_값이다() throws Exception {
@@ -306,9 +294,11 @@ class GemSwapCorePointPricingTest {
     assertThat(outcomes).isNotEmpty();
     assertThat(outcomes.values().stream().mapToDouble(Double::doubleValue).sum())
         .isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-9));
+    assertThat(outcomes.keySet().stream().map(CorePointPricing.Outcome::point).distinct())
+        .containsExactlyInAnyOrder(14, 15);
     for (var key : outcomes.keySet()) {
-      // 바꾼 뒤 포인트 14·15는 모두 구간 14(유물).
-      assertThat(key.point()).isEqualTo(14);
+      // 바꾼 뒤 실제 포인트(10 + 새 젬 포인트 4·5): 구간으로 내리지 않는다(PM 총괄 12-01 18시 결정).
+      assertThat(key.point()).isIn(14, 15);
       assertThat(key.attack()).isBetween(10, 15);
       assertThat(key.addDamage()).isBetween(20, 25);
       assertThat(key.bossDamage()).isBetween(5, 10);

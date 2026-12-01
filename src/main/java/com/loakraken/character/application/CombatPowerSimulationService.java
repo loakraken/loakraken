@@ -2570,6 +2570,23 @@ public class CombatPowerSimulationService {
   }
 
   /** 방어구 전투력 문 스위치가 켜졌는지(캐시 키·규칙 버전에 쓴다). */
+  /**
+   * 스펙업 코어 줄의 목표 포인트(지금 포인트보다 큰 코어 표 구간 시작, 등급 상한까지). ARK_GRID_CORE 변경으로 이 값을 주면 같은 코어 표로 계산된다.
+   * 계산하지 않는 코어는 빈 목록.
+   */
+  public List<Integer> arkGridCoreTargets(CharacterLoadout.GridSlot slot) {
+    if (slot == null || slot.point() == null) return List.of();
+    var targets = new ArrayList<Integer>();
+    for (var point : CombatPowerArkGridModel.tiers(arkGridCoefficients, slot))
+      if (point > slot.point()) targets.add(point);
+    return List.copyOf(targets);
+  }
+
+  /** 이 코어를 코어 표로 계산할 수 있는지(혼돈의 별 : 무기·확인하지 않은 코어·읽지 못함·상한 모름이면 false). */
+  public boolean arkGridCoreCalculable(CharacterLoadout.GridSlot slot) {
+    return CombatPowerArkGridModel.core(arkGridCoefficients, slot).reason() == null;
+  }
+
   public boolean armorGateEnabled() {
     return armorGate.enabled();
   }

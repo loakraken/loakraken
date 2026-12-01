@@ -164,6 +164,15 @@ public record SpecUpCost(
           "KARMA_COST_UNCONFIRMED",
           "깨달음 카르마 레벨을 올리는 비용(확률·골드)을 아직 확인하지 않아 비용을 계산하지 않았어요.");
 
+  /** 아크 그리드 코어 포인트(PM 총괄 12-01): 포인트는 장착 젬(코어 포인트·의지력)으로 오르고 코어 등급은 시세가 없어, 올리는 비용을 아직 계산하지 않는다. */
+  public static final SpecUpCost CORE_COST_UNCONFIRMED =
+      new SpecUpCost(
+          "GOLD",
+          null,
+          "UNKNOWN",
+          "CORE_COST_UNCONFIRMED",
+          "코어 포인트를 올리는 비용(젬 교체·가공)을 아직 확인하지 않아 비용을 계산하지 않았어요.");
+
   /** 팔 보호구(완갑) 재련(#575). */
   public static final SpecUpCost ARM_GUARD_COST_UNCONFIRMED =
       new SpecUpCost(

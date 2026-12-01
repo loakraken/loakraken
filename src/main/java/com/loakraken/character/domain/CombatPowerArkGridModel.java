@@ -106,6 +106,35 @@ public final class CombatPowerArkGridModel {
     return new CoreValue(pct, null);
   }
 
+  /**
+   * 코어 표의 포인트 구간 시작(10·14·17~20 등, 오름차순)을 등급 상한까지. 효과는 이 포인트에서 켜지고 쌓이며 그 사이 포인트는 아래 구간과 같다(공식 「아크
+   * 그리드」 안내, 계산 검증 D10, PM 총괄 12-01 (ii)). 계산하지 않는 코어(무기·확인하지 않은 코어·읽지 못함·상한 모름)는 빈 목록.
+   */
+  public static List<Integer> tiers(Coefficients c, CharacterLoadout.GridSlot slot) {
+    if (core(c, slot).reason() != null) return List.of();
+    var cap = c.gradeCaps().get(slot.grade());
+    var name = slot.name().strip();
+    int split = name.indexOf(SEPARATOR);
+    var prefix = split < 0 ? name : name.substring(0, split).strip();
+    var option = split < 0 ? "" : name.substring(split + SEPARATOR.length()).strip();
+    var result = new ArrayList<Integer>();
+    for (var item : c.cores())
+      if (item.prefixes().contains(prefix)
+          && (item.options().isEmpty() || item.options().contains(option))) {
+        for (var key : item.points().keySet()) {
+          try {
+            int point = Integer.parseInt(key);
+            if (point <= cap) result.add(point);
+          } catch (NumberFormatException ignored) {
+            // 숫자가 아닌 키는 구간이 아니다.
+          }
+        }
+        break;
+      }
+    result.sort(Integer::compare);
+    return List.copyOf(result);
+  }
+
   public static GemValue gems(Coefficients c, List<CharacterLoadout.GridEffect> effects) {
     var ratio = BigDecimal.ONE;
     var parts = new ArrayList<String>();

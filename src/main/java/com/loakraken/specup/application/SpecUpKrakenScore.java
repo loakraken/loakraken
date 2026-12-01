@@ -179,9 +179,33 @@ public class SpecUpKrakenScore {
               change.level() != null
                   && refineTo(copy, loadout, change.index(), null, change.level());
           case ARM_GUARD -> armGuard(copy, loadout, change.level(), change.grade());
+          // 목록 코어 줄(PM 총괄 12-01): 점수 입력의 그 코어(공식 이름이 같은 행)의 포인트·등급만 바꾼다. 점수 표는 비교 기준처럼 구간
+          // 포인트(10·14·17~20)만 있다.
+          case ARK_GRID_CORE ->
+              arkGridCore(copy, loadout, change.slotIndex(), change.grade(), change.point());
           default -> false;
         };
     return rescore(context, copy, applied);
+  }
+
+  /** 점수 입력 arkGrid.core에서 slotIndex 코어(공식 이름으로 찾음)의 포인트·등급을 바꾼다. 찾지 못하면 false. */
+  static boolean arkGridCore(
+      ObjectNode input, CharacterLoadout loadout, Integer slotIndex, String grade, Integer point) {
+    if (slotIndex == null || point == null || loadout.arkGrid() == null) return false;
+    String name = null;
+    for (var slot : loadout.arkGrid().slots())
+      if (slot != null && slotIndex.equals(slot.index())) name = slot.name();
+    if (name == null) return false;
+    ObjectNode target = null;
+    for (var row : input.path("arkGrid").path("core"))
+      if (name.strip().equals(row.path("name").asString("").strip())) {
+        if (target != null) return false; // 같은 이름이 둘이면 어느 코어인지 모른다
+        target = (ObjectNode) row;
+      }
+    if (target == null) return false;
+    target.put("point", point);
+    if (grade != null) target.put("grade", grade);
+    return true;
   }
 
   /** 점수 입력에서 만든 후보 하나를 적용한 Δ점수(반올림 전). 계산할 수 없으면 null. */

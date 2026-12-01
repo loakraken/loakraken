@@ -532,7 +532,10 @@ public class SpecUpService {
           coreGemSwap);
     }
 
-    /** 코어 젬 교체 줄의 가정한 교체를 붙인다. */
+    /**
+     * 코어 젬 교체 줄의 가정한 교체를 붙이고 변경(change)을 비운다. Δ는 새 젬의 모든 끝에 대한 기대값이라 시뮬레이터의 한 변경으로 같은 값을 낼 수 없다 —
+     * 값이 다른 '적용해 보기'를 주지 않는다(PM 총괄 12-01 (b)).
+     */
     Candidate withCoreGemSwap(CoreGemSwap swap) {
       return new Candidate(
           id,
@@ -544,7 +547,7 @@ public class SpecUpService {
           grade,
           skillName,
           suggestedTo,
-          change,
+          null,
           status,
           deltaCombatPower,
           deltaPercent,
@@ -626,8 +629,17 @@ public class SpecUpService {
     }
   }
 
-  /** 코어 젬 교체 줄이 가정한 교체: 바꾸는 젬의 공식 번호(Index), 새 젬 종류, 등급(HERO·RARE). */
-  public record CoreGemSwap(int gemIndex, String type, String grade) {}
+  /**
+   * 코어 젬 교체 줄이 가정한 교체: 바꾸는 젬의 공식 번호(Index), 새 젬 종류, 등급(HERO·RARE), 화면 문장(1부터 세는 번호와 게임의 등급·종류 이름,
+   * PM 총괄 12-01, 예 '2번 젬을 영웅 안정 젬으로 바꿀 때').
+   */
+  public record CoreGemSwap(int gemIndex, String type, String grade, String label) {
+    static CoreGemSwap of(int gemIndex, String type, String grade) {
+      var gradeName = GemRankingService.Grade.valueOf(grade).label;
+      return new CoreGemSwap(
+          gemIndex, type, grade, (gemIndex + 1) + "번 젬을 " + gradeName + " " + type + " 젬으로 바꿀 때");
+    }
+  }
 
   public record Guide(
       String characterName,
@@ -1011,7 +1023,7 @@ public class SpecUpService {
               raw == null ? null : SpecUpKrakenScore.round2(raw), raw, plan.cost());
       if (swap != null) {
         candidate =
-            candidate.withCoreGemSwap(new CoreGemSwap(swap.gemIndex(), swap.type(), swap.grade()));
+            candidate.withCoreGemSwap(CoreGemSwap.of(swap.gemIndex(), swap.type(), swap.grade()));
         if (krakenContext.available())
           candidate =
               candidate.withKrakenReason(

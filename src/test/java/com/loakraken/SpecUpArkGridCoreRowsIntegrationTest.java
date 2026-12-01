@@ -206,6 +206,9 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       } else {
         assertThat(cost.path("code").asText()).isEqualTo("CORE_COST_UNCONFIRMED");
         assertThat(cost.has("pheonCount")).isFalse();
+        // 비용을 매기지 못한 코어 줄은 코어 포인트만 바꾼 Δ라 시뮬레이터 변경(적용해 보기)을 그대로 준다.
+        assertThat(candidate.at("/change/kind").asText()).isEqualTo("ARK_GRID_CORE");
+        assertThat(candidate.at("/change/slotIndex").isInt()).isTrue();
         firstUnpricedCore = Math.min(firstUnpricedCore, i);
       }
     }
@@ -249,6 +252,20 @@ class SpecUpArkGridCoreRowsIntegrationTest {
       assertThat(swap.path("gemIndex").asInt()).as(id2).isEqualTo(best.gemIndex());
       assertThat(swap.path("type").asText()).as(id2).isEqualTo(best.type());
       assertThat(swap.path("grade").asText()).as(id2).isEqualTo(best.grade());
+      // 화면 문장: 번호는 1부터, 게임의 등급·종류 이름(PM 총괄 12-01).
+      assertThat(swap.path("label").asText())
+          .as(id2)
+          .isEqualTo(
+              (best.gemIndex() + 1)
+                  + "번 젬을 "
+                  + ("HERO".equals(best.grade()) ? "영웅" : "희귀")
+                  + " "
+                  + best.type()
+                  + " 젬으로 바꿀 때");
+      // Δ는 새 젬의 모든 끝에 대한 기대값이라 시뮬레이터 한 변경으로 같은 값을 낼 수 없다: 변경을 주지 않는다(적용해 보기 없음, PM 총괄 (b)).
+      assertThat(row.path("change").isNull() || row.path("change").isMissingNode())
+          .as(id2)
+          .isTrue();
       assertThat(row.at("/cost/amount").asLong()).as(id2).isEqualTo(Math.round(best.gold()));
       assertThat(row.path("deltaPercent").decimalValue())
           .as(id2)

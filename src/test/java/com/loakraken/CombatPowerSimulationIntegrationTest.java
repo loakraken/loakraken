@@ -108,6 +108,8 @@ class CombatPowerSimulationIntegrationTest {
     assertThat(contributions.size()).isEqualTo(9);
     assertThat(data.path("unsupportedCount").asInt()).isEqualTo(4);
     assertThat(contributions.at("/0/kind").asText()).isEqualTo("GEM_LEVEL");
+    // 칸 이름은 사람이 세는 1부터(요청 slot 0 → '보석 1번', 스펙업 target과 같음, 프론트2 12-01).
+    assertThat(contributions.at("/0/target").asText()).startsWith("보석 1번(");
     assertThat(contributions.at("/0/from").asText()).isEqualTo("8");
     assertThat(contributions.at("/0/to").asText()).isEqualTo("10");
     assertThat(contributions.at("/0/status").asText()).isEqualTo("OK");

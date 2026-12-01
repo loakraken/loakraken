@@ -95,7 +95,7 @@ class CombatPowerGemModelTest {
   void 공식_표기가_계수표와_다르면_계산하지_않는다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.50", extraLines()));
     assertThat(model.unsupportedReason())
-        .isEqualTo("보석 0번의 기본 공격력 표기(0.50%)가 계수표(0.45%)와 달라 계산하지 않아요.");
+        .isEqualTo("보석 1번의 기본 공격력 표기(0.50%)가 계수표(0.45%)와 달라 계산하지 않아요.");
     assertThat(model.ratio(Map.of())).isNull();
   }
 
@@ -162,7 +162,8 @@ class CombatPowerGemModelTest {
     assertThat(model.baseAttackPct(Map.of(0, 10, 4, 6))).isEqualByComparingTo("4.15");
     assertThat(model.slotBaseAttackPct(3, 8)).isEqualByComparingTo("0.80");
     assertThat(model.cannotSet(0, 5)).isEqualTo("5레벨 보석의 기본 공격력 수치를 아직 확인하지 않았어요.");
-    assertThat(model.cannotSet(11, 6)).isEqualTo("보석 11번 칸은 없어요.");
+    // 칸은 0~10(11개)이라 요청 칸 11은 사람이 세는 12번째 칸이다.
+    assertThat(model.cannotSet(11, 6)).isEqualTo("보석 12번 칸은 없어요.");
     assertThat(model.ratio(Map.of(11, 6))).isNull();
   }
 

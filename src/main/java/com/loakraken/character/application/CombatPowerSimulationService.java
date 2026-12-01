@@ -1728,7 +1728,7 @@ public class CombatPowerSimulationService {
             throw notFound("보석 slot " + change.slot());
           yield new Planned(
               change,
-              "보석 " + change.slot() + "번(빈 칸)",
+              com.loakraken.character.domain.CombatPowerGemModel.slotLabel(change.slot()) + "(빈 칸)",
               "0",
               str(change.level()),
               new GemEffect(Map.of(change.slot(), change.level())),
@@ -1737,7 +1737,10 @@ public class CombatPowerSimulationService {
         }
         yield new Planned(
             change,
-            "보석 " + gem.slot() + "번(" + gem.name() + ")",
+            com.loakraken.character.domain.CombatPowerGemModel.slotLabel(gem.slot())
+                + "("
+                + gem.name()
+                + ")",
             str(gem.level()),
             str(change.level()),
             new GemEffect(Map.of(gem.slot(), change.level())),

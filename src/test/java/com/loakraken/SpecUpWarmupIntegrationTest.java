@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * 스펙업 예열(PM 총괄 12-01): 묶음 캐릭터(이름 없는 합성 프로필 + 공개 시험 원문)를 공식 응답과 같은 길로 읽고, 추천 순서를
+ * 스펙업 예열(PM 총괄 12-01): 묶음 캐릭터(스텁 원문, 찾아낼 수 있는 값은 바꿈)를 공식 응답과 같은 길로 읽고, 추천 순서를
  * KRAKEN·EFFICIENCY·KRAKEN으로 계산한다. 공식 호출 0, 결과 캐시·캐릭터 DB를 쓰지 않는다. 마감이 지났으면 시작하지 않는다.
  */
 @Import(TestcontainersConfiguration.class)

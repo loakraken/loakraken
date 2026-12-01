@@ -2358,7 +2358,7 @@ public class SpecUpService {
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
+      arkGridCores(loadout, planned);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -2368,6 +2368,65 @@ public class SpecUpService {
     var stoneRows = scored ? SpecUpScoreCandidates.stone(kraken, context, loadout) : null;
     if (stoneRows != null) planned.addAll(stoneRows);
     else planned.add(Planned.line("ABILITY_STONE", "어빌리티 스톤 교체"));
+  }
+
+  /**
+   * 아크 그리드 코어 줄(PM 총괄 12-01): 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩. 전투력은
+   * 시뮬레이터 ARK_GRID_CORE(같은 코어 표, 사이 포인트는 아래 구간), 크라켄 점수는 점수 입력의 그 코어 포인트를 바꿔 잰다. 비용은
+   * 미확정(CORE_COST_UNCONFIRMED)이라 효율 순위에 들지 않는다. 목록에만 있고 추천 순서·목표 경로에는 넣지 않는다. 계산하지 않는 코어(혼돈의 별 :
+   * 무기·확인하지 않은 코어·읽지 못함)만 있고 줄이 하나도 없으면 예전처럼 종류 한 줄로 알린다.
+   */
+  private void arkGridCores(CharacterLoadout loadout, List<Planned> planned) {
+    boolean unsupported = false;
+    int before = planned.size();
+    for (var slot : loadout.arkGrid().slots()) {
+      if (slot == null || slot.index() == null || slot.grade() == null || slot.point() == null) {
+        unsupported = true;
+        continue;
+      }
+      var targets = simulator.arkGridCoreTargets(slot);
+      // 계산하지 않는 코어는 표 구간이 없다(빈 목록). 이미 상한이면 줄이 없다.
+      if (targets.isEmpty() && !simulator.arkGridCoreCalculable(slot)) {
+        unsupported = true;
+        continue;
+      }
+      for (var point : targets)
+        planned.add(
+            new Planned(
+                "ARK_GRID_CORE:" + slot.index() + ":" + point,
+                Kind.ARK_GRID_CORE.name(),
+                slot.name(),
+                slot.grade() + " " + slot.point() + "P",
+                slot.grade() + " " + point + "P",
+                slot.icon(),
+                slot.grade(),
+                null,
+                new Change(
+                    Kind.ARK_GRID_CORE,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    slot.grade(),
+                    null,
+                    null,
+                    null,
+                    slot.index(),
+                    point,
+                    null,
+                    null,
+                    null),
+                SpecUpCost.CORE_COST_UNCONFIRMED,
+                null,
+                null,
+                null,
+                null));
+    }
+    if (planned.size() == before && unsupported)
+      planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
   }
 
   /** 연마 교체 줄의 비용(비교 기준 B: 목표 조합 시세 − 지금 조합 시세(거래 가능할 때)). 계산할 수 없으면 미확정, 채우는 중이면 PENDING. */

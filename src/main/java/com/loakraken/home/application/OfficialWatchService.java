@@ -84,7 +84,16 @@ public class OfficialWatchService implements NewsObserver {
   @Override
   public void observed(HomeCache.NewsSnapshot snapshot) {
     if (!policy.enabled()) return;
-    writer.execute(() -> observe(snapshot.news(), snapshot.fetchedAt()));
+    writer.execute(
+        () -> {
+          // 감시 로그 줄이 어디서 왔는지(홈 소식 관찰자) 남긴다. 안전 확인 작업은 official-watch로 따로 남긴다.
+          org.slf4j.MDC.put("entryPoint", "official-watch-observer");
+          try {
+            observe(snapshot.news(), snapshot.fetchedAt());
+          } finally {
+            org.slf4j.MDC.remove("entryPoint");
+          }
+        });
   }
 
   /** 받은 목록에서 처음 보는 공지·이벤트를 쌓고 알린다. 저장 실패는 다음 관측에 다시 한다(기록하지 않았으므로 그때 알린다). */

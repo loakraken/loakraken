@@ -100,6 +100,26 @@ public class SpecUpService {
     this.enabled = enabled;
     this.environment = environment;
     this.meters = meters;
+    // 모르는 값은 시작 때 경고 한 줄만(시작을 막지 않음). 값은 요청마다 읽는다(다른 스위치와 같음).
+    var atStart = removedKinds();
+    if (!atStart.ignored().isEmpty())
+      log.warn(
+          "event=spec_up_removed_kinds_ignored values={} removable={}",
+          atStart.ignored(),
+          new java.util.TreeSet<>(SpecUpRemovedKinds.REMOVABLE));
+  }
+
+  /** 마지막으로 읽은 원문과 그 해석(같은 원문이면 다시 해석하지 않음). */
+  private volatile SpecUpRemovedKinds.Parsed removedKindsParsed;
+
+  /** 없어지는 시스템의 단계 종류(spec-up.removed-kinds, 기본 빈 값). 요청마다 읽는다. 비면 목록·추천 순서·목표 경로·캐시 키 모두 지금과 같다. */
+  SpecUpRemovedKinds removedKinds() {
+    var raw = environment.getProperty("spec-up.removed-kinds", "");
+    var last = removedKindsParsed;
+    if (last != null && last.raw().equals(raw)) return last.kinds();
+    var parsed = new SpecUpRemovedKinds.Parsed(raw, SpecUpRemovedKinds.parse(raw));
+    removedKindsParsed = parsed;
+    return parsed.kinds();
   }
 
   /**
@@ -322,6 +342,8 @@ public class SpecUpService {
    * 채우지 않음). 변경을 만들 수 없는 줄(점수 입력·툴팁이 다름, 수치표에 없음)은 뺀다.
    */
   List<PolishStep> polishSteps(CharacterResult snapshot) {
+    // 연마 종류를 뺐으면(spec-up.removed-kinds) 경로 연마 단계도 없다.
+    if (removedKinds().removes(Kind.POLISH.name())) return List.of();
     var context = polishContext(snapshot);
     if (context == null) return List.of();
     var loadout = snapshot.details().loadout();
@@ -892,6 +914,9 @@ public class SpecUpService {
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     others(loadout, planned, krakenContext, pricesAt, fill);
+    // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
+    var removed = removedKinds();
+    if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
 
     // 점수를 낼 수 없으면 KRAKEN도 효율 순으로 되돌리고 그 이유를 응답에 둔다.
     var sort = requested == Sort.KRAKEN && !krakenContext.available() ? Sort.EFFICIENCY : requested;
@@ -1105,6 +1130,7 @@ public class SpecUpService {
                 + (supportOrderEnabled() ? "so" : "-")
                 + (simulator.armorGateEnabled() ? "acg" : "-")
                 + (polishPriceFill ? "pf" : "-"))
+        + removedKinds().signature()
         + (free == null || free.isEmpty()
             ? ""
             : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free));
@@ -2320,8 +2346,9 @@ public class SpecUpService {
     if (bracelet) planned.add(Planned.line(Kind.BRACELET_EFFECT, "팔찌 효과"));
     var scored = context.available();
     // 서포터 연마 후보는 비교 기준 B의 서포터 옵션 표·등급 사다리로 만든다(딜러와 규칙이 다름).
+    // 연마 종류를 뺐으면 연마 후보를 만들지 않는다(시세 칸 채우기도 쓰지 않음). 줄은 build에서 빠진다.
     var polishRows =
-        !scored
+        !scored || removedKinds().removes(Kind.POLISH.name())
             ? null
             : context.support()
                 ? SpecUpSupportPolish.rows(kraken, context, loadout, polishValues)

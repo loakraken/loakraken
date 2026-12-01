@@ -76,13 +76,16 @@ class SpecUpWarmup {
       var snapshot = port.sample();
       var warmed = goal.warmUp(snapshot, started + timeout.toNanos());
       var outcome = warmed.deadlineReached() ? "timeout" : "ok";
-      log.info(
-          "event=spec_up_warmup outcome={} runs={} steps={} stop={} elapsedMs={}",
-          outcome,
-          warmed.runs(),
-          warmed.steps(),
-          warmed.stopReasonCode(),
-          (nanoTime.getAsLong() - started) / 1_000_000);
+      // 마감에 걸리면 덜 데워진 것이라(다룬 성능 저하) warn, 다 돌면 info.
+      log.atLevel(
+              warmed.deadlineReached() ? org.slf4j.event.Level.WARN : org.slf4j.event.Level.INFO)
+          .log(
+              "event=spec_up_warmup outcome={} runs={} steps={} stop={} elapsedMs={}",
+              outcome,
+              warmed.runs(),
+              warmed.steps(),
+              warmed.stopReasonCode(),
+              (nanoTime.getAsLong() - started) / 1_000_000);
       return outcome;
     } catch (RuntimeException exception) {
       log.warn(

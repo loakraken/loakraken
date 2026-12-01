@@ -152,7 +152,7 @@ public class SpecUpGoalService {
   /**
    * 추천 순서 운영 지표. loakraken.spec_up.path{outcome=cache_hit|computed|busy|client_busy}: 캐시 적중·계산·자리
    * 부족(429)·클라이언트가 이미 자리를 쥠(429) 비율. loakraken.spec_up.path_compute{pick, stop}: 캐시에 없을 때 계산
-   * 시간(p95·p99), stop은 멈춘 이유 코드(작은 고정 집합). 캐릭터 이름은 태그·로그에 넣지 않는다.
+   * 시간(히스토그램 버킷, 서버에서 p95·p99), stop은 멈춘 이유 코드(작은 고정 집합). 캐릭터 이름은 태그·로그에 넣지 않는다.
    */
   private final MeterRegistry meters;
 
@@ -581,7 +581,9 @@ public class SpecUpGoalService {
                     Timer.builder("loakraken.spec_up.path_compute")
                         .tag("pick", pick.name())
                         .tag("stop", result.stopReasonCode())
-                        .publishPercentiles(0.5, 0.95, 0.99)
+                        // 분포는 히스토그램 버킷으로 낸다(guide_build와 같음): 운영 다음 날 읽기가 24시간 p95를 정확히 계산한다(PM 총괄
+                        // 12-01).
+                        .publishPercentileHistogram()
                         .register(meters)
                         .record(Duration.ofNanos(elapsed));
                     if (TIME_LIMITED.equals(result.stopReasonCode()))
@@ -1041,10 +1043,10 @@ public class SpecUpGoalService {
                 long started = System.nanoTime();
                 var result = compute(snapshot, before, goal, gems, refinePrices, polish);
                 goalOutcome("computed");
-                // 추천 순서처럼 계산 시간(p95·p99)을 남긴다. stop은 멈춘 이유 코드(작은 고정 집합).
+                // 추천 순서처럼 계산 시간을 히스토그램 버킷으로 남긴다(서버에서 기간 p95·p99). stop은 멈춘 이유 코드(작은 고정 집합).
                 Timer.builder("loakraken.spec_up.goal_compute")
                     .tag("stop", result.stopReasonCode())
-                    .publishPercentiles(0.5, 0.95, 0.99)
+                    .publishPercentileHistogram()
                     .register(meters)
                     .record(Duration.ofNanos(System.nanoTime() - started));
                 // 시간 상한으로 멈춘 부분 결과는 캐시하지 않는다(PM-프론트 L31 ③).

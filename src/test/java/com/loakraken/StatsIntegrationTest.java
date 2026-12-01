@@ -1318,6 +1318,95 @@ class StatsIntegrationTest {
     assertThat(get("/api/v1/rankings?guild=" + encode("Kraken")).statusCode()).isEqualTo(400);
   }
 
+  /**
+   * 랭킹 역할 필터(M19, PM 총괄 12-02): role은 원정대 목록 역할과 같은 관측 역할(characters.position, #1201)로 거른다. 직업 여러
+   * 개·길드와 함께 쓰면 세 조건을 모두 맞는 캐릭터만 순위에 든다. 역할을 모르는(기록 없는) 캐릭터는 role을 주면 빠진다. 모르는 값은 400이고 응답 모양은
+   * 그대로다.
+   */
+  @Test
+  void 랭킹_역할_필터는_직업_여러_개와_길드와_함께_맞는_캐릭터만_순위를_매긴다() throws Exception {
+    var day = now.minus(1, ChronoUnit.DAYS);
+    insert(
+        "역할필터바폿1",
+        "바드",
+        new BigDecimal("1720"),
+        new BigDecimal("3100"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바폿2",
+        "바드",
+        new BigDecimal("1710"),
+        new BigDecimal("3000"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바딜", "바드", new BigDecimal("1730"), new BigDecimal("3200"), "DEALER", null, null, day);
+    insert(
+        "역할필터도폿",
+        "도화가",
+        new BigDecimal("1715"),
+        new BigDecimal("3050"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert("역할필터모름", "도화가", new BigDecimal("1740"), new BigDecimal("3300"), null, null, null, day);
+    insert(
+        "역할필터딜",
+        MAIN_CLASS,
+        new BigDecimal("1750"),
+        new BigDecimal("3400"),
+        "DEALER",
+        null,
+        null,
+        day);
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN"
+                + " ('역할필터바폿1', '역할필터바딜', '역할필터도폿', '역할필터모름', '역할필터딜')")
+        .update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+    var classes = "&className=" + encode("바드") + "&className=" + encode("도화가");
+
+    // 역할만: 서포터 셋(기록 없는 캐릭터는 빠진다).
+    var supports = data(base + "&role=SUPPORT");
+    assertThat(names(supports)).containsExactly("역할필터바폿1", "역할필터도폿", "역할필터바폿2");
+    assertThat(supports.at("/meta/conditions/role").asText()).isEqualTo("SUPPORT");
+
+    // 역할 + 직업 둘 + 길드: 길드 Kraken의 바드·도화가 서포터만.
+    var all = data(base + "&role=SUPPORT" + classes + "&guild=" + encode("kraken"));
+    assertThat(names(all)).containsExactly("역할필터바폿1", "역할필터도폿");
+    assertThat(all.at("/meta/population").asLong()).isEqualTo(2);
+    for (var row : all.path("rows")) assertThat(row.path("position").asText()).isEqualTo("SUPPORT");
+
+    // 딜러 + 같은 직업·길드: 바드 딜러 하나(도화가 기록 없음은 빠진다).
+    var dealers = data(base + "&role=DEALER" + classes + "&guild=" + encode("Kraken"));
+    assertThat(names(dealers)).containsExactly("역할필터바딜");
+
+    // 역할 없이 같은 직업·길드: 기록 없는 캐릭터도 든다(지금과 같음).
+    assertThat(names(data(base + classes + "&guild=" + encode("Kraken"))))
+        .containsExactly("역할필터모름", "역할필터바딜", "역할필터바폿1", "역할필터도폿");
+
+    // 모르는 값은 400(다른 필터와 같음).
+    for (var bad : List.of("TANK", "딜러")) {
+      var response = get(base + "&role=" + encode(bad));
+      assertThat(response.statusCode()).as(bad).isEqualTo(400);
+      assertThat(mapper.readTree(response.body()).path("code").asText())
+          .as(bad)
+          .isEqualTo("INVALID_REQUEST");
+    }
+  }
+
+  private static List<String> names(JsonNode data) {
+    var result = new ArrayList<String>();
+    for (var row : data.path("rows")) result.add(row.path("characterName").asText());
+    return result;
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

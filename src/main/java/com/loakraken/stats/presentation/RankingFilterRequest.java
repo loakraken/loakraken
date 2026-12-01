@@ -21,7 +21,10 @@ import org.springframework.web.server.ResponseStatusException;
 public record RankingFilterRequest(
     @Size(max = 32) @Pattern(regexp = "[\\p{L}\\p{N}]+") @Schema(description = "서버명. 생략하면 전체")
         String server,
-    @Schema(description = "DEALER 또는 SUPPORT. 생략하면 전체") StatsRules.Role role,
+    @Schema(
+            description =
+                "DEALER 또는 SUPPORT. 생략하면 전체. 캐릭터의 관측 역할(행의 position, 원정대 목록 역할과 같은 값)로 거른다. 역할 기록이 없는 캐릭터는 role을 주면 빠진다. 직업(className 여러 개)·길드와 함께 쓸 수 있다. 다른 값은 400 INVALID_REQUEST")
+        StatsRules.Role role,
     @Size(max = 64)
         @Schema(
             description =

@@ -99,6 +99,7 @@ class ArmoryDegradedRawIntegrationTest {
                   .put("Tooltip", item.path("Tooltip").asString("").replace("팔찌 효과", "팔찌 효괴"));
         });
     var unreadCard = ok(get("/api/v1/characters/search?characterName=" + encode(unread)));
+    assertThat(unreadCard.at("/braceletEfficiency").isObject()).isTrue();
     assertThat(unreadCard.at("/braceletEfficiency/real/status").asString())
         .isEqualTo("UNSUPPORTED");
     assertThat(unreadCard.at("/braceletEfficiency/real/reasonCode").asString())
@@ -114,17 +115,28 @@ class ArmoryDegradedRawIntegrationTest {
             if ("팔찌".equals(equipment.get(i).path("Type").asString(""))) equipment.remove(i);
         });
     var noneCard = ok(get("/api/v1/characters/search?characterName=" + encode(none)));
-    // 팔찌가 없으면 전투력 기여 쪽이 없어 팔찌 칸 자체가 비거나(null), 칸이 있으면 실 효율은 '팔찌 없음'(UNAVAILABLE)이다. 어느 쪽이든 읽지
-    // 못함이 아니다.
+    // 팔찌가 없어도 팔찌 칸은 있다(PM 총괄 12-02, 계산 검증 web #2251): 전투력 기여 쪽은 숫자·줄 없이 UNSUPPORTED·UNAVAILABLE이고,
+    // 실 효율은
+    // '팔찌 없음'(UNAVAILABLE, 역할 있음)이다. 예전에는 칸이 null이라 실 효율의 '팔찌 없음'이 응답에 닿지 않았다.
     var noneSection = noneCard.path("braceletEfficiency");
-    if (!noneSection.isNull() && !noneSection.isMissingNode())
-      assertThat(noneSection.at("/real/reasonCode").asString()).isEqualTo("UNAVAILABLE");
+    assertThat(noneSection.isObject()).as(noneSection.toString()).isTrue();
+    assertThat(noneSection.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(noneSection.path("reasonCode").asString()).isEqualTo("UNAVAILABLE");
+    assertThat(noneSection.path("percent").isNull()).isTrue();
+    assertThat(noneSection.path("lines").isArray()).isTrue();
+    assertThat(noneSection.path("lines").size()).isZero();
+    assertThat(noneSection.at("/real/status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(noneSection.at("/real/reasonCode").asString()).isEqualTo("UNAVAILABLE");
+    assertThat(noneSection.at("/real/percent").isNull()).isTrue();
+    assertThat(noneSection.at("/real/role").asString()).isIn("DEALER", "SUPPORT");
 
     var normal = "원문형태팔찌그대로";
     serve(normal, raw -> {});
     var normalCard = ok(get("/api/v1/characters/search?characterName=" + encode(normal)));
     assertThat(normalCard.at("/braceletEfficiency/real/status").asString()).isEqualTo("OK");
     assertThat(normalCard.at("/braceletEfficiency/real/percent").isNumber()).isTrue();
+    // 팔찌가 있으면 예전 그대로 전투력 기여 쪽 줄이 있다.
+    assertThat(normalCard.at("/braceletEfficiency/lines").size()).isPositive();
   }
 
   @Test

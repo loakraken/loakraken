@@ -29,11 +29,13 @@ class OfficialWatchServiceTest {
     var policy =
         new OfficialWatchPolicy(
             enabled,
-            List.of("2부", "개편", "업데이트 내역", "업데이트 안내", "쇼케이스", "LOA ON"),
+            List.of("2부", "개편", "쇼케이스", "LOA ON"),
+            List.of("업데이트 내역", "업데이트 안내"),
             List.of("상점", "패키지", "로아샵", "상품"),
             40,
             48,
-            400);
+            400,
+            7);
     return new OfficialWatchService(store, policy, Clock.fixed(NOW, ZoneOffset.UTC), registry);
   }
 
@@ -49,7 +51,7 @@ class OfficialWatchServiceTest {
     return new NewsFeed.Event(
         title,
         null,
-        NOW_KST.minusDays(7),
+        NOW_KST.minusDays(6),
         endAt,
         endAt == null ? null : endAt.plusDays(7),
         "https://lostark.game.onstove.com/News/Event/Views/" + id);
@@ -82,12 +84,13 @@ class OfficialWatchServiceTest {
     var result = service.observe(next, NOW);
     assertThat(result.baseline()).isFalse();
     assertThat(result.newItems()).isEqualTo(5);
-    // 새 공지 5건은 모두 NOTICE, 그 가운데 PART2 1·SHOP 2(제목 말 1, 상점 분류 1)·MAINTENANCE 1.
+    // 새 공지 5건은 모두 NOTICE, 그 가운데 PART2 1·UPDATE 1·SHOP 2(제목 말 1, 상점 분류 1)·MAINTENANCE 1.
     assertThat(count("NOTICE")).isEqualTo(5);
     assertThat(count("PART2")).isEqualTo(1);
+    assertThat(count("UPDATE")).isEqualTo(1);
     assertThat(count("SHOP")).isEqualTo(2);
     assertThat(count("MAINTENANCE")).isEqualTo(1);
-    assertThat(store.notices.get(2L).kinds()).containsExactly("NOTICE", "PART2");
+    assertThat(store.notices.get(2L).kinds()).containsExactly("NOTICE", "PART2", "UPDATE");
 
     // 같은 목록을 다시 보면 알리지 않는다(다른 인스턴스·안전 확인이 같은 목록을 봐도 한 번).
     assertThat(service.observe(next, NOW).alerts()).isZero();
@@ -95,12 +98,17 @@ class OfficialWatchServiceTest {
   }
 
   @Test
-  void PART2_말은_설정_목록_전부를_본다() {
+  void PART2_말은_설정_목록_전부를_보고_정기_업데이트는_UPDATE다() {
     var service = service(true);
-    for (var title : List.of("개편 안내", "업데이트 안내", "쇼케이스 일정", "LOA ON 2026 안내", "업데이트 내역 안내"))
+    for (var title : List.of("2부 안내", "개편 안내", "쇼케이스 일정", "LOA ON 2026 안내"))
       assertThat(service.kinds(notice(9, title, NewsFeed.Category.NOTICE)))
           .as(title)
           .contains(OfficialWatchService.Kind.PART2);
+    // 정기 업데이트 내역은 UPDATE만(경보 대상 PART2가 아님, PM 총괄 12-02).
+    for (var title : List.of("12월 3일 업데이트 내역 안내", "업데이트 안내"))
+      assertThat(service.kinds(notice(9, title, NewsFeed.Category.NOTICE)))
+          .as(title)
+          .containsExactly(OfficialWatchService.Kind.NOTICE, OfficialWatchService.Kind.UPDATE);
     assertThat(service.kinds(notice(9, "서버 점검 완료", NewsFeed.Category.NOTICE)))
         .containsExactly(OfficialWatchService.Kind.NOTICE);
   }
@@ -128,7 +136,7 @@ class OfficialWatchServiceTest {
   }
 
   private static OfficialWatchPolicy policyEnabled() {
-    return new OfficialWatchPolicy(true, List.of("2부"), List.of("상점"), 40, 48, 400);
+    return new OfficialWatchPolicy(true, List.of("2부"), List.of(), List.of("상점"), 40, 48, 400, 7);
   }
 
   @Test
@@ -166,6 +174,48 @@ class OfficialWatchServiceTest {
   void 제목은_한_줄로_줄이고_256자에서_자른다() {
     assertThat(OfficialWatchService.title("가\n나\t다 \"인용\"")).isEqualTo("가 나 다 '인용'");
     assertThat(OfficialWatchService.title("가".repeat(300))).hasSize(256);
+    // 서로게이트 쌍(이모지)은 코드 포인트로 잘라 짝을 잃지 않는다.
+    var emoji = OfficialWatchService.title("\uD83D\uDE00".repeat(300));
+    assertThat(emoji.codePointCount(0, emoji.length())).isEqualTo(256);
+    assertThat(Character.isHighSurrogate(emoji.charAt(emoji.length() - 1))).isFalse();
+  }
+
+  /**
+   * 코드 리뷰 #1285 P3: 게시가 7일보다 오래된 공지·시작이 7일보다 오래된 이벤트는 처음 봐도 기록만 하고 알리지 않는다(스위치를 다시 켰을 때 쏟아지지 않게).
+   */
+  @Test
+  void 오래된_공지와_이벤트는_처음_봐도_알리지_않는다() {
+    var service = service(true);
+    service.observe(
+        new NewsFeed(
+            List.of(notice(1, "기준", NewsFeed.Category.NOTICE)),
+            List.of(event("1", "기준 이벤트", NOW_KST.plusDays(30)))),
+        NOW);
+    var old =
+        new NewsFeed.Notice(
+            "2부 오래된 안내",
+            NewsFeed.Category.NOTICE,
+            NOW_KST.minusDays(8),
+            "https://lostark.game.onstove.com/News/Notice/Views/2");
+    var oldEvent =
+        new NewsFeed.Event(
+            "오래된 이벤트",
+            null,
+            NOW_KST.minusDays(20),
+            NOW_KST.plusDays(30),
+            null,
+            "https://lostark.game.onstove.com/News/Event/Views/2");
+    var result =
+        service.observe(
+            new NewsFeed(
+                List.of(notice(1, "기준", NewsFeed.Category.NOTICE), old),
+                List.of(event("1", "기준 이벤트", NOW_KST.plusDays(30)), oldEvent)),
+            NOW);
+    assertThat(result.newItems()).isEqualTo(2);
+    assertThat(result.alerts()).isZero();
+    assertThat(count("PART2")).isZero();
+    assertThat(count("EVENT_NEW")).isZero();
+    assertThat(store.notices).containsKey(2L);
   }
 
   /** 넣은 것만 돌려주는 메모리 저장소(ON CONFLICT DO NOTHING과 같은 동작). */

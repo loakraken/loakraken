@@ -72,8 +72,16 @@ class OfficialWatchIntegrationTest {
         now.minus(401, ChronoUnit.DAYS));
     store.insertNotices(
         List.of(new OfficialWatchPort.NoticeRow(2, "최근 공지", null, kst, List.of("NOTICE"))), now);
+    // 오래전에 처음 봤지만 지금도 목록에 있는 공지(고정 공지 등)는 마지막으로 본 시각이 갱신돼 남는다(코드 리뷰 #1285 P3). 다시 넣어도 새로 든
+    // 것이 아니다.
+    var pinned = new OfficialWatchPort.NoticeRow(3, "고정 공지", null, kst, List.of("NOTICE"));
+    assertThat(store.insertNotices(List.of(pinned), now.minus(450, ChronoUnit.DAYS))).hasSize(1);
+    assertThat(store.insertNotices(List.of(pinned), now)).isEmpty();
     assertThat(store.purge(now.minus(400, ChronoUnit.DAYS))).isEqualTo(1);
-    assertThat(jdbc.sql("SELECT notice_id FROM official_notice_watch").query(Long.class).list())
-        .containsExactly(2L);
+    assertThat(
+            jdbc.sql("SELECT notice_id FROM official_notice_watch ORDER BY notice_id")
+                .query(Long.class)
+                .list())
+        .containsExactly(2L, 3L);
   }
 }

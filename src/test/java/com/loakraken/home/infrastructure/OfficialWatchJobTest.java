@@ -26,7 +26,7 @@ class OfficialWatchJobTest {
   private final LeaderLease lease = mock(LeaderLease.class);
   private final OfficialWatchPort store = mock(OfficialWatchPort.class);
   private final OfficialWatchPolicy policy =
-      new OfficialWatchPolicy(true, List.of("2부"), List.of("상점"), 40, 48, 400);
+      new OfficialWatchPolicy(true, List.of("2부"), List.of(), List.of("상점"), 40, 48, 400, 7);
   private final OfficialWatchJob job =
       new OfficialWatchJob(home, gate, lease, store, policy, Clock.systemUTC());
 

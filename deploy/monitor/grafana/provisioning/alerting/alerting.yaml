@@ -426,7 +426,7 @@ groups:
             model:
               refId: A
               instant: true
-              # 공식 소식 감시(일일 배치 ③)가 새 공지 제목에서 PART2 말(2부·개편·업데이트 내역·업데이트 안내·쇼케이스·LOA ON, 설정)을 찾으면 늘어난다.
+              # 공식 소식 감시(일일 배치 ③)가 새 공지 제목에서 PART2 말(2부·개편·쇼케이스·LOA ON, 설정)을 찾으면 늘어난다. 정기 업데이트 내역은 kind=UPDATE라 이 경보에 들지 않는다.
               expr: sum(increase(loakraken_official_watch_new_total{application="loakraken",kind="PART2"}[30m]))
           - refId: C
             datasourceUid: __expr__
@@ -441,5 +441,5 @@ groups:
         execErrState: Error
         labels: { severity: ticket }
         annotations:
-          summary: 30분 안에 공식 공지 목록에 2부·개편·업데이트 관련 제목의 새 공지가 올라왔다.
-          description: "먼저: api 로그의 event=official_watch_new kind=PART2 줄(공지 번호·게시 시각·제목, 공식 공개 글이라 개인정보 없음) → 공식 공지 화면에서 그 번호를 연다. 2부 날짜나 업데이트 내역이면 PM 총괄에 알린다(계산·스위치 일정). 알림이 아닌 공지가 잡혔으면 PART2 말(official-watch.part2-keywords)을 고친다."
+          summary: 30분 안에 공식 공지 목록에 2부·개편·쇼케이스·LOA ON 제목의 새 공지가 올라왔다.
+          description: "먼저: api 로그의 event=official_watch_new kind=PART2 줄(공지 번호·게시 시각·제목, 공식 공개 글이라 개인정보 없음) → 공식 공지 화면에서 그 번호를 연다. 2부 날짜·개편 내용이면 PM 총괄에 알린다(계산·스위치 일정). 알림이 아닌 공지가 잡혔으면 PART2 말(official-watch.part2-keywords)을 고친다."

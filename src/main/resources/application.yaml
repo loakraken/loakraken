@@ -327,7 +327,7 @@ shop-notice:
   slack-webhook-file: ${SHOP_NOTICE_SLACK_WEBHOOK_FILE:}
 
 # 공식 소식 감시(일일 배치 ③): 홈 소식이 공지·이벤트를 새로 받을 때 처음 보는 것을 기록하고 로그·지표로 알린다. 30분마다 안전 확인(캐시가 지났을 때만
-# 공식 호출 2회). 본문은 읽지 않는다. 기본 꺼짐, 운영은 api에만 켠다. PART2 말·상점 말은 설정으로 바꾼다.
+# 공식 호출 2회). 본문은 읽지 않는다. 기본 꺼짐, 운영은 api에만 켠다. PART2 말(경보)·UPDATE 말(정기 업데이트, 경보 없음)·상점 말은 설정으로 바꾼다.
 official-watch:
   enabled: ${OFFICIAL_WATCH_ENABLED:false}
   interval: ${OFFICIAL_WATCH_INTERVAL:30m}

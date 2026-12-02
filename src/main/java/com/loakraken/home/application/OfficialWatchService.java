@@ -26,8 +26,9 @@ import org.springframework.transaction.TransactionException;
  * 줄(event=official_watch_new)과 지표(loakraken.official_watch.new{kind})로 알린다. 공식 호출을 늘리지 않는다(받은 목록만
  * 본다). 공지 본문은 읽지 않는다. 표가 비어 있는 첫 관측은 기준만 쌓고 알리지 않는다. 스위치가 꺼져 있으면 아무것도 하지 않는다.
  *
- * <p>종류(고정 목록, 지표 라벨): 새 공지는 모두 NOTICE, 제목에 PART2 말이 있으면 PART2, 상점 분류나 상점 말이면 SHOP, 점검 분류면
- * MAINTENANCE. 새 이벤트는 EVENT_NEW, 끝 시각이 정해진 시간 안에 들면 EVENT_ENDING(한 번).
+ * <p>종류(고정 목록, 지표 라벨): 새 공지는 모두 NOTICE, 제목에 PART2 말이 있으면 PART2(경보 대상), 정기 업데이트 말이면 UPDATE(경보 없음),
+ * 상점 분류나 상점 말이면 SHOP, 점검 분류면 MAINTENANCE. 새 이벤트는 EVENT_NEW, 끝 시각이 정해진 시간 안에 들면 EVENT_ENDING(한 번).
+ * 게시·시작이 freshDays보다 오래된 것은 처음 봐도 알리지 않는다(기록만, 코드 리뷰 #1285 P3).
  */
 @Service
 public class OfficialWatchService implements NewsObserver {
@@ -38,6 +39,7 @@ public class OfficialWatchService implements NewsObserver {
   public enum Kind {
     NOTICE,
     PART2,
+    UPDATE,
     SHOP,
     MAINTENANCE,
     EVENT_NEW,
@@ -152,11 +154,15 @@ public class OfficialWatchService implements NewsObserver {
       return new Result(inserted.size(), 0, true, skipped);
     }
     int alerts = 0;
-    for (var row : inserted)
+    var fresh = LocalDateTime.now(clock.withZone(KST)).minusDays(policy.freshDays());
+    for (var row : inserted) {
+      // 오래전 게시된 공지(스위치를 다시 켰을 때 등)는 기록만 하고 알리지 않는다.
+      if (row.publishedAt() != null && row.publishedAt().isBefore(fresh)) continue;
       for (var kind : row.kinds()) {
         alert(Kind.valueOf(kind), "noticeId=" + row.noticeId(), row.title(), row.publishedAt());
         alerts++;
       }
+    }
     return new Result(inserted.size(), alerts, false, skipped);
   }
 
@@ -186,6 +192,10 @@ public class OfficialWatchService implements NewsObserver {
     if (baseline) log.info("event=official_watch_baseline target=events count={}", inserted.size());
     else
       for (var row : inserted) {
+        if (row.startAt() != null
+            && row.startAt()
+                .isBefore(LocalDateTime.now(clock.withZone(KST)).minusDays(policy.freshDays())))
+          continue;
         alert(Kind.EVENT_NEW, "endAt=" + row.endAt(), row.title(), row.startAt());
         alerts++;
       }
@@ -205,6 +215,7 @@ public class OfficialWatchService implements NewsObserver {
     kinds.add(Kind.NOTICE);
     var title = notice.title();
     if (policy.part2Keywords().stream().anyMatch(title::contains)) kinds.add(Kind.PART2);
+    if (policy.updateKeywords().stream().anyMatch(title::contains)) kinds.add(Kind.UPDATE);
     if (notice.category() == NewsFeed.Category.SHOP
         || policy.shopKeywords().stream().anyMatch(title::contains)) kinds.add(Kind.SHOP);
     if (notice.category() == NewsFeed.Category.MAINTENANCE) kinds.add(Kind.MAINTENANCE);
@@ -220,7 +231,9 @@ public class OfficialWatchService implements NewsObserver {
 
   static String title(String value) {
     var stripped = oneLine(value).strip();
-    return stripped.length() > TITLE_MAX ? stripped.substring(0, TITLE_MAX) : stripped;
+    // 코드 포인트로 자른다(UTF-16 단위로 자르면 짝 잃은 서로게이트가 남을 수 있음, 코드 리뷰 #1285).
+    if (stripped.codePointCount(0, stripped.length()) <= TITLE_MAX) return stripped;
+    return stripped.substring(0, stripped.offsetByCodePoints(0, TITLE_MAX));
   }
 
   static String oneLine(String value) {

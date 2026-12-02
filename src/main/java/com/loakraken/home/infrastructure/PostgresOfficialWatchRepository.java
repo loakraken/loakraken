@@ -14,7 +14,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 공식 소식 감시 표. 넣기는 ON CONFLICT DO NOTHING RETURNING으로 새로 든 줄만 돌려준다(여러 인스턴스가 같은 것을 봐도 알림 한 번). */
+/**
+ * 공식 소식 감시 표. 넣기는 ON CONFLICT DO UPDATE로 마지막으로 본 시각만 고치고, 새로 든 줄(xmax = 0)만 돌려준다(여러 인스턴스가 같은 것을 봐도
+ * 알림 한 번, 코드 리뷰 #1285 P3: 목록에 계속 있는 공지는 보관 기간이 지나도 지우지 않아 다시 알리지 않음).
+ */
 @Repository
 class PostgresOfficialWatchRepository implements OfficialWatchPort {
   private final JdbcClient jdbc;
@@ -44,13 +47,15 @@ class PostgresOfficialWatchRepository implements OfficialWatchPort {
   public List<NoticeRow> insertNotices(List<NoticeRow> rows, Instant seenAt) {
     var inserted = new ArrayList<NoticeRow>();
     for (var row : rows)
-      jdbc.sql(
+      jdbc
+          .sql(
               """
               INSERT INTO official_notice_watch
-                (notice_id, title, official_type, published_at, kinds, first_seen_at)
-              VALUES (:id, :title, :type, :published, :kinds, :seen)
-              ON CONFLICT (notice_id) DO NOTHING
-              RETURNING notice_id, title, official_type, published_at, kinds
+                (notice_id, title, official_type, published_at, kinds, first_seen_at, last_seen_at)
+              VALUES (:id, :title, :type, :published, :kinds, :seen, :seen)
+              ON CONFLICT (notice_id) DO UPDATE SET last_seen_at =
+                GREATEST(official_notice_watch.last_seen_at, EXCLUDED.last_seen_at)
+              RETURNING notice_id, title, official_type, published_at, kinds, (xmax = 0) AS inserted
               """)
           .param("id", row.noticeId())
           .param("title", row.title())
@@ -58,9 +63,11 @@ class PostgresOfficialWatchRepository implements OfficialWatchPort {
           .param("published", row.publishedAt())
           .param("kinds", String.join(",", row.kinds()))
           .param("seen", seenAt.atOffset(ZoneOffset.UTC))
-          .query(PostgresOfficialWatchRepository::notice)
-          .optional()
-          .ifPresent(inserted::add);
+          .query((rs, i) -> rs.getBoolean("inserted") ? notice(rs, i) : null)
+          .list()
+          .stream()
+          .filter(java.util.Objects::nonNull)
+          .forEach(inserted::add);
     return inserted;
   }
 
@@ -69,13 +76,15 @@ class PostgresOfficialWatchRepository implements OfficialWatchPort {
   public List<EventRow> insertEvents(List<EventRow> rows, Instant seenAt) {
     var inserted = new ArrayList<EventRow>();
     for (var row : rows)
-      jdbc.sql(
+      jdbc
+          .sql(
               """
               INSERT INTO official_event_watch
-                (event_key, title, start_at, end_at, reward_at, first_seen_at)
-              VALUES (:key, :title, :start, :end, :reward, :seen)
-              ON CONFLICT (event_key) DO NOTHING
-              RETURNING event_key, title, start_at, end_at, reward_at
+                (event_key, title, start_at, end_at, reward_at, first_seen_at, last_seen_at)
+              VALUES (:key, :title, :start, :end, :reward, :seen, :seen)
+              ON CONFLICT (event_key) DO UPDATE SET last_seen_at =
+                GREATEST(official_event_watch.last_seen_at, EXCLUDED.last_seen_at)
+              RETURNING event_key, title, start_at, end_at, reward_at, (xmax = 0) AS inserted
               """)
           .param("key", row.eventKey())
           .param("title", row.title())
@@ -83,9 +92,11 @@ class PostgresOfficialWatchRepository implements OfficialWatchPort {
           .param("end", row.endAt())
           .param("reward", row.rewardAt())
           .param("seen", seenAt.atOffset(ZoneOffset.UTC))
-          .query(PostgresOfficialWatchRepository::event)
-          .optional()
-          .ifPresent(inserted::add);
+          .query((rs, i) -> rs.getBoolean("inserted") ? event(rs, i) : null)
+          .list()
+          .stream()
+          .filter(java.util.Objects::nonNull)
+          .forEach(inserted::add);
     return inserted;
   }
 
@@ -109,10 +120,10 @@ class PostgresOfficialWatchRepository implements OfficialWatchPort {
   @Transactional(timeout = 10)
   public int purge(Instant before) {
     var at = before.atOffset(ZoneOffset.UTC);
-    return jdbc.sql("DELETE FROM official_notice_watch WHERE first_seen_at < :at")
+    return jdbc.sql("DELETE FROM official_notice_watch WHERE last_seen_at < :at")
             .param("at", at)
             .update()
-        + jdbc.sql("DELETE FROM official_event_watch WHERE first_seen_at < :at")
+        + jdbc.sql("DELETE FROM official_event_watch WHERE last_seen_at < :at")
             .param("at", at)
             .update();
   }

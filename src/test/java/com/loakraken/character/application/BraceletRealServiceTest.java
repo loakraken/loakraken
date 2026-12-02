@@ -142,9 +142,62 @@ class BraceletRealServiceTest {
       assertThat(none.percent()).as(id).isNull();
       assertThat(none.devilDamagePercent()).as(id).isNull();
     }
-    // 무기·아크 패시브가 없는 빈 입력도 계산하지 않는다.
+    // 무기·아크 패시브가 없는 빈 입력도 계산하지 않는다(읽지 못한 정보라 CHARACTER_DATA_UNREADABLE, 팔찌 없음이 아님).
     var empty = KrakenScoreInputMapper.from(MAPPER.readTree("{}"));
-    assertThat(SERVICE.compute(result(raw, empty)).reasonCode()).isEqualTo("UNAVAILABLE");
+    assertThat(SERVICE.compute(result(raw, empty)).reasonCode())
+        .isEqualTo("CHARACTER_DATA_UNREADABLE");
+  }
+
+  /**
+   * PM 총괄 12-02(web #2251 짝): 팔찌를 읽지 못했으면 '팔찌 없음'(UNAVAILABLE)이 아니라 읽지
+   * 못함(CHARACTER_DATA_UNREADABLE)이다. 원문에 팔찌가 정말 없을 때만 UNAVAILABLE. 원문(공식 응답 모양)을 바꿔 점수 입력을 만든다.
+   */
+  @Test
+  void 팔찌를_읽지_못하면_읽지_못함이고_팔찌가_정말_없을_때만_팔찌_없음이다() throws IOException {
+    for (var id : List.of("l01", "l04")) {
+      // (a) 팔찌는 있는데 '팔찌 효과' 칸을 읽지 못함 → 옵션이 빈다.
+      var unreadRaw = (ObjectNode) read(id).path("raw").deepCopy();
+      bracelet(unreadRaw).put("Tooltip", tooltip(unreadRaw).replace("팔찌 효과", "팔찌 효괴"));
+      var unread = SERVICE.compute(result(unreadRaw, KrakenScoreInputMapper.from(unreadRaw)));
+      assertThat(unread.status()).as(id).isEqualTo(BraceletRealEfficiency.Status.UNSUPPORTED);
+      assertThat(unread.reasonCode()).as(id).isEqualTo("CHARACTER_DATA_UNREADABLE");
+      assertThat(unread.reason()).as(id).isEqualTo("팔찌 정보를 읽지 못해 계산하지 않았어요.");
+      assertThat(unread.percent()).as(id).isNull();
+
+      // (a') 팔찌 티어를 읽지 못함.
+      var tierRaw = (ObjectNode) read(id).path("raw").deepCopy();
+      bracelet(tierRaw).put("Tooltip", tooltip(tierRaw).replaceAll("티어 \\d", "티어 ?"));
+      assertThat(
+              SERVICE.compute(result(tierRaw, KrakenScoreInputMapper.from(tierRaw))).reasonCode())
+          .as(id)
+          .isEqualTo("CHARACTER_DATA_UNREADABLE");
+
+      // (b) 원문 장비에 팔찌가 정말 없음 → 팔찌 없음(UNAVAILABLE).
+      var noneRaw = (ObjectNode) read(id).path("raw").deepCopy();
+      var equipment = (tools.jackson.databind.node.ArrayNode) noneRaw.path("ArmoryEquipment");
+      for (int i = equipment.size() - 1; i >= 0; i--)
+        if ("팔찌".equals(equipment.get(i).path("Type").asString(""))) equipment.remove(i);
+      var none = SERVICE.compute(result(noneRaw, KrakenScoreInputMapper.from(noneRaw)));
+      assertThat(none.reasonCode()).as(id).isEqualTo("UNAVAILABLE");
+      assertThat(none.reason()).as(id).isEqualTo("팔찌 옵션이 없어 계산하지 않았어요.");
+
+      // (c) 그대로면 OK(값은 위 비교 기준 시험과 같음).
+      var normalRaw = read(id).path("raw");
+      assertThat(
+              SERVICE.compute(result(normalRaw, KrakenScoreInputMapper.from(normalRaw))).status())
+          .as(id)
+          .isEqualTo(BraceletRealEfficiency.Status.OK);
+    }
+  }
+
+  private static ObjectNode bracelet(ObjectNode raw) {
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("팔찌".equals(item.path("Type").asString(""))) return (ObjectNode) item;
+    throw new IllegalStateException("표본 원문에 팔찌가 없다");
+  }
+
+  private static String tooltip(ObjectNode raw) {
+    return bracelet(raw).path("Tooltip").asString("");
   }
 
   @Test

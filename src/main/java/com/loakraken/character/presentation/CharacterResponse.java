@@ -450,7 +450,7 @@ public record CharacterResponse(
       @Schema(
               description =
                   "UNSUPPORTED 이유 코드(열린 값, 모르는 코드는 '준비 중'으로 그림). 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회 결과 —"
-                      + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·UNAVAILABLE(팔찌 옵션·무기·아크 패시브가 없거나 계산"
+                      + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(무기·아크 패시브·팔찌 등 정보를 읽지 못함 — 팔찌가 없는 것이 아님)·UNAVAILABLE(원문에 팔찌가 없거나 계산"
                       + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). OK면 null",
               example = "INPUT_PENDING")
           @NullableResponse

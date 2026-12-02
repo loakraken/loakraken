@@ -651,7 +651,7 @@ public final class ClassBuilds {
     var definitions = new LinkedHashMap<String, String>();
     definitions.put(
         "sample",
-        "최근 확인한 캐릭터 중 장비 요약이 있는 캐릭터(캐릭터마다 마지막 요약 1개). 기본 최소 아이템 레벨 1680, itemLevelMax만 1680 미만이면 1640(실제 값은 meta.conditions.itemLevelMin). 처리정지 캐릭터는 통계 어디에도 없음");
+        "최근 확인한 캐릭터 중 장비 요약이 있는 캐릭터(캐릭터마다 마지막 요약 1개). 기본 최소 아이템 레벨 1680(최대 아이템 레벨만 1680 미만으로 고르면 1640). 처리정지 캐릭터는 통계 어디에도 없음");
     definitions.put("classEngravings", "직업 각인별 인원. 직업 각인 필터와 무관하게 직업 전체 표본");
     definitions.put("engravingCombos", "각인 이름 집합이 같은 캐릭터 수");
     definitions.put("engravings", "그 각인을 가진 캐릭터 수 / 각인을 읽은 캐릭터 수(여러 각인에 셈)");
@@ -659,26 +659,27 @@ public final class ClassBuilds {
     definitions.put("gems", "4티어 보석(겁화·작열·광휘) 1개 단위, 효과 종류(피해·재사용 대기시간)별 레벨 분포");
     definitions.put("cardSets", "가장 큰 카드 세트의 이름·단계·각성 합계");
     definitions.put(
-        "topStats", "치명·특화·신속·제압·인내·숙련 중 값이 가장 큰 특성 하나. 같으면 이 순서의 앞 특성이고 ties로 셈. 6종을 다 읽은 캐릭터만");
+        "topStats",
+        "치명·특화·신속·제압·인내·숙련 중 값이 가장 큰 특성 하나. 같으면 이 순서의 앞 특성으로 세고 그런 캐릭터 수를 따로 셈. 6종을 다 읽은 캐릭터만");
     definitions.put(
         "braceletStats",
-        "팔찌에 그 전투 특성 줄이 있는 캐릭터 수 / 팔찌를 읽은 캐릭터 수(여러 특성에 셈, 합이 100% 넘음). 아이템 레벨 braceletItemLevelMin 이상만. unread는 팔찌를 못 읽은 수(0이면 분모 = 조건에 맞는 전체)");
+        "팔찌에 그 전투 특성 줄이 있는 캐릭터 수 / 팔찌를 읽은 캐릭터 수(여러 특성에 셈, 합이 100% 넘음). 기준 아이템 레벨 이상만 셈. 팔찌를 못 읽은 캐릭터는 비율 계산에서 빠짐");
     definitions.put(
         "details",
-        "코어 이름·스킬 상세를 저장한 표본(장비 요약 v2)만 셈. detailedSamples는 그 수, coverage는 표본(장비 요약이 있는 캐릭터, meta.population) 대비 %. 그 수가 30 미만이면 칸이 비어 있음(status COLLECTING)");
+        "코어 이름·스킬 상세까지 저장한 표본만 셈. 그 수와 표본(장비 요약이 있는 캐릭터) 대비 비율을 함께 보여 줌. 그 수가 30 미만이면 칸이 비어 있음(수집 중)");
     definitions.put("arkGridCores", "질서·혼돈 × 해·달·별 6칸마다 장착한 코어 이름별 인원");
     definitions.put(
         "arkGridCoreCombos",
-        "6칸 코어 이름(질서 해·달·별, 혼돈 해·달·별 순, 빈 칸은 null)이 모두 같은 캐릭터 수(등급은 보지 않음). 기타 = known − 보이는 칸 count 합");
+        "6칸 코어 이름(질서 해·달·별, 혼돈 해·달·별 순, 빈 칸은 비움)이 모두 같은 캐릭터 수(등급은 보지 않음). 기타 = 코어를 읽은 캐릭터 수 − 보이는 칸 인원 합");
     definitions.put("skills", "그 스킬을 레벨 2 이상 올린 캐릭터 수 / 스킬을 읽은 캐릭터 수(여러 스킬에 셈)");
     definitions.put(
         "skillDetails",
-        "skills 칸에 든 스킬마다 사용자(users) 대비 트라이포드(단계·이름, 여러 개에 셈)·룬 이름별 인원. 룬을 안 낀 사용자는 분모에만 듦");
+        "스킬 항목에 든 스킬마다 그 스킬 사용자 대비 트라이포드(단계·이름, 여러 개에 셈)·룬 이름별 인원. 룬을 안 낀 사용자는 분모에만 듦");
     definitions.put(
         "cells",
         "인원(보석은 개수) "
             + MIN_CELL
-            + " 미만인 칸은 목록에서 빼고 그 칸들의 count 합을 hidden(count·share)으로 줌(여러 값에 세는 engravings·braceletStats는 사람 수가 아님). share는 known 대비 %(소수 둘째 자리)");
+            + " 미만인 칸은 목록에서 빼고 그 칸들의 합과 비율만 따로 보여 줌(여러 값에 세는 각인 채용률·팔찌 전투 특성은 사람 수가 아님). 비율은 그 항목을 읽은 캐릭터 대비 %(소수 둘째 자리)");
     return Collections.unmodifiableMap(definitions);
   }
 }

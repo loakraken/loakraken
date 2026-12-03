@@ -157,6 +157,7 @@ public class TitleEquipController {
           "activeDays 안에 프로필(휘장 정보 포함)을 관측한 공개 캐릭터 N명(meta.population) 가운데 휘장마다 장착한 캐릭터 수와 비율입니다. 캐릭터 단위입니다. "
               + "공식 프로필에는 휘장 이름이 없어 공식 아이콘 주소(iconUrl)가 휘장을 구분합니다(주소만 주고 이미지는 저장하지 않음). 장착 중인 휘장만 알 수 있어 가진 휘장 전체는 알 수 없습니다. "
               + "모집단이 30 미만이면 sampleStatus=COLLECTING이지만 비율은 그대로 줍니다(참고값). "
+              + "장착 캐릭터가 5명 미만인 휘장은 emblems에 없고 hidden에 합쳐집니다(한 사람을 드러내지 않게). emblems는 많은 순으로 limit개까지입니다(기본 20, 최대 50). "
               + "400 INVALID_REQUEST·STATS_INVALID_RANGE, 503 STATS_UNAVAILABLE")
   @StatsController.StandardErrors
   public ApiResponse<EmblemEquipResponse> emblems(
@@ -166,28 +167,70 @@ public class TitleEquipController {
           @jakarta.validation.constraints.Pattern(regexp = "[\\p{L}\\p{N}]+")
           String server,
       @Parameter(description = "최근 며칠 안에 관측한 캐릭터(7·30·90, 기본 30)") @RequestParam(required = false)
-          Integer activeDays) {
+          Integer activeDays,
+      @Parameter(description = "보여 줄 휘장 수(기본 20, 최대 50)")
+          @RequestParam(required = false)
+          @jakarta.validation.constraints.Min(1)
+          @jakarta.validation.constraints.Max(MAX_EMBLEM_LIMIT)
+          Integer limit) {
     var conditions =
         new StatsConditions(
             server, null, null, ActiveDays.of(activeDays), null, null, null, null, false);
     var result = stats.emblemEquip(conditions);
+    int max = limit == null ? DEFAULT_EMBLEM_LIMIT : limit;
+    // 캐시한 전체 목록(많은 순)에서 5명 미만 칸을 숨기고(hidden에 합침), 보이는 칸을 limit개까지 자른다(직업 빌드 통계의 칸과 같은 규칙, PM 총괄
+    // 12-02).
+    long hidden =
+        result.emblems().stream()
+            .filter(row -> row.characters() < EMBLEM_MIN_CELL)
+            .mapToLong(com.loakraken.stats.application.StatsQueryService.EquippedEmblem::characters)
+            .sum();
+    long population = result.meta().population();
     return ApiResponse.of(
         StatsSuccessCode.TITLE_EQUIP_SUCCESS,
         new EmblemEquipResponse(
             StatsResponses.StatsMetaResponse.from(result.meta()),
             result.withoutEmblem(),
             result.emblems().stream()
+                .filter(row -> row.characters() >= EMBLEM_MIN_CELL)
+                .limit(max)
                 .map(
                     row ->
                         new EquippedEmblemResponse(row.iconUrl(), row.characters(), row.percent()))
-                .toList()));
+                .toList(),
+            new EmblemHiddenResponse(
+                hidden,
+                population == 0
+                    ? null
+                    : BigDecimal.valueOf(hidden)
+                        .multiply(BigDecimal.valueOf(100))
+                        .divide(BigDecimal.valueOf(population), 2, java.math.RoundingMode.HALF_UP)),
+            max,
+            EMBLEM_MIN_CELL));
   }
 
   public record EmblemEquipResponse(
       StatsResponses.StatsMetaResponse meta,
       @Schema(description = "모집단 가운데 휘장을 장착하지 않은 캐릭터 수") long withoutEmblem,
-      @Schema(description = "휘장별(장착 캐릭터 수 내림차순, 같으면 주소의 코드 포인트 순)")
-          List<EquippedEmblemResponse> emblems) {}
+      @Schema(description = "휘장별(장착 캐릭터 수 내림차순, 같으면 주소의 코드 포인트 순). 5명 미만 휘장은 빼고 limit개까지")
+          List<EquippedEmblemResponse> emblems,
+      @Schema(description = "5명 미만이라 emblems에서 뺀 휘장들의 합(limit으로 잘린 휘장은 들지 않음)")
+          EmblemHiddenResponse hidden,
+      @Schema(description = "적용한 limit(기본 20, 최대 50)", example = "20") int limit,
+      @Schema(description = "한 칸에 보이려면 필요한 최소 장착 캐릭터 수", example = "5") int minCell) {}
+
+  public record EmblemHiddenResponse(
+      @Schema(description = "숨긴 휘장들의 장착 캐릭터 수 합. 한 캐릭터가 휘장을 여럿 달면 여러 칸에 들어 사람 수가 아님")
+          long characters,
+      @Schema(description = "characters / population × 100, 소수 둘째 자리. population이 0이면 null")
+          @NullableResponse
+          BigDecimal percent) {}
+
+  /** 휘장 칸 최소 인원(직업 빌드 통계 MIN_CELL과 같음). */
+  static final int EMBLEM_MIN_CELL = com.loakraken.stats.domain.ClassBuilds.MIN_CELL;
+
+  static final int DEFAULT_EMBLEM_LIMIT = 20;
+  static final int MAX_EMBLEM_LIMIT = 50;
 
   public record EquippedEmblemResponse(
       @Schema(description = "공식 휘장 아이콘 주소(공식 이미지 서버, 쿼리 없이 정규화). 휘장을 구분하는 값") String iconUrl,

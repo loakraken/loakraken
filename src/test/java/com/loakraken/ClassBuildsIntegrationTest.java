@@ -134,7 +134,10 @@ class ClassBuildsIntegrationTest {
     assertThat(data.path("minCell").asInt()).isEqualTo(5);
     assertThat(data.path("braceletItemLevelMin").decimalValue()).isEqualByComparingTo("1680");
     assertThat(data.path("classEngravingStatus").asText()).isEqualTo("READY");
-    assertThat(data.path("definitions").path("topStats").asText()).contains("ties");
+    assertThat(data.path("definitions").path("topStats").asText()).contains("따로 셈");
+    assertThat(data.path("definitions").path("braceletStats").asText())
+        .contains("기준 아이템 레벨 이상만")
+        .doesNotContain("braceletItemLevelMin", "unread");
 
     // 직업 각인: 광기 0번은 마지막 요약(광기)만 센다. 처리정지 5명(비기)은 빠진다.
     assertCells(data.path("classEngravings"), 34, "name", "광기", 20, "58.82", "비기", 14, "41.18");

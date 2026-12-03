@@ -597,6 +597,12 @@ class OpenApiIntegrationTest {
                     "/paths/~1api~1v1~1markets~1auctions~1accessories~1search/post/responses/503/description")
                 .asText())
         .contains("MARKET_SEARCH_BUSY");
+    // 즐겨찾기 묶음 시세 설명의 새 스캔 수는 코드 상한과 같아야 한다.
+    assertThat(document.at("/paths/~1api~1v1~1markets~1items~1prices/post/description").asText())
+        .contains(
+            "요청당 "
+                + com.loakraken.market.application.MarketBoardService.MAX_COLD_GROUPS
+                + "개까지만 새로 스캔");
     var search = document.at("/paths/~1api~1v1~1characters~1search/get/parameters");
     assertThat(search.toString()).contains("includeSiblings");
     assertThat(document.at("/paths/~1api~1v1~1characters~1history/get/responses").has("503"))

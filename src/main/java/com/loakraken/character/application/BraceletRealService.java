@@ -20,6 +20,10 @@ public class BraceletRealService {
   static final String INPUT_PENDING = "INPUT_PENDING";
   static final String ROLE_UNKNOWN = "ROLE_UNKNOWN";
   static final String UNAVAILABLE = "UNAVAILABLE";
+
+  /** 읽지 못한 부분 이름(팔찌). */
+  static final String BRACELET = "팔찌";
+
   private static final Logger log = LoggerFactory.getLogger(BraceletRealService.class);
 
   private final KrakenScoreEngine.Tables tables;
@@ -40,16 +44,23 @@ public class BraceletRealService {
       return BraceletRealEfficiency.unsupported(ROLE_UNKNOWN, "딜러·서포터를 판정하지 못해 계산하지 않았어요.", null);
     var role = position.role().name();
     var bangle = input.path("armory").path("accessory").path("bangle");
-    // 원본은 팔찌가 없거나 티어·옵션이 비면 총배율 1을 돌려준다 — 그 값은 팔찌 효율이 아니라서 내지 않는다.
-    if (!bangle.isObject() || bangle.path("option").isEmpty() || !bangle.path("tier").isNumber())
-      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 옵션이 없어 계산하지 않았어요.", role);
-    // 읽지 못한 부분만 이름 붙여 CHARACTER_DATA_UNREADABLE로(PM 총괄 11-30, #1180 코드 리뷰 P3).
-    var unreadable = KrakenScoreService.unreadableParts(input);
+    // 읽지 못한 부분을 먼저 본다(PM 총괄 12-02, web #2251 짝): 팔찌를 읽지 못했는데 '팔찌 없음'으로 가면 웹이 빈 자료를 0%로 그린다.
+    // 원문에 팔찌가 있으면 점수 입력에 bangle이 생긴다. 그런데 티어·옵션이 비면 그 팔찌를 읽지 못한 것이다(없는 것이 아님). 읽지 못한 부분만 이름 붙여
+    // CHARACTER_DATA_UNREADABLE로(PM 총괄 11-30, #1180 코드 리뷰 P3).
+    var unreadable = new java.util.ArrayList<>(KrakenScoreService.unreadableParts(input));
+    boolean braceletUnread =
+        bangle.isObject() && (bangle.path("option").isEmpty() || !bangle.path("tier").isNumber());
+    // '캐릭터'(어느 부분인지 모름)면 그 한 이름만 둔다(unreadableParts와 같은 규칙).
+    if (braceletUnread && !unreadable.contains(KrakenScoreService.CHARACTER))
+      unreadable.add(BRACELET);
     if (!unreadable.isEmpty())
       return BraceletRealEfficiency.unsupported(
           com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
           KrakenScoreService.unreadableSentence(unreadable),
           role);
+    // 원문에 팔찌가 정말 없을 때만 '팔찌 없음'. 원본은 팔찌가 없으면 총배율 1을 돌려주는데 그 값은 팔찌 효율이 아니라서 내지 않는다.
+    if (!bangle.isObject())
+      return BraceletRealEfficiency.unsupported(UNAVAILABLE, "팔찌 옵션이 없어 계산하지 않았어요.", role);
     // 계산식이 알아보지 못하는 팔찌 줄은 배율 1로 지나가 효율이 낮게 나온다 — 그 값을 내지 않는다(코드 리뷰 10-25).
     var unparsed = KrakenScoreBracelet.unparsedOptions(input, tables);
     if (!unparsed.isEmpty())

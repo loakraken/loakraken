@@ -223,6 +223,34 @@ public record SpecUpCost(
           "AVATAR_COST_UNCONFIRMED",
           "아바타를 사는 비용(거래소 시세)을 아직 받지 않아 비용을 계산하지 않았어요.");
 
+  /** 아바타 칸 시세를 아직 받지 못했거나 6시간이 지났을 때(예열이 채움). code·status는 보석과 같은 PRICE_PENDING(새 값 없음). */
+  public static final SpecUpCost AVATAR_PRICE_PENDING =
+      new SpecUpCost(
+          "GOLD", null, "PENDING", "PRICE_PENDING", "아바타 시세를 아직 받지 못했어요. 잠시 뒤 다시 확인해 주세요.");
+
+  /** 그 직업·부위·등급의 거래소 아바타 매물이 지금 없을 때. */
+  public static final SpecUpCost AVATAR_NO_LISTING =
+      new SpecUpCost(
+          "GOLD",
+          null,
+          "UNKNOWN",
+          "AVATAR_NO_LISTING",
+          "이 부위·등급의 거래소 아바타 매물이 지금 없어 비용을 계산하지 않았어요.");
+
+  /**
+   * 아바타 등급 줄 비용(PM 총괄 12-04): 그 직업이 입을 수 있는 그 부위·등급 거래소 아바타의 즉시 구매 최저가. 지금 아바타 판매가는 빼지 않아(거래 가능 여부를
+   * 알 수 없음) 실제보다 높을 수 있다(계산 검증 12-04, 연마 POLISH_BUY와 같음).
+   */
+  public static SpecUpCost avatarBuy(long amount, java.time.Instant observedAt) {
+    return new SpecUpCost(
+            "GOLD",
+            amount,
+            "OK",
+            "AVATAR_BUY",
+            "이 직업이 입을 수 있는 그 부위·등급 거래소 아바타의 즉시 구매 최저가예요. 지금 아바타 판매가는 빼지 않아 실제보다 높을 수 있어요.")
+        .withPrice(observedAt, false);
+  }
+
   /** 팔 보호구(완갑) 재련(#575). */
   public static final SpecUpCost ARM_GUARD_COST_UNCONFIRMED =
       new SpecUpCost(

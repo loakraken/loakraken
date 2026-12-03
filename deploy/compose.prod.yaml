@@ -249,6 +249,9 @@ services:
       SPEC_UP_ARM_GUARD_ENABLED: ${SPEC_UP_ARM_GUARD_ENABLED:-true}
       # 스펙업 아바타 등급 줄. 기본 끔. 시뮬레이터 아바타 등급 스위치와 함께 켜야 줄이 생긴다. 계산 검증 판정·웹 짝 뒤 켠다.
       SPEC_UP_AVATAR_GRADE_ENABLED: ${SPEC_UP_AVATAR_GRADE_ENABLED:-false}
+      # 아바타 칸 시세 채우기(스펙업 아바타 비용). 기본 끔. 켜면 스펙업이 원한 칸만 1분마다 받는다(하루 페이지 상한). 요청 경로는 공식 호출 0.
+      MARKET_WARMUP_AVATAR_PRICES_ENABLED: ${MARKET_WARMUP_AVATAR_PRICES_ENABLED:-false}
+      MARKET_WARMUP_AVATAR_PRICES_MAX_PAGES_PER_DAY: ${MARKET_WARMUP_AVATAR_PRICES_MAX_PAGES_PER_DAY:-300}
       # 스펙업 상급 재련 기대 비용(#1081). 기본 끔(끄면 상급 재련 비용 미확정, 풀이 없음). 계산 검증 판정·요청 시간 측정 뒤 켠다.
       SPEC_UP_ADVANCED_REFINE_COST_ENABLED: ${SPEC_UP_ADVANCED_REFINE_COST_ENABLED:-false}
       # 스펙업 목록·줄 상세를 새로 만드는 동시 수. 0이면 처리기 수의 절반(최소 1, 운영 2코어 → 1).

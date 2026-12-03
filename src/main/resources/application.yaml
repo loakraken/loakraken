@@ -127,6 +127,12 @@ market:
     accessories:
       enabled: ${MARKET_WARMUP_ACCESSORIES_ENABLED:false}
       interval: ${MARKET_WARMUP_ACCESSORIES_INTERVAL:60m}
+    # 아바타 칸 시세(스펙업 아바타 비용, PM 총괄·보안 12-04). 기본 끔. 스펙업이 원한 칸(직업·부위·등급)만 1분마다 칸당 1페이지씩 받는다(요청 경로는
+    # 공식 호출 0). 하루 페이지 상한을 넘으면 받지 않는다(cap_reached). 스펙업·아바타 줄·시뮬레이터 아바타 스위치가 꺼졌거나 스펙업 끄기 스위치가 켜지면 0.
+    avatar-prices:
+      enabled: ${MARKET_WARMUP_AVATAR_PRICES_ENABLED:false}
+      per-minute: ${MARKET_WARMUP_AVATAR_PRICES_PER_MINUTE:2}
+      max-pages-per-day: ${MARKET_WARMUP_AVATAR_PRICES_MAX_PAGES_PER_DAY:300}
   # 거래량 정렬용 거래량 채우기. 하루(KST) 한 바퀴, 탭 기본 티어 스캔 품목의 상세 이력에서 완료일 거래량을 Valkey(TTL 8일)에 둔다.
   # 재련 재료 → 재련 추가 → 각인서 → 생활 → 아크 그리드 → 무기 진화 → 전투 용품 → 요리 → 아바타(돌림: 남은 몫만큼 날마다 이어 받음) 순서.
   # 이 작업만의 상한: 분당 15·하루 2,000 공식 호출(사용자 몫 40을 남기는 관문 판정은 그대로). 리더 임대로 한 인스턴스만 돈다.

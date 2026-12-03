@@ -9,6 +9,7 @@ import com.loakraken.character.application.FetchedCharacter;
 import com.loakraken.character.domain.CharacterProfile;
 import com.loakraken.character.domain.KrakenScoreInputMapper;
 import com.loakraken.character.infrastructure.ArmoryRawFixtures;
+import com.loakraken.market.application.AvatarPrice;
 import com.loakraken.market.application.MarketAuctionService;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -64,6 +65,10 @@ class SpecUpAvatarGradeRowsIntegrationTest {
   @Autowired ConfigurableEnvironment environment;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
+  // 거래소 공식 검색(아바타 시세 채우기가 쓰는 길). 요청 경로는 부르지 않는다.
+  @MockitoBean com.loakraken.market.application.MarketPricesPort marketPrices;
+  @Autowired com.loakraken.market.application.AvatarPriceStorePort avatarStore;
+  private String className;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -73,11 +78,24 @@ class SpecUpAvatarGradeRowsIntegrationTest {
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("*아바타줄*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    var avatarKeys = redis.keys("market:avatar-price:*");
+    if (avatarKeys != null && !avatarKeys.isEmpty()) redis.delete(avatarKeys);
   }
 
   @Test
-  void 부위마다_더_높은_등급_줄을_내고_전투력은_시뮬레이터와_같으며_비용은_미확정이다() throws Exception {
+  void 부위마다_더_높은_등급_줄을_내고_전투력은_시뮬레이터와_같으며_비용은_저장된_아바타_시세다() throws Exception {
     search();
+    // 예열이 채운 칸(시험이 직접 넣음): 상의 전설 70,000(방금), 머리 영웅 매물 없음. 머리 전설은 없음 → PENDING + 원함.
+    var now = java.time.Instant.now();
+    var topLegendary =
+        new AvatarPrice.Key(className, AvatarPrice.Part.TOP, AvatarPrice.Grade.LEGENDARY);
+    var headHero = new AvatarPrice.Key(className, AvatarPrice.Part.HEAD, AvatarPrice.Grade.HERO);
+    var headLegendary =
+        new AvatarPrice.Key(className, AvatarPrice.Part.HEAD, AvatarPrice.Grade.LEGENDARY);
+    avatarStore.save(
+        topLegendary, new AvatarPrice.Entry(70_000L, now), java.time.Duration.ofHours(7));
+    avatarStore.save(headHero, new AvatarPrice.Entry(null, now), java.time.Duration.ofHours(7));
+    org.mockito.Mockito.clearInvocations(marketPrices);
     var candidates = guide().path("candidates");
     var avatars = new ArrayList<JsonNode>();
     int lastPriced = -1;
@@ -113,11 +131,28 @@ class SpecUpAvatarGradeRowsIntegrationTest {
       assertThat(row.at("/change/part").asString()).as(id).isEqualTo(want.get(3));
       assertThat(row.at("/change/grade").asString()).as(id).isEqualTo(want.get(4));
       assertThat(row.path("status").asString()).as(id).isEqualTo("OK");
-      assertThat(row.at("/cost/code").asString()).as(id).isEqualTo("AVATAR_COST_UNCONFIRMED");
-      assertThat(row.at("/cost/status").asString()).as(id).isEqualTo("UNKNOWN");
-      assertThat(row.at("/cost/amount").isNull()).as(id).isTrue();
       assertThat(row.at("/cost/basis").asString()).as(id).contains("아바타").isNotBlank();
-      assertThat(row.path("combatPowerPer10kGold").isNull()).as(id).isTrue();
+      switch (id) {
+        case "AVATAR_GRADE:TOP:LEGENDARY" -> {
+          assertThat(row.at("/cost/code").asString()).isEqualTo("AVATAR_BUY");
+          assertThat(row.at("/cost/status").asString()).isEqualTo("OK");
+          assertThat(row.at("/cost/amount").asLong()).isEqualTo(70_000L);
+          assertThat(row.at("/cost/basis").asString()).contains("빼지 않아");
+          assertThat(row.path("combatPowerPer10kGold").isNull()).isFalse();
+        }
+        case "AVATAR_GRADE:HEAD:HERO" -> {
+          assertThat(row.at("/cost/code").asString()).isEqualTo("AVATAR_NO_LISTING");
+          assertThat(row.at("/cost/status").asString()).isEqualTo("UNKNOWN");
+          assertThat(row.at("/cost/amount").isNull()).isTrue();
+          assertThat(row.path("combatPowerPer10kGold").isNull()).isTrue();
+        }
+        default -> {
+          assertThat(row.at("/cost/code").asString()).as(id).isEqualTo("PRICE_PENDING");
+          assertThat(row.at("/cost/status").asString()).as(id).isEqualTo("PENDING");
+          assertThat(row.at("/cost/amount").isNull()).as(id).isTrue();
+          assertThat(row.path("combatPowerPer10kGold").isNull()).as(id).isTrue();
+        }
+      }
       // 전투력은 같은 부위·등급의 시뮬레이터 변경과 같다(계산 검증이 볼 값).
       var simulated =
           data(
@@ -136,8 +171,22 @@ class SpecUpAvatarGradeRowsIntegrationTest {
     // 같은 부위에서 전설이 영웅보다 크다.
     assertThat(delta(avatars, "AVATAR_GRADE:HEAD:LEGENDARY"))
         .isGreaterThan(delta(avatars, "AVATAR_GRADE:HEAD:HERO"));
-    // 비용 모름 줄은 효율 있는 줄 뒤(효율 순위에 들지 않음).
-    assertThat(firstAvatar).isGreaterThan(lastPriced);
+    // 시세가 있는 아바타 줄은 효율 순위에 들고(효율 있는 줄 사이), 비용 모름·대기 줄은 그 뒤.
+    int pricedAvatar = -1;
+    int unpricedAvatar = Integer.MAX_VALUE;
+    for (int i = 0; i < candidates.size(); i++) {
+      var id = candidates.get(i).path("id").asString();
+      if ("AVATAR_GRADE:TOP:LEGENDARY".equals(id)) pricedAvatar = i;
+      else if (id.startsWith("AVATAR_GRADE:")) unpricedAvatar = Math.min(unpricedAvatar, i);
+    }
+    assertThat(pricedAvatar).isBetween(0, lastPriced);
+    assertThat(unpricedAvatar).isGreaterThan(lastPriced);
+    assertThat(firstAvatar).isLessThanOrEqualTo(pricedAvatar);
+    // 값이 없던 칸만 원함으로 남는다(요청 경로는 공식 검색을 부르지 않음).
+    assertThat(avatarStore.wantedSince(now.minusSeconds(60)))
+        .extracting(want -> want.key().id())
+        .containsExactly(headLegendary.id());
+    org.mockito.Mockito.verifyNoInteractions(marketPrices);
 
     // 줄 상세(웹 카드)도 200이고 목록과 같은 Δ.
     for (var row : avatars) {
@@ -207,11 +256,14 @@ class SpecUpAvatarGradeRowsIntegrationTest {
         item.put("Tooltip", item.path("Tooltip").asString().replace("+2.00%", "+1.00%"));
     }
     when(auctions.cachedGems()).thenReturn(List.of());
+    className = raw.at("/ArmoryProfile/CharacterClassName").asString();
+    // 아바타 칸 키는 공식 직업 목록 안의 값만 쓴다(이 원문의 직업이 목록 안인지 먼저 본다).
+    assertThat(AvatarPrice.CLASSES).contains(className);
     var profile =
         new CharacterProfile(
             NAME,
             SERVER,
-            raw.at("/ArmoryProfile/CharacterClassName").asString(),
+            className,
             70,
             new BigDecimal("1770.00"),
             new BigDecimal(raw.at("/ArmoryProfile/CombatPower").asString().replace(",", "")),

@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -133,7 +134,10 @@ class ClassBuildsIntegrationTest {
     assertThat(data.path("minCell").asInt()).isEqualTo(5);
     assertThat(data.path("braceletItemLevelMin").decimalValue()).isEqualByComparingTo("1680");
     assertThat(data.path("classEngravingStatus").asText()).isEqualTo("READY");
-    assertThat(data.path("definitions").path("topStats").asText()).contains("ties");
+    assertThat(data.path("definitions").path("topStats").asText()).contains("따로 셈");
+    assertThat(data.path("definitions").path("braceletStats").asText())
+        .contains("기준 아이템 레벨 이상만")
+        .doesNotContain("braceletItemLevelMin", "unread");
 
     // 직업 각인: 광기 0번은 마지막 요약(광기)만 센다. 처리정지 5명(비기)은 빠진다.
     assertCells(data.path("classEngravings"), 34, "name", "광기", 20, "58.82", "비기", 14, "41.18");
@@ -215,6 +219,72 @@ class ClassBuildsIntegrationTest {
               + "]}";
       summary(character("빌드상세" + i, "1700"), 1, "광기", v2, "equipment-summary-v2");
     }
+  }
+
+  /**
+   * 코어 조합(PM 총괄 12-02): details.arkGridCoreCombos는 6칸 코어 이름이 모두 같은 캐릭터 수다. 등급은 보지 않고(같은 이름에 등급만 다르면
+   * 같은 조합), 5명 미만 조합은 hidden이다. 다른 항목은 그대로이고 ruleVersion도 그대로다.
+   */
+  @Test
+  void 코어_조합은_6칸_이름으로_세고_등급은_보지_않는다() throws Exception {
+    표본_광기_30();
+    for (int i = 0; i < 30; i++) {
+      // 20명 A(질서 해 살상연희 + 혼돈 달 혼돈 코어, 등급 섞임), 7명 B(질서 해만), 3명 C(질서 해 불타는 일격 + 혼돈 달).
+      var orderSun = i < 27 ? "살상연희" : "불타는 일격";
+      var grade = i % 2 == 0 ? "유물" : "고대";
+      var chaosMoon =
+          i < 20 || i >= 27
+              ? ",{\"kind\":\"혼돈\",\"position\":\"달\",\"grade\":\""
+                  + grade
+                  + "\",\"point\":17,\"options\":[],\"name\":\"혼돈 코어\"}"
+              : "";
+      var v1 = features(ENGRAVINGS_A, "[]", 30, 140, 600, 1800, "[\"특화 +81\"]");
+      var v2 =
+          v1.substring(0, v1.length() - 1)
+              + ",\"arkGrid\":{\"effects\":{},\"cores\":["
+              + "{\"kind\":\"질서\",\"position\":\"해\",\"grade\":\""
+              + grade
+              + "\",\"point\":17,\"options\":[],\"name\":\""
+              + orderSun
+              + "\"}"
+              + chaosMoon
+              + "]},\"skills\":[]}";
+      summary(character("빌드조합" + i, "1700"), 1, "광기", v2, "equipment-summary-v2");
+    }
+    var data =
+        data(
+            "/api/v1/stats/classes/"
+                + encode(CLASS)
+                + "/builds?itemLevelMin=1640&server="
+                + encode(SERVER));
+    assertThat(data.at("/meta/ruleVersion").asText()).isEqualTo("class-builds-v1");
+    var details = data.path("details");
+    assertThat(details.path("status").asText()).isEqualTo("READY");
+    // 지금까지의 칸은 그대로 있고 코어 조합이 더해졌다(추가만).
+    var fields = new ArrayList<String>();
+    for (var entry : details.properties()) fields.add(entry.getKey());
+    assertThat(fields)
+        .containsExactly(
+            "detailedSamples",
+            "coverage",
+            "status",
+            "arkGridCores",
+            "arkGridCoreCombos",
+            "skills",
+            "skillDetails");
+    var combos = details.path("arkGridCoreCombos");
+    assertThat(combos.path("known").asLong()).isEqualTo(30);
+    var cells = combos.path("cells");
+    assertThat(cells.size()).isEqualTo(2);
+    assertThat(cells.at("/0/cores").toString())
+        .isEqualTo("[\"살상연희\",null,null,null,\"혼돈 코어\",null]");
+    assertThat(cells.at("/0/count").asLong()).isEqualTo(20);
+    assertThat(cells.at("/0/share").decimalValue()).isEqualByComparingTo("66.67");
+    assertThat(cells.at("/1/cores").toString()).isEqualTo("[\"살상연희\",null,null,null,null,null]");
+    assertThat(cells.at("/1/count").asLong()).isEqualTo(7);
+    // 3명뿐인 조합은 숨긴다. 기타 = 30 − 27 = 3.
+    assertThat(combos.at("/hidden/count").asLong()).isEqualTo(3);
+    assertThat(data.path("definitions").path("arkGridCoreCombos").asText()).contains("등급");
   }
 
   @Test

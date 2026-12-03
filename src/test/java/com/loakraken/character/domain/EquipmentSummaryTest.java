@@ -9,7 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** 공식 응답을 해석한 도메인 형식(기준 캐릭터 10-09 검색 응답과 같은 문구)으로 만든 합성 데이터. 원문은 쓰지 않는다. */
+/** 공식 응답을 해석한 도메인 형식(표본 A 10-09 검색 응답과 같은 문구)으로 만든 합성 데이터. 원문은 쓰지 않는다. */
 class EquipmentSummaryTest {
   @Test
   void 계산_검증_필드를_도메인에서_뽑는다() {
@@ -310,6 +310,30 @@ class EquipmentSummaryTest {
                 AttackType.BACK_ATTACK),
             new Skill(
                 "기본 스킬", null, 1, null, null, null, List.of(), null, List.of(), AttackType.NONE)));
+  }
+
+  @org.junit.jupiter.api.Test
+  void 보주_낙원력은_효과_줄_어디에_있어도_숫자만_읽고_쉼표를_뺀다() {
+    // 실제 응답처럼 특수 효과 문장 끝에 붙어 있는 경우.
+    assertThat(
+            EquipmentSummary.paradisePower(
+                detail(
+                    null,
+                    null,
+                    List.of(
+                        group(
+                            "특수 효과",
+                            "[맥스웰 맥시마] 피해를 줍니다.(재사용 대기시간 20초)시즌2에 달성한 최대 낙원력에 따라 특수 효과 수치가 변동됩니다.시즌2 달성 최대 낙원력 : 18145692")))))
+        .isEqualTo(18145692L);
+    assertThat(
+            EquipmentSummary.paradisePower(
+                detail(null, null, List.of(group("특수 효과", "시즌3 달성 최대 낙원력 : 35,647,915")))))
+        .isEqualTo(35647915L);
+    assertThat(
+            EquipmentSummary.paradisePower(
+                detail(null, null, List.of(group("특수 효과", "최대 낙원력에 따라 변동됩니다.")))))
+        .isNull();
+    assertThat(EquipmentSummary.paradisePower(null)).isNull();
   }
 
   private static Equipment equipment(String type, EquipmentDetail detail) {

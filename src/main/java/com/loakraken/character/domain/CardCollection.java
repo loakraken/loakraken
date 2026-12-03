@@ -109,10 +109,12 @@ public final class CardCollection {
         var matcher = EFFECT_NAME.matcher(item.name().trim());
         if (!matcher.matches()) continue;
         setName = matcher.group(1);
-        int awakening = matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3));
+        var pieces = safeInt(matcher.group(2));
+        var awakening = matcher.group(3) == null ? Integer.valueOf(0) : safeInt(matcher.group(3));
+        // 숫자가 int를 넘으면 그 효과 줄은 읽지 못한 것(#1179).
+        if (pieces == null || awakening == null) continue;
         String description = item.description() == null ? "" : item.description().trim();
-        effects.add(
-            new SetEffect(setName, Integer.parseInt(matcher.group(2)), awakening, description));
+        effects.add(new SetEffect(setName, pieces, awakening, description));
       }
       if (setName == null) continue;
       for (var slot : set.cardSlots()) {
@@ -214,5 +216,15 @@ public final class CardCollection {
     if (left.awakeCount() != right.awakeCount())
       return left.awakeCount() > right.awakeCount() ? left : right;
     return left.observedAt().isAfter(right.observedAt()) ? left : right;
+  }
+
+  /** 공식 글의 정수. int를 넘으면 읽지 못한 값(null, 500이 아님, #1179). */
+  private static Integer safeInt(String digits) {
+    if (digits == null) return null;
+    try {
+      return Integer.valueOf(digits);
+    } catch (NumberFormatException exception) {
+      return null;
+    }
   }
 }

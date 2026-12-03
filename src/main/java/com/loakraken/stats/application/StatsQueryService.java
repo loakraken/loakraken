@@ -72,6 +72,38 @@ public class StatsQueryService {
     this.realEfficiencyRanking = realEfficiencyRanking;
   }
 
+  private com.loakraken.character.application.CombatPowerGuard guard;
+
+  private DailySnapshotPort dailySnapshots;
+
+  /** 일별 스냅숏 읽기(v0.3.20). 없으면(단위 시험) 어제 순위를 주지 않는다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void dailySnapshots(DailySnapshotPort dailySnapshots) {
+    this.dailySnapshots = dailySnapshots;
+  }
+
+  private io.micrometer.core.instrument.MeterRegistry meters;
+
+  /** 지표(캐릭터 순위 기록 결과 수). 없으면(단위 시험) 세지 않는다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void meters(io.micrometer.core.instrument.MeterRegistry meters) {
+    this.meters = meters;
+  }
+
+  /** 2부 대비 막기(계약 2026-11-28). 없으면(단위 시험) 거르지 않는다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void guard(com.loakraken.character.application.CombatPowerGuard guard) {
+    this.guard = guard;
+  }
+
+  /** 스위치는 요청마다 읽는다. 카드 끄기가 켜져 있으면 모두, 막기가 켜져 있으면 판정이 있는 행을 뺀다. */
+  private StatsPort.ShapeFilter shapeFilter() {
+    if (guard == null) return StatsPort.ShapeFilter.NONE;
+    if (guard.killed(com.loakraken.character.application.CombatPowerGuard.Surface.CARD))
+      return StatsPort.ShapeFilter.ALL;
+    return guard.enforced() ? StatsPort.ShapeFilter.FAILED : StatsPort.ShapeFilter.NONE;
+  }
+
   public SummaryResult summary(StatsConditions conditions) {
     return cached(
         "summary:" + key(conditions),
@@ -128,7 +160,8 @@ public class StatsQueryService {
     requireKnownFix(conditions, braceletMin, fix);
     var effectiveBracelet = braceletMin(conditions, braceletMin);
     return cached(
-        "class-builds-v2:"
+        // v3: details에 코어 조합(arkGridCoreCombos)이 더해졌다. 예전 캐시 값에는 없어 새 키로 센다(ruleVersion은 그대로).
+        "class-builds-v3:"
             + (detailMinSample == StatsRules.MIN_SAMPLE ? "" : "dmin=" + detailMinSample + ":")
             + key(conditions)
             + ":"
@@ -223,7 +256,15 @@ public class StatsQueryService {
       SampleStatus status,
       long sampleSize,
       BigDecimal braceletItemLevelMin,
-      List<ClassBuildTopRow> rows) {}
+      List<ClassBuildTopRow> rows)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return rows == null
+          ? List.of()
+          : rows.stream().map(r -> new StatsPort.Named(r.characterName(), r.serverName())).toList();
+    }
+  }
 
   /** rank는 이 응답 안에서 1부터(관측 전투력 내림차순, 같으면 아이템 레벨·이름순). */
   public record ClassBuildTopRow(
@@ -383,44 +424,158 @@ public class StatsQueryService {
   }
 
   public ClassesResult classes(StatsConditions conditions) {
+    // v2: 구성(composition)을 더했다(캐시에 남은 이전 모양을 읽지 않게).
     return cached(
-        "classes:" + key(conditions),
+        "classes:v2:" + key(conditions),
         ClassesResult.class,
         () -> {
           var now = clock.instant();
           var rows = stats.classes(conditions, conditions.since(now));
           long population = rows.stream().mapToLong(StatsPort.ClassRow::count).sum();
           var result = new ArrayList<ClassStat>();
-          for (var row : rows) {
-            var status = SampleStatus.of(row.count());
-            boolean ready = status == SampleStatus.READY;
-            var p = row.combatPowerPercentiles();
-            long known = row.dealers() + row.supports();
-            result.add(
-                new ClassStat(
-                    row.className(),
-                    row.count(),
-                    population == 0 ? null : share(row.count(), population),
-                    row.dealers(),
-                    row.supports(),
-                    row.count() - known,
-                    known > 0 && StatsRules.SUPPORT_CLASSES.contains(row.className())
-                        ? share(row.supports(), known)
-                        : null,
-                    row.itemLevelMean(),
-                    row.gemMeanLevel(),
-                    ready && p.size() == 5
-                        ? new Percentiles(p.get(0), p.get(1), p.get(2), p.get(3), p.get(4))
-                        : null,
-                    status));
-          }
-          return new ClassesResult(meta(conditions, population, now), result);
+          for (var row : rows) result.add(classStat(row, population));
+          return new ClassesResult(meta(conditions, population, now), result, composition(rows));
         });
   }
 
+  /**
+   * 구성 블록(B4): 직업 행을 역할로 나눈다. 서포터 겸용 직업(StatsRules.SUPPORT_CLASSES)이 아닌 직업은 직업만으로 딜러라 모두 dealer, 겸용
+   * 직업은 판정한 역할대로 supportClassDealer·support, 역할을 모르면 unknownRole. 네 값의 합은 표본(모집단)과 같다.
+   */
+  static Composition composition(List<StatsPort.ClassRow> rows) {
+    long dealer = 0;
+    long supportClassDealer = 0;
+    long support = 0;
+    long unknownRole = 0;
+    for (var row : rows) {
+      if (!StatsRules.SUPPORT_CLASSES.contains(row.className())) {
+        dealer += row.count();
+        continue;
+      }
+      supportClassDealer += row.dealers();
+      support += row.supports();
+      unknownRole += row.count() - row.dealers() - row.supports();
+    }
+    return new Composition(dealer, supportClassDealer, support, unknownRole);
+  }
+
+  /**
+   * 직업 각인별 통계(직업 표의 직업 각인 보기). 행 모양은 직업별 통계와 같고(비율은 같은 모집단 대비), 직업 각인을 모르는 캐릭터는 행 대신 직업별 미확인 수로 준다.
+   */
+  public ClassEngravingTableResult classEngravingTable(StatsConditions conditions) {
+    return cached(
+        "class-engraving-table:" + key(conditions),
+        ClassEngravingTableResult.class,
+        () -> {
+          var now = clock.instant();
+          var rows = stats.classEngravingTable(conditions, conditions.since(now));
+          long population = rows.stream().mapToLong(row -> row.stats().count()).sum();
+          var result = new ArrayList<ClassEngravingStat>();
+          var unknown = new java.util.LinkedHashMap<String, Long>();
+          for (var row : rows) {
+            if (row.classEngraving() == null)
+              unknown.merge(row.stats().className(), row.stats().count(), Long::sum);
+            else
+              result.add(
+                  new ClassEngravingStat(row.classEngraving(), classStat(row.stats(), population)));
+          }
+          return new ClassEngravingTableResult(
+              meta(conditions, population, now),
+              result,
+              unknown.entrySet().stream()
+                  .map(entry -> new ClassCount(entry.getKey(), entry.getValue()))
+                  .toList());
+        });
+  }
+
+  private ClassStat classStat(StatsPort.ClassRow row, long population) {
+    var status = SampleStatus.of(row.count());
+    boolean ready = status == SampleStatus.READY;
+    var p = row.combatPowerPercentiles();
+    long known = row.dealers() + row.supports();
+    return new ClassStat(
+        row.className(),
+        row.count(),
+        population == 0 ? null : share(row.count(), population),
+        row.dealers(),
+        row.supports(),
+        row.count() - known,
+        known > 0 && StatsRules.SUPPORT_CLASSES.contains(row.className())
+            ? share(row.supports(), known)
+            : null,
+        row.itemLevelMean(),
+        row.gemMeanLevel(),
+        ready && p.size() == 5
+            ? new Percentiles(p.get(0), p.get(1), p.get(2), p.get(3), p.get(4))
+            : null,
+        status);
+  }
+
+  /**
+   * 보석 레벨 분포(B2): 4티어 보석 평균 레벨을 '5 미만', 5.0~9.5(0.5 단위), 10.0 구간으로 센다. 구간 수의 합은 보석을 관측한
+   * 표본(gemSample)이고 모집단 전체가 아니다(보석을 못 본 캐릭터는 빠짐). 빈 구간도 0으로 준다.
+   */
+  public GemLevelsResult gemLevels(StatsConditions conditions) {
+    return cached(
+        "gem-levels:v1:" + key(conditions),
+        GemLevelsResult.class,
+        () -> {
+          var now = clock.instant();
+          var counts = new java.util.HashMap<Integer, Long>();
+          long population = 0;
+          for (var row : stats.gemLevels(conditions, conditions.since(now))) {
+            population += row.count();
+            counts.merge(row.bucket(), row.count(), Long::sum);
+          }
+          var bins = new ArrayList<GemLevelBin>();
+          long gemSample = 0;
+          bins.add(new GemLevelBin(null, GEM_LEVEL_FLOOR, counts.getOrDefault(0, 0L)));
+          for (int bucket = 10; bucket <= 20; bucket++) {
+            // bucket = 하한 × 2 → 하한 = bucket × 0.5(소수 한 자리).
+            var from = BigDecimal.valueOf(bucket * 5L, 1);
+            var to = bucket == 20 ? null : from.add(GEM_LEVEL_STEP);
+            bins.add(new GemLevelBin(from, to, counts.getOrDefault(bucket, 0L)));
+          }
+          for (var bin : bins) gemSample += bin.count();
+          return new GemLevelsResult(meta(conditions, population, now), gemSample, bins);
+        });
+  }
+
+  /**
+   * 레벨별 전투력(B3): 아이템 레벨 5 단위 구간마다 전투력이 있는 캐릭터 수와 중앙값. 중앙값은 그 구간이 30명 이상일 때만(아니면 null, 화면은 그리지 않음).
+   * 같은 표본이면 요약의 전투력 중앙값과 같은 값이다.
+   */
+  public LevelCombatPowerResult levelCombatPower(StatsConditions conditions) {
+    return cached(
+        "level-combat-power:v1:" + key(conditions),
+        LevelCombatPowerResult.class,
+        () -> {
+          var now = clock.instant();
+          var rows = stats.levelCombatPower(conditions, conditions.since(now));
+          long population = 0;
+          var buckets = new ArrayList<LevelCombatPowerBucket>();
+          for (var row : rows) {
+            population += row.count();
+            if (row.count() == 0) continue;
+            buckets.add(
+                new LevelCombatPowerBucket(
+                    row.from(),
+                    row.from().add(LEVEL_BUCKET),
+                    row.count(),
+                    row.count() >= StatsRules.MIN_SAMPLE ? row.median() : null));
+          }
+          return new LevelCombatPowerResult(meta(conditions, population, now), buckets);
+        });
+  }
+
+  static final BigDecimal LEVEL_BUCKET = BigDecimal.valueOf(5);
+
+  static final BigDecimal GEM_LEVEL_FLOOR = new BigDecimal("5.0");
+  static final BigDecimal GEM_LEVEL_STEP = new BigDecimal("0.5");
+
   public ServersResult servers(StatsConditions conditions) {
     return cached(
-        "servers:" + key(conditions),
+        "servers:v2:" + key(conditions),
         ServersResult.class,
         () -> {
           var now = clock.instant();
@@ -433,6 +588,7 @@ public class StatsQueryService {
                       row -> {
                         var status = SampleStatus.of(row.count());
                         boolean ready = status == SampleStatus.READY;
+                        var p = row.combatPowerPercentiles();
                         return new ServerStat(
                             row.serverName(),
                             row.count(),
@@ -441,7 +597,14 @@ public class StatsQueryService {
                             row.combatPowerMedian(),
                             row.knownCharacters(),
                             row.rosters(),
-                            status);
+                            status,
+                            row.dealers(),
+                            row.supports(),
+                            row.count() - row.dealers() - row.supports(),
+                            row.itemLevelMean(),
+                            ready && p.size() == 5
+                                ? new Percentiles(p.get(0), p.get(1), p.get(2), p.get(3), p.get(4))
+                                : null);
                       })
                   .toList());
         });
@@ -452,7 +615,7 @@ public class StatsQueryService {
     var binWidth = width == null ? defaultWidth(metric) : StatsConditions.strip(width);
     var distribution =
         cached(
-            "distribution:" + metric + ":" + binWidth.toPlainString() + ":" + key(conditions),
+            "distribution:v2:" + metric + ":" + binWidth.toPlainString() + ":" + key(conditions),
             DistributionResult.class,
             () -> {
               var now = clock.instant();
@@ -474,7 +637,12 @@ public class StatsQueryService {
                           .map(bin -> new Bin(bin.from(), bin.from().add(binWidth), bin.count()))
                           .toList();
               return new DistributionResult(
-                  meta(conditions, range.count(), now), metric, binWidth, bins, null);
+                  meta(conditions, range.count(), now),
+                  metric,
+                  binWidth,
+                  bins,
+                  null,
+                  topPercentCutoffs(conditions, since, metric, range.count()));
             });
     if (percentileOf == null) return distribution;
     return new DistributionResult(
@@ -486,18 +654,140 @@ public class StatsQueryService {
             conditions,
             metric,
             StatsConditions.strip(percentileOf),
-            distribution.meta().aggregatedAt()));
+            distribution.meta().aggregatedAt()),
+        distribution.topPercentCutoffs());
   }
 
+  /**
+   * '상위 N%' 기준값(전투력만, 표본 READY일 때만). 기준 순위 K = ⌊N × total / 100⌋, 값 = 내림차순 K번째 — 다음 티어 경계와 같은 규칙이라
+   * 이 값 이상인 캐릭터의 percentileOf.topPercent는 N 이하다. K = 0이면 그 항목은 빠진다.
+   */
+  private List<TopPercentCutoff> topPercentCutoffs(
+      StatsConditions conditions, Instant since, Metric metric, long total) {
+    if (metric != Metric.COMBAT_POWER || SampleStatus.of(total) != SampleStatus.READY) return null;
+    var ranks = new java.util.LinkedHashMap<Integer, Long>();
+    for (int percent : StatsRules.TOP_PERCENT_CUTOFFS) {
+      long k = StatsRules.cutoffRank(percent, total);
+      if (k > 0) ranks.put(percent, k);
+    }
+    var values = new java.util.HashMap<Long, BigDecimal>();
+    for (var row :
+        stats.valuesAtRanks(conditions, since, metric, new java.util.TreeSet<>(ranks.values())))
+      values.put(row.rank(), row.value());
+    var result = new ArrayList<TopPercentCutoff>();
+    ranks.forEach(
+        (percent, k) -> {
+          var value = values.get(k);
+          if (value != null) result.add(new TopPercentCutoff(percent, k, value));
+        });
+    return List.copyOf(result);
+  }
+
+  /** 일별 스냅숏 날짜 목록에 넣는 최대 수(순위 보관 35일과 같음). */
+  static final int MAX_SNAPSHOT_DATES = DailySnapshotService.KEEP_RANK_DAYS;
+
+  /**
+   * latest(마지막 집계) 뒤에 만들어진 일별 스냅숏 날짜(최신순, 두 종류가 지금 처리정지 목록 값으로 있는 날만). 일별 population은 그날 직업 비율
+   * 분모(저장한 칸 합)다. 읽지 못하면 latest만 준다.
+   */
   public SnapshotsResult snapshots() {
     var summary = summary(StatsConditions.defaults());
-    return new SnapshotsResult(
-        List.of(
-            new SnapshotInfo(
-                StatsRules.SNAPSHOT_LATEST,
-                summary.meta().aggregatedAt(),
-                summary.meta().population())));
+    var result = new java.util.ArrayList<SnapshotInfo>();
+    result.add(
+        new SnapshotInfo(
+            StatsRules.SNAPSHOT_LATEST,
+            summary.meta().aggregatedAt(),
+            summary.meta().population()));
+    if (dailySnapshots != null)
+      try {
+        for (var day : dailySnapshots.builtDays(MAX_SNAPSHOT_DATES))
+          result.add(new SnapshotInfo(day.date().toString(), day.builtAt(), day.population()));
+      } catch (DataAccessException exception) {
+        log.warn(
+            "event=daily_snapshot_dates_unavailable exceptionType={}",
+            exception.getClass().getSimpleName());
+      }
+    return new SnapshotsResult(List.copyOf(result));
   }
+
+  public static final int MIN_TREND_DAYS = 7;
+  public static final int MAX_TREND_DAYS = DailySnapshotService.KEEP_SHARE_DAYS;
+
+  /**
+   * 직업 비율 추이(전체 서버만). 오늘(KST)을 넣어 days일 안의, 지금 처리정지 목록 값으로 만든 날짜만 준다(빠진 날은 없음). 1~4명 칸은 null 그대로이고
+   * share도 null이다. share = characters / 그날 population(저장한 칸 합) %.
+   */
+  public ClassShareTrendResult classShareTrend(int days) {
+    if (days < MIN_TREND_DAYS || days > MAX_TREND_DAYS)
+      throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
+    var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
+    return cached(
+        "class-share-trend:" + days + ":" + today,
+        ClassShareTrendResult.class,
+        () -> {
+          if (dailySnapshots == null) return new ClassShareTrendResult(days, List.of());
+          var dates =
+              dailySnapshots.shares(today.minusDays(days - 1)).stream()
+                  .map(
+                      day ->
+                          new ClassShareDay(
+                              day.date(),
+                              day.population(),
+                              day.rows().stream()
+                                  .map(
+                                      row ->
+                                          new ClassShare(
+                                              row.className(),
+                                              row.characters(),
+                                              row.dealers(),
+                                              row.supports(),
+                                              row.characters() == null || day.population() == 0
+                                                  ? null
+                                                  : share(row.characters(), day.population())))
+                                  .toList()))
+                  .toList();
+          return new ClassShareTrendResult(days, dates);
+        });
+  }
+
+  public record ClassShare(
+      String className, Long characters, Long dealers, Long supports, BigDecimal share) {}
+
+  public record ClassShareDay(
+      java.time.LocalDate date, long population, List<ClassShare> classes) {}
+
+  public record ClassShareTrendResult(int days, List<ClassShareDay> dates) {}
+
+  /** 캐릭터 순위 기록의 기간(일, 오늘 포함) = 순위 보관 기간. */
+  public static final int RANK_HISTORY_DAYS = DailySnapshotService.KEEP_RANK_DAYS;
+
+  /**
+   * 캐릭터 순위 기록(v0.3.20, 보안 12-03): 이름·서버가 같은 캐릭터의 일별 스냅숏 순위(오늘 포함 RANK_HISTORY_DAYS일 안, 날짜순). 처리정지
+   * 목록은 요청마다 질의에서 바로 보고, 날짜는 지금 목록 값으로 만든 날만이다. 모르는 캐릭터·처리정지 캐릭터·기록 없는 캐릭터는 모두 같은 빈 목록이다(있는지 없는지를
+   * 드러내지 않음). 캐시하지 않는다(색인 한 번 읽기). 로그에 이름을 남기지 않고 결과(points·empty)만 센다.
+   */
+  public RankHistoryResult characterRankHistory(
+      String characterName, String serverName, Metric metric) {
+    var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
+    var points =
+        dailySnapshots == null
+            ? List.<DailySnapshotPort.RankPoint>of()
+            : guard(
+                () ->
+                    dailySnapshots.rankHistory(
+                        characterName,
+                        serverName,
+                        metric.name(),
+                        today.minusDays(RANK_HISTORY_DAYS - 1)));
+    if (meters != null)
+      meters
+          .counter("loakraken.stats.rank_history", "outcome", points.isEmpty() ? "empty" : "points")
+          .increment();
+    return new RankHistoryResult(metric, RANK_HISTORY_DAYS, List.copyOf(points));
+  }
+
+  public record RankHistoryResult(
+      Metric metric, int days, List<DailySnapshotPort.RankPoint> points) {}
 
   /**
    * 수집품(내실) 랭킹(#295). 조건 중 server·activeDays만 쓴다. 모집단은 원정대(또는 캐릭터 행) 수이고, 30 미만이면
@@ -545,7 +835,8 @@ public class StatsQueryService {
                               row.point(),
                               row.maxPoint(),
                               row.observedAt(),
-                              types.getOrDefault(row.rosterKey(), List.of())))
+                              types.getOrDefault(row.rosterKey(), List.of()),
+                              row.imageUrl()))
                   .toList());
         });
   }
@@ -598,7 +889,8 @@ public class StatsQueryService {
                               row.characterCount(),
                               row.usedCharacters(),
                               row.score().setScale(2, RoundingMode.HALF_UP),
-                              composition.getOrDefault(row.rosterKey(), List.of())))
+                              composition.getOrDefault(row.rosterKey(), List.of()),
+                              row.imageUrl()))
                   .toList());
         });
   }
@@ -781,21 +1073,16 @@ public class StatsQueryService {
   public TitleEquipResult titleEquip(StatsConditions conditions, String title) {
     var full =
         cached(
-            "titles:" + key(conditions),
+            // v2: 관측(기간 무관)·최근 30일 첫 기록 수가 들어간 결과. 옛 결과를 읽지 않게 키를 바꾼다.
+            "titles:v2:" + key(conditions),
             TitleEquipResult.class,
             () -> {
               var now = clock.instant();
-              var result = stats.titleEquip(conditions.server(), conditions.since(now), null);
-              long population = result.population();
-              return new TitleEquipResult(
-                  meta(conditions, population, now),
-                  null,
-                  result.titles().stream()
-                      .map(
-                          row ->
-                              new EquippedTitle(
-                                  row.title(), row.rosters(), percent(row.rosters(), population)))
-                      .toList());
+              return titleResult(
+                  conditions,
+                  now,
+                  titleEquipNow(conditions.server(), conditions.since(now), now),
+                  null);
             });
     if (title == null) return full;
     return new TitleEquipResult(
@@ -803,6 +1090,67 @@ public class StatsQueryService {
         title,
         full.titles().stream().filter(row -> title.equals(row.title())).toList());
   }
+
+  /** 지금 server(null = 전체)의 칭호 장착 확인. since = 관측 기간 시작(일별 스냅숏은 30일 창). */
+  StatsPort.TitleEquip titleEquipNow(String server, Instant since, Instant now) {
+    return stats.titleEquip(
+        server, since, now.minus(java.time.Duration.ofDays(TITLE_RECENT_DAYS)), null);
+  }
+
+  /** 칭호 장착 확인 결과(지금이든 스냅숏이든 같은 모양). title이 있으면 그 칭호만. */
+  TitleEquipResult titleResult(
+      StatsConditions conditions, Instant aggregatedAt, StatsPort.TitleEquip result, String title) {
+    long population = result.population();
+    return new TitleEquipResult(
+        meta(conditions, population, aggregatedAt),
+        title,
+        result.titles().stream()
+            .filter(row -> title == null || title.equals(row.title()))
+            .map(
+                row ->
+                    new EquippedTitle(
+                        row.title(),
+                        row.rosters(),
+                        percent(row.rosters(), population),
+                        row.observedRosters(),
+                        percent(row.observedRosters(), population),
+                        row.newRosters(),
+                        row.observedCharacters()))
+            .toList());
+  }
+
+  /** '최근 많이 기록된 칭호'의 기간(일). activeDays와 무관하다. */
+  static final int TITLE_RECENT_DAYS = 30;
+
+  /**
+   * 휘장 장착 분포. 조건 중 server·activeDays만 쓴다. 캐릭터 단위이고 휘장 정보를 관측한 캐릭터만 모집단이다. 공식 프로필에는 휘장 이름이 없어 아이콘
+   * 주소가 묶음 기준이다. 30 미만이면 COLLECTING이지만 비율은 그대로(참고값).
+   */
+  public EmblemEquipResult emblemEquip(StatsConditions conditions) {
+    return cached(
+        "emblems:" + key(conditions),
+        EmblemEquipResult.class,
+        () -> {
+          var now = clock.instant();
+          var result = stats.emblemEquip(conditions.server(), conditions.since(now));
+          long population = result.population();
+          return new EmblemEquipResult(
+              meta(conditions, population, now),
+              result.withoutEmblem(),
+              result.emblems().stream()
+                  .map(
+                      row ->
+                          new EquippedEmblem(
+                              row.iconUrl(),
+                              row.characters(),
+                              percent(row.characters(), population)))
+                  .toList());
+        });
+  }
+
+  public record EmblemEquipResult(Meta meta, long withoutEmblem, List<EquippedEmblem> emblems) {}
+
+  public record EquippedEmblem(String iconUrl, long characters, BigDecimal percent) {}
 
   /**
    * classEngraving은 직업 각인 목록의 표기(컨트롤러가 검증)다. 주면 마지막 장비 요약의 직업 각인이 그 값인 캐릭터만 순위·모집단에 넣고(#618), 같은
@@ -813,6 +1161,12 @@ public class StatsQueryService {
     int offset = (page - 1) * size;
     if (offset > MAX_RANKING_OFFSET)
       throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
+    // 일별 스냅숏과 비교하는 보기(필터 없음·서버만·직업 하나만)면 어제(KST) 날짜. 캐시 키에 넣어 날이 바뀌면 다시 센다.
+    var column = snapshotColumn(conditions, classEngraving);
+    var previous =
+        column == null || dailySnapshots == null
+            ? null
+            : java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST)).minusDays(1);
     return cached(
         "ranking:"
             + metric
@@ -822,9 +1176,9 @@ public class StatsQueryService {
             + size
             + ":"
             + key(conditions)
-            + (classEngraving == null
-                ? ""
-                : ":ce=" + ClassEngravingCatalog.compact(classEngraving)),
+            + (classEngraving == null ? "" : ":ce=" + ClassEngravingCatalog.compact(classEngraving))
+            + ":prev="
+            + (previous == null ? "-" : previous),
         RankingResult.class,
         () -> {
           var now = clock.instant();
@@ -833,6 +1187,8 @@ public class StatsQueryService {
                   conditions, conditions.since(now), metric, offset, size, classEngraving);
           var meta = meta(conditions, result.total(), now);
           Long unknown = classEngraving == null ? null : unknownOrNull(conditions);
+          // 어제 순위는 이 응답에 든 행(지금 모집단, 처리정지 제외)에만 붙인다(보안 12-02). 같은 읽기 묶음의 마지막 질의로 둔다.
+          var compared = previousRanks(previous, metric, column, result.rows());
           boolean ready = meta.sampleStatus() == SampleStatus.READY;
           return new RankingResult(
               meta,
@@ -855,12 +1211,50 @@ public class StatsQueryService {
                             top == null ? null : Tier.of(top),
                             row.bestCombatPower(),
                             row.arkPassive(),
-                            row.estherWeapon());
+                            row.estherWeapon(),
+                            row.imageUrl(),
+                            conditions.guild() == null ? null : row.guildName(),
+                            compared == null ? null : compared.ranks().get(row.characterId()));
                       })
                   .toList(),
               classEngraving,
-              unknown);
+              unknown,
+              compared == null ? null : compared.date());
         });
+  }
+
+  /**
+   * 일별 스냅숏과 비교하는 보기면 그 보기의 순위 열. 조건이 기본값이고 서버 하나만·직업 하나만 다르면 rank_server·rank_class, 모두 기본값이면
+   * rank_all. 그 밖(역할·직업 여러 개·길드·직업 각인·레벨·전투력 범위·대표만·기간)은 null(비교하지 않음).
+   */
+  static String snapshotColumn(StatsConditions conditions, String classEngraving) {
+    if (classEngraving != null) return null;
+    var defaults = StatsConditions.defaults();
+    if (conditions.equals(defaults)) return "rank_all";
+    if (conditions.server() != null && conditions.equals(defaults.withServer(conditions.server())))
+      return "rank_server";
+    if (conditions.className() != null
+        && conditions.equals(defaults.withClassName(conditions.className()))) return "rank_class";
+    return null;
+  }
+
+  private record Compared(java.time.LocalDate date, java.util.Map<java.util.UUID, Long> ranks) {}
+
+  /** 어제 RANK가 지금 처리정지 목록 값으로 있으면 그 행들의 어제 순위. 없거나 읽지 못하면 null(비교하지 않음, fail-closed). */
+  private Compared previousRanks(
+      java.time.LocalDate previous, Metric metric, String column, List<StatsPort.RankingRow> rows) {
+    if (previous == null || dailySnapshots == null) return null;
+    try {
+      if (!dailySnapshots.rankBuilt(previous)) return null;
+      var ids =
+          rows.stream().map(StatsPort.RankingRow::characterId).filter(id -> id != null).toList();
+      return new Compared(previous, dailySnapshots.ranks(previous, metric.name(), column, ids));
+    } catch (org.springframework.dao.DataAccessException exception) {
+      log.warn(
+          "event=ranking_previous_unavailable exceptionType={}",
+          exception.getClass().getSimpleName());
+      return null;
+    }
   }
 
   /**
@@ -899,7 +1293,9 @@ public class StatsQueryService {
   /** 랭킹의 '직업 각인을 모르는 수'. 세지 못하면(집계 시간 초과 등) 랭킹 전체를 503으로 만들지 않고 null(#618 코덱스 P2). */
   private Long unknownOrNull(StatsConditions conditions) {
     try {
-      return classEngravingCounts(conditions).unknown();
+      // 랭킹 스냅숏 안에서 불리므로 바깥 트랜잭션에서 빼 따로 읽는다 — 실패가 바깥을 rollback-only로 만들어 랭킹이 503이 되지 않게(코드 리뷰
+      // #1199 P2).
+      return snapshot.isolated(() -> classEngravingCounts(conditions).unknown());
     } catch (BusinessException exception) {
       if (exception.errorCode() != StatsErrorCode.STATS_UNAVAILABLE) throw exception;
       return null;
@@ -933,13 +1329,15 @@ public class StatsQueryService {
     int offset = (page - 1) * size;
     if (offset > MAX_RANKING_OFFSET)
       throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
-    var columns = kind.columns(realEfficiencyRanking);
-    // 열(정의)이 키에 들어가야 설정을 바꾼 뒤 옛 정의의 캐시 값을 내지 않는다.
+    var columns = kind.columns(realEfficiencyRanking).with(shapeFilter());
+    // 열(정의)이 키에 들어가야 설정을 바꾼 뒤 옛 정의의 캐시 값을 내지 않는다. 2부 대비 거르기도 키에 넣어 스위치를 켜면 다음 요청부터 적용된다.
     return cached(
         "efficiency-ranking:"
             + kind
             + ":"
             + columns.ruleVersion()
+            + ":"
+            + columns.shapeFilter()
             + ":"
             + page
             + ":"
@@ -974,7 +1372,8 @@ public class StatsQueryService {
                             row.value(),
                             row.observedAt(),
                             top,
-                            top == null ? null : Tier.of(top));
+                            top == null ? null : Tier.of(top),
+                            row.imageUrl());
                       })
                   .toList());
         });
@@ -1136,12 +1535,39 @@ public class StatsQueryService {
         cached("coverage", StatsPort.Coverage.class, stats::coverage));
   }
 
-  private <T> T cached(String key, Class<T> type, Supplier<T> loader) {
+  private <T> T cached(String baseKey, Class<T> type, Supplier<T> loader) {
+    // 처리정지 목록이 바뀌면 집계(수·순서)도 바로 새로 센다: 목록 내용 값을 키에 넣는다(#757).
+    var key = baseKey + ":x" + guard(stats::exclusionRevision);
     var hit = cache.find(key, type);
-    if (hit.isPresent()) return hit.get();
-    var value = guard(loader);
-    cache.save(key, value);
-    return value;
+    // 캐릭터를 나열하는 결과는 캐시 뒤 처리정지 목록에 든 캐릭터가 있으면 다시 센다(집계 SQL이 목록을 뺀다). 목록 추가는 운영자가 DB에 직접
+    // 하므로 지울 시점을 알 수 없어, 캐시를 쓸 때마다 한 번 확인한다.
+    if (hit.isPresent() && !(hit.get() instanceof ListsCharacters rows && stopListed(rows)))
+      return hit.get();
+    // 저장할 열쇠의 목록 값과 집계를 한 스냅숏에서 읽는다(코드 리뷰 보안 #864 P3 후속): 위에서 읽은 값과 집계 사이에 목록이 바뀌면(빼고 다시
+    // 넣기 포함) 새 목록으로 센 값이 옛 목록 열쇠에 10분 남던 창을 닫는다.
+    var fresh =
+        guard(() -> snapshot.read(() -> new Revised<>(stats.exclusionRevision(), loader.get())));
+    cache.save(baseKey + ":x" + fresh.revision(), fresh.value());
+    return fresh.value();
+  }
+
+  private record Revised<T>(String revision, T value) {}
+
+  private StatsSnapshot snapshot = StatsSnapshot.DIRECT;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void snapshot(StatsSnapshot snapshot) {
+    this.snapshot = snapshot;
+  }
+
+  private boolean stopListed(ListsCharacters rows) {
+    var names = rows.listedCharacters();
+    return !names.isEmpty() && !guard(() -> stats.stopListed(names)).isEmpty();
+  }
+
+  /** 캐릭터를 나열하는 결과. 캐시를 쓸 때 처리정지 목록을 다시 확인하는 대상이다. */
+  interface ListsCharacters {
+    List<StatsPort.Named> listedCharacters();
   }
 
   private static <T> T guard(Supplier<T> loader) {
@@ -1225,7 +1651,32 @@ public class StatsQueryService {
       Percentiles combatPower,
       SampleStatus sampleStatus) {}
 
-  public record ClassesResult(Meta meta, List<ClassStat> rows) {}
+  public record ClassesResult(Meta meta, List<ClassStat> rows, Composition composition) {}
+
+  /** from이 null이면 '5 미만', to가 null이면 10.0(마지막). to는 그 값을 넣지 않는다. */
+  public record GemLevelBin(BigDecimal from, BigDecimal to, long count) {}
+
+  /** gemSample = 구간 수의 합(보석을 관측한 캐릭터). meta.population은 모집단 전체. */
+  public record GemLevelsResult(Meta meta, long gemSample, List<GemLevelBin> bins) {}
+
+  /** to는 넣지 않는다. median은 count가 30 이상일 때만. */
+  public record LevelCombatPowerBucket(
+      BigDecimal from, BigDecimal to, long count, BigDecimal median) {}
+
+  /** meta.population은 전투력이 있는 캐릭터 수(구간 수의 합). */
+  public record LevelCombatPowerResult(Meta meta, List<LevelCombatPowerBucket> buckets) {}
+
+  /** 구성 블록(B4). dealer + supportClassDealer + support + unknownRole = 표본. */
+  public record Composition(long dealer, long supportClassDealer, long support, long unknownRole) {}
+
+  /** 직업 각인 한 행: 직업 각인(공식 칭호 원문)과 직업별 통계와 같은 값. */
+  public record ClassEngravingStat(String classEngraving, ClassStat stats) {}
+
+  /** 직업별 직업 각인 미확인 수(장비 요약이 없거나 칭호가 빈 캐릭터). */
+  public record ClassCount(String className, long count) {}
+
+  public record ClassEngravingTableResult(
+      Meta meta, List<ClassEngravingStat> rows, List<ClassCount> unknownByClass) {}
 
   /** 길드 탭 결과. guildName은 저장된 철자. */
   public record GuildDetailResult(
@@ -1233,7 +1684,17 @@ public class StatsQueryService {
       String guildName,
       int activeDays,
       Instant aggregatedAt,
-      GuildDetail.Result detail) {}
+      GuildDetail.Result detail)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return detail == null || detail.members() == null
+          ? List.of()
+          : detail.members().stream()
+              .map(m -> new StatsPort.Named(m.characterName(), serverName))
+              .toList();
+    }
+  }
 
   /** className은 전체 줄이면 null. 30 미만이면 mean·max·percentiles는 null. */
   public record BestCombatPowerStat(
@@ -1264,6 +1725,10 @@ public class StatsQueryService {
       ClassBuilds.Result builds,
       ClassBuilds.Details details) {}
 
+  /**
+   * dealers·supports·unknownRole·itemLevelMean·combatPower는 직업 행(ClassStat)과 같은 계산이다(표본 30 미만이면
+   * combatPower null).
+   */
   public record ServerStat(
       String serverName,
       long count,
@@ -1272,7 +1737,15 @@ public class StatsQueryService {
       BigDecimal combatPowerMedian,
       long knownCharacters,
       long rosters,
-      SampleStatus sampleStatus) {}
+      SampleStatus sampleStatus,
+      long dealers,
+      long supports,
+      long unknownRole,
+      BigDecimal itemLevelMean,
+      Percentiles combatPower) {}
+
+  /** 분포 위 '상위 topPercent%' 기준값: 내림차순 rank번째 값. 이 값 이상이면 percentileOf.topPercent ≤ topPercent다. */
+  public record TopPercentCutoff(int topPercent, long rank, BigDecimal value) {}
 
   public record ServersResult(Meta meta, List<ServerStat> rows) {}
 
@@ -1281,8 +1754,14 @@ public class StatsQueryService {
   public record PercentileOf(
       BigDecimal value, long rank, long total, BigDecimal topPercent, Tier tier) {}
 
+  /** topPercentCutoffs: 전투력 분포만, 표본이 READY일 때만(아니면 null). 기준 순위가 0인 항목은 빠진다. */
   public record DistributionResult(
-      Meta meta, Metric metric, BigDecimal width, List<Bin> bins, PercentileOf percentileOf) {}
+      Meta meta,
+      Metric metric,
+      BigDecimal width,
+      List<Bin> bins,
+      PercentileOf percentileOf,
+      List<TopPercentCutoff> topPercentCutoffs) {}
 
   public record SnapshotInfo(String snapshot, Instant aggregatedAt, long population) {}
 
@@ -1300,11 +1779,24 @@ public class StatsQueryService {
       Tier tier,
       BigDecimal bestCombatPower,
       StatsPort.ArkPassiveSummary arkPassive,
-      StatsPort.EstherWeapon estherWeapon) {}
+      StatsPort.EstherWeapon estherWeapon,
+      String imageUrl,
+      /** 길드 필터를 줬을 때만 그 캐릭터의 길드 이름. 그 밖에는 null(응답에서 빠짐). */
+      String guildName,
+      /** 어제 같은 보기의 순위. 비교하지 않거나 어제 없던 캐릭터면 null(응답에서 빠짐). */
+      Long previousRank) {}
 
   /** 수집품 랭킹 결과(#295). unit은 ROSTER·CHARACTER(응답에서는 문자열). */
   public record CollectibleRankingResult(
-      Meta meta, String unit, int page, int size, List<RankedCollectible> rows) {}
+      Meta meta, String unit, int page, int size, List<RankedCollectible> rows)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return rows == null
+          ? List.of()
+          : rows.stream().map(r -> new StatsPort.Named(r.characterName(), r.serverName())).toList();
+    }
+  }
 
   public record RankedCollectible(
       long rank,
@@ -1317,7 +1809,8 @@ public class StatsQueryService {
       long point,
       long maxPoint,
       Instant observedAt,
-      List<StatsPort.CollectibleType> types) {}
+      List<StatsPort.CollectibleType> types,
+      String imageUrl) {}
 
   /** 원정대 랭킹 결과(#297). basis·aggregate는 응답에서 문자열. */
   public record RosterRankingResult(
@@ -1327,7 +1820,22 @@ public class StatsQueryService {
       int page,
       int size,
       long excludedRosters,
-      List<RankedRoster> rows) {}
+      List<RankedRoster> rows)
+      implements ListsCharacters {
+    /** 대표와 구성(composition) 캐릭터 모두. 구성은 대표 서버의 캐릭터만이라 서버는 행의 서버다. */
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      if (rows == null) return List.of();
+      var names = new ArrayList<StatsPort.Named>();
+      for (var row : rows) {
+        names.add(new StatsPort.Named(row.characterName(), row.serverName()));
+        if (row.composition() != null)
+          for (var member : row.composition())
+            names.add(new StatsPort.Named(member.characterName(), row.serverName()));
+      }
+      return List.copyOf(names);
+    }
+  }
 
   public record RankedRoster(
       long rank,
@@ -1339,9 +1847,13 @@ public class StatsQueryService {
       long characterCount,
       long usedCharacters,
       BigDecimal value,
-      List<StatsPort.RosterMember> composition) {}
+      List<StatsPort.RosterMember> composition,
+      String imageUrl) {}
 
-  /** 캐릭터 기준 수집품 순위 결과(#303). reason이 있으면 rank·값은 null. */
+  /**
+   * 캐릭터 기준 수집품 순위 결과(#303). reason이 있으면 rank·값은 null. 캐시를 쓸 때 그 캐릭터가 처리정지 목록에 들었으면 다시 센다(목록 캐릭터는
+   * 순위가 없다).
+   */
   public record CollectibleStandingResult(
       Meta meta,
       String unit,
@@ -1353,7 +1865,15 @@ public class StatsQueryService {
       BigDecimal progressPercent,
       Long point,
       Long maxPoint,
-      String reason) {}
+      String reason)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return characterName == null
+          ? List.of()
+          : List.of(new StatsPort.Named(characterName, serverName));
+    }
+  }
 
   /** 길드 랭킹 결과(#301). sort는 응답에서 문자열. */
   public record GuildRankingResult(
@@ -1396,7 +1916,14 @@ public class StatsQueryService {
   /** 칭호 장착 확인 비율 결과(#311). title이 null이면 전체 칭호. */
   public record TitleEquipResult(Meta meta, String title, List<EquippedTitle> titles) {}
 
-  public record EquippedTitle(String title, long equippedRosters, BigDecimal equippedPercent) {}
+  public record EquippedTitle(
+      String title,
+      long equippedRosters,
+      BigDecimal equippedPercent,
+      long observedRosters,
+      BigDecimal observedPercent,
+      long newRosters30d,
+      long observedCharacters) {}
 
   /**
    * classEngraving은 요청한 직업 각인(없으면 null), classEngravingUnknown은 필터를 켰을 때 같은 조건에서 직업 각인을 모르는(마지막 장비
@@ -1409,7 +1936,17 @@ public class StatsQueryService {
       int size,
       List<RankedCharacter> rows,
       String classEngraving,
-      Long classEngravingUnknown) {}
+      Long classEngravingUnknown,
+      /** 어제(KST) 일별 스냅숏과 비교했으면 그 날짜. 비교하지 않는 보기·스냅숏이 없으면 null. */
+      java.time.LocalDate previousSnapshotDate)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return rows == null
+          ? List.of()
+          : rows.stream().map(r -> new StatsPort.Named(r.characterName(), r.serverName())).toList();
+    }
+  }
 
   public record TitleCount(String title, long count) {}
 
@@ -1438,7 +1975,8 @@ public class StatsQueryService {
       BigDecimal value,
       java.time.Instant observedAt,
       BigDecimal topPercent,
-      Tier tier) {}
+      Tier tier,
+      String imageUrl) {}
 
   public record EfficiencyRankingResult(
       Meta meta,
@@ -1446,7 +1984,15 @@ public class StatsQueryService {
       String ruleVersion,
       int page,
       int size,
-      List<EfficiencyRankedCharacter> rows) {}
+      List<EfficiencyRankedCharacter> rows)
+      implements ListsCharacters {
+    @Override
+    public List<StatsPort.Named> listedCharacters() {
+      return rows == null
+          ? List.of()
+          : rows.stream().map(r -> new StatsPort.Named(r.characterName(), r.serverName())).toList();
+    }
+  }
 
   public record RankEntry(
       Metric metric,

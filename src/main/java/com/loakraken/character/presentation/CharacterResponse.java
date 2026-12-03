@@ -3,6 +3,7 @@ package com.loakraken.character.presentation;
 import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.domain.CharacterSibling;
 import com.loakraken.common.api.NullableResponse;
+import com.loakraken.common.api.OptionalResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -30,7 +31,9 @@ public record CharacterResponse(
     @Schema(description = "영지 이름") @NullableResponse String townName,
     @NullableResponse Integer townLevel,
     @NullableResponse String guildMemberGrade,
-    @Schema(description = "장착 아바타. 덧입기는 isInner=true. 염색 정보는 공식 응답에서 확인되지 않아 제공하지 않습니다.")
+    @Schema(
+            description =
+                "장착 아바타. isInner=true는 기본(안쪽) 아바타. 덧입기가 있는 칸에서 false는 덧입기 아바타이고, 얼굴·악기·이동 효과처럼 한 겹뿐인 칸은 늘 false(공식 IsInner 그대로). 염색 정보는 공식 응답에서 확인되지 않아 제공하지 않습니다.")
         List<AvatarResponse> avatars,
     @Schema(description = "수집품 종류별 진행도와 항목") List<CollectibleResponse> collectibles,
     CharacterLoadoutResponse loadout,
@@ -40,7 +43,7 @@ public record CharacterResponse(
     CharacterAnalysisResponse analysis,
     @Schema(
             description =
-                "팔찌 효율(전투력 기준): 지금 전투력이 팔찌(효과 줄 전부와 팔찌 도약 포인트)를 뺀 전투력보다 몇 % 높은지(지금 ÷ 뺀 전투력 − 1)와 줄별 값(그 줄만 뺐을 때, 팔찌 도약은 따로 한 줄). 줄별 값은 그 줄만 뺐을 때의 값이라 곱 구조상 줄별 합은 전체 값과 같지 않습니다. 팔찌가 없으면 null")
+                "팔찌 효율(전투력 기준): 지금 전투력이 팔찌(효과 줄 전부와 팔찌 도약 포인트)를 뺀 전투력보다 몇 % 높은지(지금 ÷ 뺀 전투력 − 1)와 줄별 값(그 줄만 뺐을 때, 팔찌 도약은 따로 한 줄). 줄별 값은 그 줄만 뺐을 때의 값이라 곱 구조상 줄별 합은 전체 값과 같지 않습니다. 원문에 팔찌가 없거나 그 팔찌를 읽지 못하면 숫자·줄 없이 UNSUPPORTED이고 reasonCode·reason·real은 팔찌 실 효율의 이유(팔찌가 없으면 UNAVAILABLE)입니다. 계산 결과가 아예 없으면(효율을 계산하지 못함) null")
         @NullableResponse
         BraceletEfficiencyResponse braceletEfficiency,
     @Schema(
@@ -57,10 +60,15 @@ public record CharacterResponse(
             description =
                 "캐시 만료 예정 UTC 시각. 이 시각 이전 요청은 캐시를 반환해 fetchedAt이 바뀌지 않습니다. 캐시 적중에서도 유지되며 실제 만료는 1초 미만 늦을 수 있습니다. 알 수 없으면 null입니다.")
         @NullableResponse
-        Instant refreshAvailableAt) {
+        Instant refreshAvailableAt,
+    @Schema(
+            description =
+                "전투력 시뮬레이터 아바타 등급 편집의 지금 상태: 무기·머리·상의·하의 네 줄. grade는 적용 중인 아바타 툴팁의 주스탯 %에서 읽은 값(LEGENDARY 2%·HERO 1%·RARE 0.5%·NONE 아바타 없음이나 덧입기만·UNKNOWN 읽지 못함, 열린 문자열이라 값이 늘 수 있음)이고 아바타 이름·등급 글자는 보지 않습니다. 한벌 아바타는 상의·하의 모두 그 등급에 onePiece=true. 아바타 등급 편집이 꺼져 있으면 빈 목록. 배포 순서 때문에 계약에서는 선택 필드")
+        @OptionalResponse
+        List<AvatarGradeResponse> avatarGrades) {
   /** 효율·점수 없이(직렬화 테스트용). 점수는 DISABLED 모양. */
   public static CharacterResponse from(CharacterResult result) {
-    return from(result, null, null, null, KrakenScoreResponse.DISABLED_WITHOUT_VERSION);
+    return from(result, null, null, null, KrakenScoreResponse.DISABLED_WITHOUT_VERSION, List.of());
   }
 
   public static CharacterResponse from(
@@ -69,7 +77,8 @@ public record CharacterResponse(
           efficiency,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
       com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore) {
-    return from(result, efficiency, null, arkGrid, KrakenScoreResponse.from(krakenScore));
+    return from(
+        result, efficiency, null, arkGrid, KrakenScoreResponse.from(krakenScore), List.of());
   }
 
   public static CharacterResponse from(
@@ -79,7 +88,30 @@ public record CharacterResponse(
       com.loakraken.character.application.BraceletRealEfficiency braceletReal,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
       com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore) {
-    return from(result, efficiency, braceletReal, arkGrid, KrakenScoreResponse.from(krakenScore));
+    return from(result, efficiency, braceletReal, arkGrid, krakenScore, List.of());
+  }
+
+  /** 검색 응답: 아바타 등급 편집의 지금 상태(avatarGrades)까지. */
+  public static CharacterResponse from(
+      CharacterResult result,
+      com.loakraken.character.application.CombatPowerSimulationService.BraceletEfficiency
+          efficiency,
+      com.loakraken.character.application.BraceletRealEfficiency braceletReal,
+      com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
+      com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore,
+      List<com.loakraken.character.application.CombatPowerSimulationService.AvatarGrade>
+          avatarGrades) {
+    return from(
+        result,
+        efficiency,
+        braceletReal,
+        arkGrid,
+        KrakenScoreResponse.from(krakenScore),
+        avatarGrades.stream()
+            .map(
+                row ->
+                    new AvatarGradeResponse(row.part(), row.grade(), row.overlay(), row.onePiece()))
+            .toList());
   }
 
   private static CharacterResponse from(
@@ -88,7 +120,8 @@ public record CharacterResponse(
           efficiency,
       com.loakraken.character.application.BraceletRealEfficiency braceletReal,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
-      KrakenScoreResponse krakenScore) {
+      KrakenScoreResponse krakenScore,
+      List<AvatarGradeResponse> avatarGrades) {
     var profile = result.details().profile();
     var inner = profile.inner();
     return new CharacterResponse(
@@ -130,7 +163,11 @@ public record CharacterResponse(
                         a.grade(),
                         a.isSet(),
                         a.isInner(),
-                        a.effects()))
+                        a.effects(),
+                        a.tendencies().stream()
+                            .map(t -> new AvatarTendencyResponse(t.type(), t.point()))
+                            .toList(),
+                        a.effectsDisabled()))
             .toList(),
         result.details().loadout().collectibles().stream()
             .map(
@@ -155,7 +192,8 @@ public record CharacterResponse(
         ArkGridEfficiencyResponse.from(arkGrid, result.arkGridReal()),
         krakenScore,
         result.fetchedAt(),
-        result.refreshAvailableAt());
+        result.refreshAvailableAt(),
+        avatarGrades);
   }
 
   @Schema(
@@ -171,7 +209,7 @@ public record CharacterResponse(
       @Schema(
               description =
                   "UNSUPPORTED 이유 코드(화면은 이 코드로 그림). 그 밖에는 null. 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회"
-                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류). 열린"
+                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 무기·아크 패시브·팔 보호구 칸 등 — 를 읽지 못함, reason에 읽지 못한 부분)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). 열린"
                       + " 값이라 단계마다 늘 수 있음 — 모르는 코드는 '-'로 그림",
               example = "INPUT_PENDING")
           @NullableResponse
@@ -203,7 +241,7 @@ public record CharacterResponse(
       return new KrakenScoreResponse(
           value.status().name(),
           value.reason() == null ? null : value.reason().name(),
-          value.reason() == null ? null : value.reason().text(),
+          value.reasonSentence(),
           value.role() == null ? null : value.role().name(),
           value.score(),
           tier == null
@@ -282,7 +320,28 @@ public record CharacterResponse(
       @NullableResponse String grade,
       @NullableResponse Boolean isSet,
       @NullableResponse Boolean isInner,
-      @Schema(description = "아바타 기본 효과 줄(예: 민첩 +2.00%)") List<String> effects) {}
+      @Schema(description = "아바타 기본 효과 줄(예: 민첩 +2.00%)") List<String> effects,
+      @Schema(
+              description =
+                  "이 아바타가 주는 성향 점수(공식 툴팁 순서). 성향 줄이 없는 아바타(이동 효과 등)는 빈 목록. 캐릭터 성향 합계는 tendencies")
+          List<AvatarTendencyResponse> tendencies,
+      @Schema(
+              description =
+                  "덧입기 칸에 입어 효과가 적용되지 않는 아바타면 true(공식 툴팁의 '아래 능력들이 적용되지 않는 상태입니다.(덧입기 슬롯에 착용 중)' 줄). 줄이 없으면 false, 툴팁을 읽지 못했으면 null. 배포 순서 때문에 계약에서는 아직 선택 필드")
+          @NullableResponse
+          @OptionalResponse
+          Boolean overlay) {}
+
+  @Schema(description = "아바타 부위 한 칸의 지금 등급(시뮬레이터 아바타 등급 편집용, % 값은 주지 않음)")
+  public record AvatarGradeResponse(
+      @Schema(description = "WEAPON·HEAD·TOP·BOTTOM", example = "TOP") String part,
+      @Schema(description = "LEGENDARY·HERO·RARE·NONE·UNKNOWN(열린 문자열)", example = "LEGENDARY")
+          String grade,
+      @Schema(description = "이 부위에 덧입기 아바타(효과 없음)만 있어 0%면 true(grade NONE)") boolean overlay,
+      @Schema(description = "한벌 아바타가 상의·하의를 함께 채우면 true(두 줄 모두)") boolean onePiece) {}
+
+  public record AvatarTendencyResponse(
+      @Schema(example = "지성") String type, @Schema(example = "5") Integer point) {}
 
   public record CollectibleResponse(
       @NullableResponse String type,
@@ -310,7 +369,14 @@ public record CharacterResponse(
       String serverName,
       String className,
       @NullableResponse Integer characterLevel,
-      BigDecimal itemLevel) {
+      BigDecimal itemLevel,
+      @Schema(
+              description =
+                  "관측한 역할: DEALER·SUPPORT(전투력 계산·크라켄 점수와 같은 판정을 그 캐릭터를 관측할 때 저장한 값). 관측한 적 없거나 판정하지 못했으면 null. 원정대 조회와 캐릭터 검색 응답의 siblings 모두 응답 때 붙인다(공식 호출 없음, 캐시하지 않아 새 관측이 다음 조회에 보임)",
+              allowableValues = {"DEALER", "SUPPORT"},
+              example = "DEALER")
+          @NullableResponse
+          String position) {
     static List<SiblingResponse> from(List<CharacterSibling> siblings) {
       return siblings.stream()
           .map(
@@ -320,7 +386,8 @@ public record CharacterResponse(
                       sibling.serverName(),
                       sibling.className(),
                       sibling.characterLevel(),
-                      sibling.itemLevel()))
+                      sibling.itemLevel(),
+                      sibling.position()))
           .toList();
     }
   }
@@ -330,7 +397,10 @@ public record CharacterResponse(
           @NullableResponse
           BigDecimal percent,
       @Schema(description = "OK 또는 UNSUPPORTED(문자열)", example = "OK") String status,
-      @Schema(description = "UNSUPPORTED 이유 코드(시뮬레이터·스펙업과 같은 코드). OK면 null") @NullableResponse
+      @Schema(
+              description =
+                  "UNSUPPORTED 이유 코드(시뮬레이터·스펙업과 같은 코드). 원문에 팔찌가 없거나 읽지 못해 이 쪽을 계산할 수 없으면 real.reasonCode와 같은 값(팔찌가 없으면 UNAVAILABLE). 열린 값. OK면 null")
+          @NullableResponse
           String reasonCode,
       @Schema(description = "근거 문장 또는 계산하지 않은 이유") String reason,
       @Schema(description = "팔찌 효과 줄마다 그 줄만 뺐을 때의 효율(공식 순서), 팔찌 도약 포인트가 있으면 마지막에 '팔찌 도약 +N' 한 줄")
@@ -348,7 +418,24 @@ public record CharacterResponse(
     static BraceletEfficiencyResponse from(
         com.loakraken.character.application.CombatPowerSimulationService.BraceletEfficiency value,
         com.loakraken.character.application.BraceletRealEfficiency real) {
-      if (value == null) return null;
+      // 전투력 기여 쪽이 없을 때(원문에 팔찌가 없거나 그 팔찌를 읽지 못함): 실 효율이 계산하지 않은 이유를 갖고 있으면 칸을 비우지 않고 그 이유로 낸다(PM
+      // 총괄 12-02, 계산 검증 web #2251). 예전에는 칸이 null이라 실 효율의 '팔찌 없음'(UNAVAILABLE)이 응답에 닿지 않았다. 숫자·줄은
+      // 없다.
+      // 실 효율이 OK인데 전투력 기여 쪽만 없는 경우는 예전대로 null이다(둘 다 같은 팔찌 항목을 읽어 실제로는 나오지 않음).
+      if (value == null) {
+        if (real == null
+            || real.status()
+                == com.loakraken.character.application.BraceletRealEfficiency.Status.OK)
+          return null;
+        return new BraceletEfficiencyResponse(
+            null,
+            "UNSUPPORTED",
+            real.reasonCode(),
+            real.reason(),
+            List.of(),
+            com.loakraken.character.application.CombatPowerSimulationService.RULE_VERSION,
+            BraceletRealResponse.from(real));
+      }
       return new BraceletEfficiencyResponse(
           value.percent(),
           value.status().name(),
@@ -383,8 +470,8 @@ public record CharacterResponse(
       @Schema(
               description =
                   "UNSUPPORTED 이유 코드(열린 값, 모르는 코드는 '준비 중'으로 그림). 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회 결과 —"
-                      + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·UNAVAILABLE(팔찌 옵션·무기·아크 패시브가 없거나 계산"
-                      + " 못 함). OK면 null",
+                      + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(무기·아크 패시브·팔찌 등 정보를 읽지 못함 — 팔찌가 없는 것이 아님)·UNAVAILABLE(원문에 팔찌가 없거나 계산"
+                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). OK면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String reasonCode,
@@ -411,7 +498,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.BraceletRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).", null);
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).", null);
       return new BraceletRealResponse(
           real.status().name(),
           real.reasonCode(),
@@ -491,7 +578,7 @@ public record CharacterResponse(
               description =
                   "UNSUPPORTED 이유 코드(열린 값, 모르는 코드는 '준비 중'으로 그림). 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회 결과 —"
                       + " 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·UNAVAILABLE(아크 그리드·무기·아크 패시브가 없거나 계산"
-                      + " 못 함). OK면 null",
+                      + " 못 함)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 캐릭터 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만). OK면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String reasonCode,
@@ -516,7 +603,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.ArkGridRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).");
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).");
       return new ArkGridRealResponse(
           real.status().name(),
           real.reasonCode(),

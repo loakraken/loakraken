@@ -8,6 +8,7 @@ import com.loakraken.character.domain.CharacterLoadout;
 import com.loakraken.character.domain.CombatPowerGemModel;
 import com.loakraken.character.domain.CombatPowerPolishValues;
 import com.loakraken.character.domain.CombatPowerReasons;
+import com.loakraken.character.domain.CombatPowerRefineModel;
 import com.loakraken.common.api.BusinessException;
 import com.loakraken.market.application.MarketAuctionService;
 import com.loakraken.market.application.RefiningMaterialPriceService;
@@ -37,7 +38,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SpecUpService {
-  public static final String RULE_VERSION = "spec-up-v1";
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(SpecUpService.class);
+  public static final String RULE_VERSION = "spec-up-v3";
   static final Pattern GEM = Pattern.compile("(\\d+)레벨 (\\S+)의 보석");
   static final Set<String> WEAPON_ARMOR = Set.of("무기", "투구", "상의", "하의", "장갑", "어깨");
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -51,7 +54,16 @@ public class SpecUpService {
   private final SpecUpKrakenScore kraken;
   private final CombatPowerPolishValues polishValues;
   private final com.loakraken.refining.domain.OptimalStageCache optimalCache;
+  private final com.loakraken.refining.domain.VambraceRules vambrace;
+  private final com.loakraken.refining.domain.AdvancedRefineRules advancedRules;
+  private final boolean polishPriceFill;
   private final boolean enabled;
+
+  /**
+   * 팔 보호구(완갑) 재련 줄을 낼지(spec-up.arm-guard.enabled, 기본 켬). 끄면 목록·줄 상세 모두 완갑 줄이 없다(되돌리기 없이 숨기는 스위치,
+   * PM-프론트 10-25). 요청마다 설정을 읽어, 이미 채워진 캐시(캐릭터·시세·목표 경로·회차별 최적)가 있어도 꺼진 뒤 첫 요청부터 빠진다.
+   */
+  private final org.springframework.core.env.Environment environment;
 
   /** 빈 칸 후보 레벨: 기본 공격력 %가 확인된 6~10레벨만(1~5레벨은 계수표에 근거가 없어 계산하지 않는다). */
   static final int EMPTY_SLOT_MIN_LEVEL = 6;
@@ -66,7 +78,13 @@ public class SpecUpService {
       SpecUpKrakenScore kraken,
       CombatPowerPolishValues polishValues,
       com.loakraken.refining.domain.OptimalStageCache optimalCache,
-      @Value("${spec-up.enabled:false}") boolean enabled) {
+      com.loakraken.refining.domain.VambraceRules vambrace,
+      com.loakraken.refining.domain.AdvancedRefineRules advancedRules,
+      @Value("${spec-up.enabled:false}") boolean enabled,
+      // 연마 시세 칸을 요청에서 채우는가(PM 총괄 10-25: 기본 꺼짐 — 꺼져 있으면 캐시된 칸만 쓰고 없으면 비용 미확정).
+      @Value("${spec-up.polish-price-fill.enabled:false}") boolean polishPriceFill,
+      org.springframework.core.env.Environment environment,
+      io.micrometer.core.instrument.MeterRegistry meters) {
     this.simulator = simulator;
     this.auctions = auctions;
     this.books = books;
@@ -76,7 +94,357 @@ public class SpecUpService {
     this.kraken = kraken;
     this.polishValues = polishValues;
     this.optimalCache = optimalCache;
+    this.vambrace = vambrace;
+    this.advancedRules = advancedRules;
+    this.polishPriceFill = polishPriceFill;
     this.enabled = enabled;
+    this.environment = environment;
+    this.meters = meters;
+    // 모르는 값은 시작 때 경고 한 줄만(시작을 막지 않음). 값은 요청마다 읽는다(다른 스위치와 같음).
+    var atStart = removedKinds();
+    if (!atStart.ignored().isEmpty())
+      log.warn(
+          "event=spec_up_removed_kinds_ignored values={} removable={}",
+          atStart.ignored(),
+          new java.util.TreeSet<>(SpecUpRemovedKinds.REMOVABLE));
+  }
+
+  /** 마지막으로 읽은 원문과 그 해석(같은 원문이면 다시 해석하지 않음). */
+  private volatile SpecUpRemovedKinds.Parsed removedKindsParsed;
+
+  /** 없어지는 시스템의 단계 종류(spec-up.removed-kinds, 기본 빈 값). 요청마다 읽는다. 비면 목록·추천 순서·목표 경로·캐시 키 모두 지금과 같다. */
+  SpecUpRemovedKinds removedKinds() {
+    var raw = environment.getProperty("spec-up.removed-kinds", "");
+    var last = removedKindsParsed;
+    if (last != null && last.raw().equals(raw)) return last.kinds();
+    var parsed = new SpecUpRemovedKinds.Parsed(raw, SpecUpRemovedKinds.parse(raw));
+    removedKindsParsed = parsed;
+    return parsed.kinds();
+  }
+
+  /**
+   * 점수 입력 줄 전투력 실패 수(loakraken.spec_up.row_cp_failed{kind, error}). 스위치를 켠 뒤 줄이 조용히 점수만으로 떨어지는지 보는
+   * 값이다. kind는 POLISH·ABILITY_STONE(목록 줄)·POLISH_STEP(추천 순서 연마 단계가 빠짐), error는 예외 클래스 이름,
+   * line_mismatch(점수 입력 줄과 툴팁 줄이 다름), level_mismatch(카르마 레벨이 다름) 또는 unmappable이라 값이 몇 개뿐이다.
+   */
+  private final io.micrometer.core.instrument.MeterRegistry meters;
+
+  boolean armGuardEnabled() {
+    return environment.getProperty("spec-up.arm-guard.enabled", Boolean.class, true);
+  }
+
+  /** 보석 계수표(목록 후보의 기본 공격력 %와 같은 표, 추천 순서 단계 상세가 쓴다). */
+  CombatPowerGemModel.Coefficients gemCoefficients() {
+    return gemCoefficients;
+  }
+
+  /**
+   * 상급 재련 기대 비용(#1081, spec-up.advanced-refine-cost.enabled, 기본 끔, 요청마다 읽음). 꺼져 있으면 상급 재련 줄·단계의 비용은
+   * #1081 전과 같이 REFINE_COST_UNCONFIRMED이고 기대 비용 계산(풀이)을 하지 않는다. 계산 검증 판정과 요청 시간 측정 뒤 켠다(코덱스 #1081
+   * P2: 연결 단계 상태, 후보마다 새 풀이).
+   */
+  boolean advancedRefineCostEnabled() {
+    return environment.getProperty("spec-up.advanced-refine-cost.enabled", Boolean.class, false);
+  }
+
+  /**
+   * 연마 교체 줄의 Δ전투력(spec-up.polish-cp.enabled, 기본 끔). 켜면 딜러 연마 교체 줄(연마 수치표 1680 고대 장신구)에 Δ크라켄 점수와 같은
+   * 목표 장신구로 Δ전투력을 낸다(점수 옵션만 아는 매물, 나머지 줄은 전투력 몫 0). 꺼져 있으면 지금처럼 점수만 낸다. 요청마다 읽는다.
+   */
+  boolean polishCpEnabled() {
+    return environment.getProperty("spec-up.polish-cp.enabled", Boolean.class, false);
+  }
+
+  /**
+   * 어빌리티 스톤 줄의 Δ전투력(spec-up.stone-cp.enabled, 기본 끔). 켜면 스톤 줄에 추천 순서(목표 경로)와 같은 변경(STONE_ENGRAVING
+   * 둘, 목표 레벨)으로 Δ전투력을 낸다. 꺼져 있으면 지금처럼 점수만 낸다. 요청마다 읽는다.
+   */
+  boolean stoneCpEnabled() {
+    return environment.getProperty("spec-up.stone-cp.enabled", Boolean.class, false);
+  }
+
+  /**
+   * 깨달음 카르마 줄의 Δ전투력(spec-up.karma-cp.enabled, 기본 끔, PM 총괄 11-15 (f)). 켜면 딜러 카르마 줄에 레벨마다 무기 공격력
+   * +0.1%(W 항)로 전투력을 낸다. 서포터는 비교 기준과 식이 달라 점수만.
+   */
+  boolean karmaCpEnabled() {
+    return environment.getProperty("spec-up.karma-cp.enabled", Boolean.class, false);
+  }
+
+  /**
+   * 추천 순서·목표 경로의 연마 단계(spec-up.polish-path.enabled, 기본 끔, 목록 연마 전투력 스위치와 따로). 켜면 딜러 연마 교체 줄을 같은
+   * 목표·id·비용으로 단계 후보에 넣는다. 요청마다 읽는다.
+   */
+  boolean polishPathEnabled() {
+    return environment.getProperty("spec-up.polish-path.enabled", Boolean.class, false);
+  }
+
+  /**
+   * 추천 순서 sort=KRAKEN(spec-up.support-order.enabled, 기본 끔): 단계마다 크라켄 점수(서포터는 서포터 점수식)로 고른다. 요청마다
+   * 읽는다. 끄면 KRAKEN 요청은 EFFICIENCY로 되돌리고 그 이유를 준다.
+   */
+  boolean supportOrderEnabled() {
+    return environment.getProperty("spec-up.support-order.enabled", Boolean.class, false);
+  }
+
+  /** 목록 스톤 줄과 같은 배치(점수가 오르는 목표 조합마다 하나). 점수 입력을 읽을 수 없으면 null(추천 순서는 앞 배치만). */
+  java.util.List<Map<String, Integer>> stoneOrientations(CharacterResult snapshot) {
+    // 비교 기준은 점수 표시와 상관없이 늘 점수로 배치를 고른다(PM 총괄 11-15): 표시 스위치가 꺼져도 안에서 점수를 잰다.
+    return SpecUpScoreCandidates.stoneOrientations(kraken, kraken.internalContext(snapshot));
+  }
+
+  /**
+   * 추천 순서·목표 경로 카르마 단계의 시작 레벨(spec-up.karma-cp.enabled): 툴팁(아크 패시브 설명) 레벨, 점수 입력이 있으면 그 레벨과 같을 때만(두
+   * 원문 파서가 갈라지면 단계를 내지 않음). 스위치가 꺼졌거나 읽지 못하면 null.
+   */
+  Integer karmaPathLevel(CharacterResult snapshot) {
+    if (!karmaCpEnabled()) return null;
+    var loadout = snapshot.details().loadout();
+    // 깨달음 포인트 줄이 없으면 관측한 레벨이 아니라 단계를 내지 않는다(코드 리뷰 #1004 재실행 P2).
+    var level = CombatPowerRefineModel.observedKarmaLevel(loadout);
+    if (level == null) return null;
+    var context = kraken.internalContext(snapshot);
+    if (context != null && context.input() != null) {
+      var input = context.input().path("arkPassive").path("enlightenment").path("karmalevel");
+      if (input.isNumber() && input.asInt() != level) return null;
+    }
+    return level;
+  }
+
+  /** 크라켄 점수 문맥(목록과 같음). */
+  SpecUpKrakenScore.Context krakenContext(CharacterResult snapshot) {
+    return kraken.context(snapshot);
+  }
+
+  /** 추천 순서 KRAKEN의 점수: 처음 입력에 칸마다 마지막 단계 변경을 적용한 점수(SpecUpKrakenScore.chainedScore). */
+  Double chainedKrakenScore(
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, SpecUpKrakenScore.Edit> edits) {
+    return kraken.chainedScore(context, loadout, slots, edits);
+  }
+
+  /** chainedKrakenScore와 같고, 빈 보석 칸 채우기에 점수가 가정한 스킬도 준다. */
+  SpecUpKrakenScore.Scored chainedKrakenScored(
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, SpecUpKrakenScore.Edit> edits,
+      Map<String, List<SpecUpKrakenScore.Fill>> fillMemo) {
+    return kraken.chainedScored(context, loadout, slots, edits, fillMemo);
+  }
+
+  /**
+   * 추천 순서 KRAKEN에서 빼는 보석 칸: 작열(쿨) 칸(목록 KRAKEN 기본과 같이, PM 총괄 11-15 (d) C). 빈 칸은 점수가 넣을 스킬을 골라 셈하므로
+   * 빼지 않는다(계산 검증 범위 기록 12-01, 점수를 낼 수 없으면 그 단계만 빠짐).
+   */
+  static java.util.Set<String> krakenExcludedGemSlots(CharacterLoadout loadout) {
+    return cooldownGemSlots(loadout);
+  }
+
+  static java.util.Set<String> cooldownGemSlots(CharacterLoadout loadout) {
+    var result = new java.util.HashSet<String>();
+    if (loadout.gems() == null) return result;
+    var effects = gemEffects(loadout);
+    for (var gem : loadout.gems().items()) {
+      if (gem == null || gem.slot() == null || gem.name() == null) continue;
+      var matcher = GEM.matcher(gem.name());
+      String kind = matcher.find() ? matcher.group(2) : null;
+      if ("COOLDOWN".equals(gemType(kind, effects.get(gem.slot()))))
+        result.add("GEM_LEVEL:" + gem.slot());
+    }
+    return result;
+  }
+
+  /**
+   * 추천 순서·목표 경로의 연마 단계 후보 하나. slot은 장신구 칸(POLISH:장비 순번, 같은 칸은 뒤 단계가 앞 매물을 바꿈), changes는 처음 장신구와 다른
+   * 줄의 공개 시뮬레이터 변경(줄마다 POLISH, 빠진 줄은 option NONE), full은 같은 줄까지 줄마다 하나(같은 장신구의 앞 단계가 바꾼 줄을 되돌릴 때
+   * 씀).
+   */
+  record PolishStep(
+      String slot,
+      String id,
+      String target,
+      String from,
+      String to,
+      String icon,
+      String grade,
+      SpecUpCost cost,
+      List<Change> changes,
+      List<Change> full,
+      boolean afterTop,
+      SpecUpKrakenScore.Edit kraken) {
+    /** kraken = 이 매물의 점수 입력 편집(추천 순서 sort=KRAKEN의 점수, 없으면 null). */
+    PolishStep(
+        String slot,
+        String id,
+        String target,
+        String from,
+        String to,
+        String icon,
+        String grade,
+        SpecUpCost cost,
+        List<Change> changes,
+        List<Change> full,
+        boolean afterTop) {
+      this(slot, id, target, from, to, icon, grade, cost, changes, full, afterTop, null);
+    }
+
+    PolishStep(
+        String slot,
+        String id,
+        String target,
+        String from,
+        String to,
+        String icon,
+        String grade,
+        SpecUpCost cost,
+        List<Change> changes,
+        List<Change> full) {
+      this(slot, id, target, from, to, icon, grade, cost, changes, full, false);
+    }
+
+    /** 줄 번호 line의 목표 변경(full: 지금과 같은 줄까지 줄마다 하나). 없으면 null. */
+    Change lineChange(int line) {
+      for (var change : full) if (change.line() != null && change.line() == line) return change;
+      return null;
+    }
+  }
+
+  /** 연마 단계를 보는 점수 문맥: 스위치 켬 + 딜러 + 크라켄 점수 입력. 아니면 null. */
+  private SpecUpKrakenScore.Context polishContext(CharacterResult snapshot) {
+    if (!polishPathEnabled() || CombatPowerSimulationService.roleReason(snapshot) != null)
+      return null;
+    var context = kraken.context(snapshot);
+    return context.available() && !context.support() ? context : null;
+  }
+
+  /**
+   * 이 답(추천 순서·목표 경로)이 연마 단계를 후보로 보는지(프론트 11-21, 응답 polishStepsConsidered). polishSteps와 같은 조건이라 고른
+   * 연마 단계가 없어도 true일 수 있다.
+   */
+  boolean polishPathApplies(CharacterResult snapshot) {
+    return polishContext(snapshot) != null;
+  }
+
+  /**
+   * 이 답이 깨달음 카르마 단계를 후보로 보는지(응답 karmaStepsConsidered): 스위치 켬 + (딜러 또는 KRAKEN 순서). 서포터는 점수로 고르는
+   * KRAKEN 순서에서만 카르마 단계를 고르고, 전투력으로 고르는 순서·목표 경로에서는 시뮬레이터가 서포터 전투력을 내지 않는다.
+   */
+  boolean karmaPathApplies(CharacterResult snapshot, boolean krakenOrder) {
+    return karmaCpEnabled()
+        && (krakenOrder || CombatPowerSimulationService.roleReason(snapshot) == null);
+  }
+
+  /**
+   * 연마 단계 후보(스위치가 꺼졌거나, 딜러가 아니거나, 크라켄 점수 입력이 없으면 빈 목록). 비용은 목록과 같은 식이고 캐시된 연마 시세 칸만 쓴다(경로는 시세 칸을
+   * 채우지 않음). 변경을 만들 수 없는 줄(점수 입력·툴팁이 다름, 수치표에 없음)은 뺀다.
+   */
+  List<PolishStep> polishSteps(CharacterResult snapshot) {
+    // 연마 종류를 뺐으면(spec-up.removed-kinds) 경로 연마 단계도 없다.
+    if (removedKinds().removes(Kind.POLISH.name())) return List.of();
+    var context = polishContext(snapshot);
+    if (context == null) return List.of();
+    var loadout = snapshot.details().loadout();
+    var rows = SpecUpScoreCandidates.polish(context.input(), loadout, polishValues);
+    if (rows == null) return List.of();
+    // 경로가 장신구를 상·상으로 바꾼 뒤에만 쓰는 셋째 줄 고정값 후보(afterTop).
+    var afterTop = SpecUpScoreCandidates.polishAfterTop(context.input(), loadout, polishValues);
+    var topIds = new java.util.HashSet<String>();
+    if (afterTop != null) {
+      rows = new ArrayList<>(rows);
+      for (var row : afterTop) {
+        topIds.add(row.id());
+        rows.add(row);
+      }
+    }
+    var fill = new MarketAuctionService.PolishFill(false);
+    var pricesAt = new Instant[1];
+    var steps = new ArrayList<PolishStep>();
+    for (var row : rows) {
+      if (!(row.kraken() instanceof SpecUpKrakenScore.Polish polish) || polish.index() == null)
+        continue;
+      List<Change> changes;
+      List<Change> full;
+      try {
+        changes =
+            simulator.polishSwapChanges(snapshot, polish.index(), polish.current(), polish.lines());
+        full =
+            simulator.polishSwapChanges(
+                snapshot, polish.index(), polish.current(), polish.lines(), true);
+      } catch (RuntimeException exception) {
+        var error = exception.getClass().getSimpleName();
+        log.warn("event=spec_up_polish_step_skipped id={} error={}", row.id(), error);
+        meters
+            .counter("loakraken.spec_up.row_cp_failed", "kind", "POLISH_STEP", "error", error)
+            .increment();
+        continue;
+      }
+      if (changes == null || full == null) {
+        // 점수 입력 줄과 툴팁 줄이 다르거나 목표 줄이 수치표에 없음: 단계에서 빠지는 것을 셈한다(스위치를 켠 뒤 조용히 빠지는지).
+        meters
+            .counter(
+                "loakraken.spec_up.row_cp_failed", "kind", "POLISH_STEP", "error", "unmappable")
+            .increment();
+        continue;
+      }
+      if (changes.isEmpty()) continue;
+      steps.add(
+          new PolishStep(
+              "POLISH:" + polish.index(),
+              row.id(),
+              row.target(),
+              row.from(),
+              row.to(),
+              row.icon(),
+              row.grade(),
+              polishCost(loadout, context, row, fill, pricesAt, topIds.contains(row.id())),
+              changes,
+              full,
+              topIds.contains(row.id()),
+              polish));
+    }
+    return List.copyOf(steps);
+  }
+
+  /**
+   * 스톤 줄의 시뮬레이터 변경(각인마다 STONE_ENGRAVING, 목표 레벨). 장착한 스톤의 각인 줄에 없는 이름이 있으면 null(시뮬레이터는 없는 각인을 오류로
+   * 돌려주므로 그 줄은 점수만 남긴다).
+   */
+  static List<Change> stoneChanges(CharacterLoadout loadout, Map<String, Integer> levels) {
+    var names = new java.util.HashSet<String>();
+    for (var item : loadout.equipment())
+      if (item != null && item.detail() != null)
+        for (var line : item.detail().stoneEngravings())
+          if (line != null && line.name() != null) names.add(line.name());
+    var changes = new ArrayList<Change>();
+    for (var entry : levels.entrySet()) {
+      if (!names.contains(entry.getKey())) return null;
+      // 추천 순서의 스톤 단계와 같은 변경(코드 리뷰 #947 P3).
+      changes.add(SpecUpGoalService.stoneChange(entry.getKey(), entry.getValue()));
+    }
+    return changes.isEmpty() ? null : changes;
+  }
+
+  /** 완갑 target 단계의 등급(목록 줄과 같은 규칙). 정할 수 없으면 null. */
+  String armGuardGrade(String current, int target) {
+    return kraken.armGuardGrade(current, target);
+  }
+
+  /**
+   * 완갑 refine → refine + 1 한 단계 비용(추천 순서·목표 경로). 목록 줄과 같은 풀이(회차별 최적 숨결)이고, 단계마다 장인의 기운이 0에서 시작하므로
+   * 단계 비용을 더하면 목록의 누적 풀이와 같은 계획이다. 시세를 쓰면 pricesAt을 가장 오래된 관측 시각으로 맞춘다.
+   */
+  SpecUpCost armGuardStepCost(
+      int refine,
+      java.util.Optional<RefiningMaterialPriceService.Prices> prices,
+      Instant[] pricesAt) {
+    var breakdown = armGuardBreakdown(refine, refine + 1, prices);
+    if ("OK".equals(breakdown.cost().status())
+        && (pricesAt[0] == null || breakdown.prices().observedAt().isBefore(pricesAt[0])))
+      pricesAt[0] = breakdown.prices().observedAt();
+    return breakdown.cost();
   }
 
   /** KRAKEN: Δ크라켄 점수 ÷ 비용(비교 기준 B 스펙업 추천과 같은 순서). 점수를 낼 수 없으면 EFFICIENCY로 되돌린다. */
@@ -111,7 +479,98 @@ public class SpecUpService {
       BigDecimal baseAttackPctTo,
       BigDecimal deltaKrakenScore,
       BigDecimal krakenScorePer100kGold,
-      String gemType) {
+      String gemType,
+      /**
+       * KRAKEN 정렬 키: 반올림 전 10만 골드당(raw ÷ 비용 × 10만). 비교 기준 B 원본도 반올림 전 값으로 정렬하고 표시만 둘째 자리다(계산 검증
+       * 11-01). 응답에는 내지 않는다(화면 값은 krakenScorePer100kGold).
+       */
+      Double krakenRank,
+      /** 점수를 낼 수 있는 캐릭터인데 이 줄의 Δ크라켄 점수를 매기지 않은 이유(코드·문장, PM 총괄 11-21). 그 밖에는 null. */
+      String krakenScoreReasonCode,
+      String krakenScoreReason,
+      /** 코어 젬 교체 줄만: 이 줄의 비용·Δ가 가정한 교체(PM 총괄 12-01 계획 (a)). 그 밖에는 null. */
+      CoreGemSwap coreGemSwap) {
+    /** 빈 보석 칸 줄: 새 보석을 넣을 스킬이 정해지지 않아 점수 모델이 Δ를 내지 않는다(전투력은 칸과 상관없는 기본 공격력이라 낸다). */
+    static final String EMPTY_GEM_SLOT = "KRAKEN_SCORE_EMPTY_GEM_SLOT";
+
+    static final String EMPTY_GEM_SLOT_TEXT = "빈 보석 칸은 넣을 스킬이 정해지지 않아 크라켄 점수를 매기지 않아요.";
+
+    /**
+     * 코어 젬 교체 줄: 교체 끝의 크라켄 점수를 잴 수 없음(상태의 옵션 레벨을 읽지 못함·점수 입력에 그 코어가 없음 등). 계획 (a) 2단계부터 Δ는 보통 있고, 이
+     * 이유는 잴 수 없을 때만이다.
+     */
+    static final String CORE_GEM_SWAP_KRAKEN = "KRAKEN_SCORE_CORE_GEM_SWAP_PENDING";
+
+    static final String CORE_GEM_SWAP_KRAKEN_TEXT = "젬 교체의 크라켄 점수 변화는 셀 수 없어 매기지 않았어요.";
+
+    Candidate withKrakenReason(String code, String text) {
+      return new Candidate(
+          id,
+          kind,
+          target,
+          from,
+          to,
+          icon,
+          grade,
+          skillName,
+          suggestedTo,
+          change,
+          status,
+          deltaCombatPower,
+          deltaPercent,
+          cost,
+          combatPowerPer10kGold,
+          reasonCode,
+          reason,
+          reasonDetail,
+          emptySlot,
+          baseAttackPctFrom,
+          baseAttackPctTo,
+          deltaKrakenScore,
+          krakenScorePer100kGold,
+          gemType,
+          krakenRank,
+          code,
+          text,
+          coreGemSwap);
+    }
+
+    /**
+     * 코어 젬 교체 줄의 가정한 교체를 붙이고 변경(change)을 비운다. Δ는 새 젬의 모든 끝에 대한 기대값이라 시뮬레이터의 한 변경으로 같은 값을 낼 수 없다 —
+     * 값이 다른 '적용해 보기'를 주지 않는다(PM 총괄 12-01 (b)).
+     */
+    Candidate withCoreGemSwap(CoreGemSwap swap) {
+      return new Candidate(
+          id,
+          kind,
+          target,
+          from,
+          to,
+          icon,
+          grade,
+          skillName,
+          suggestedTo,
+          null,
+          status,
+          deltaCombatPower,
+          deltaPercent,
+          cost,
+          combatPowerPer10kGold,
+          reasonCode,
+          reason,
+          reasonDetail,
+          emptySlot,
+          baseAttackPctFrom,
+          baseAttackPctTo,
+          deltaKrakenScore,
+          krakenScorePer100kGold,
+          gemType,
+          krakenRank,
+          krakenScoreReasonCode,
+          krakenScoreReason,
+          swap);
+    }
+
     /**
      * Δ크라켄 점수와 10만 골드당 점수를 붙인다. 10만 골드당은 같은 Δ에서 만든다(정렬 키 = 보이는 값). 전투력 계산이 UNSUPPORTED라 비용이 비었어도
      * Δ크라켄 점수가 있으면 계획한 비용(planned)을 준다 — 그래야 KRAKEN 정렬에서 비용으로 나눌 수 있다.
@@ -127,6 +586,7 @@ public class SpecUpService {
     Candidate withKraken(BigDecimal delta, Double raw, SpecUpCost planned) {
       var cost = this.cost == null && delta != null ? planned : this.cost;
       BigDecimal per100k = null;
+      Double rank = null;
       if (delta != null
           && delta.signum() > 0
           && raw != null
@@ -135,7 +595,10 @@ public class SpecUpService {
           && cost.exact() != null
           && cost.exact() > 0) {
         double value = raw / cost.exact() * 100_000;
-        if (Double.isFinite(value) && value > 0) per100k = SpecUpKrakenScore.roundEfficiency(value);
+        if (Double.isFinite(value) && value > 0) {
+          per100k = SpecUpKrakenScore.roundEfficiency(value);
+          rank = value;
+        }
       }
       return new Candidate(
           id,
@@ -161,7 +624,23 @@ public class SpecUpService {
           baseAttackPctTo,
           delta,
           per100k,
-          gemType);
+          gemType,
+          rank,
+          krakenScoreReasonCode,
+          krakenScoreReason,
+          coreGemSwap);
+    }
+  }
+
+  /**
+   * 코어 젬 교체 줄이 가정한 교체: 바꾸는 젬의 공식 번호(Index), 새 젬 종류, 등급(HERO·RARE), 화면 문장(1부터 세는 번호와 게임의 등급·종류 이름,
+   * PM 총괄 12-01, 예 '2번 젬을 영웅 안정 젬으로 바꿀 때').
+   */
+  public record CoreGemSwap(int gemIndex, String type, String grade, String label) {
+    static CoreGemSwap of(int gemIndex, String type, String grade) {
+      var gradeName = GemRankingService.Grade.valueOf(grade).label;
+      return new CoreGemSwap(
+          gemIndex, type, grade, (gemIndex + 1) + "번 젬을 " + gradeName + " " + type + " 젬으로 바꿀 때");
     }
   }
 
@@ -181,10 +660,119 @@ public class SpecUpService {
       BigDecimal krakenScore,
       String krakenRuleVersion,
       boolean cooldownGemsIncluded,
-      String krakenSortUnavailableReason) {}
+      String krakenSortUnavailableReason,
+      boolean supportOrderAvailable,
+      String krakenScoreRole) {
+    /**
+     * limit으로 자른 목록(캐시한 전체 목록에서). candidates는 순위에 든 후보(total개, 정렬 순) 뒤에 순위 밖 후보가 붙어 있으므로 앞 total개만
+     * limit으로 자르고 뒤는 그대로 둔다 — limit을 바꿔 만든 목록과 같다.
+     */
+    Guide withLimit(int limit) {
+      int ranked = Math.min(limit, total);
+      var sliced = new ArrayList<Candidate>(candidates.subList(0, ranked));
+      sliced.addAll(candidates.subList(total, candidates.size()));
+      return new Guide(
+          characterName,
+          serverName,
+          className,
+          combatPower,
+          ruleVersion,
+          simulatorRuleVersion,
+          fetchedAt,
+          pricesAt,
+          sort,
+          limit,
+          total,
+          List.copyOf(sliced),
+          krakenScore,
+          krakenRuleVersion,
+          cooldownGemsIncluded,
+          krakenSortUnavailableReason,
+          supportOrderAvailable,
+          krakenScoreRole);
+    }
+
+    /** supportOrderAvailable 없이(시험 등). */
+    public Guide(
+        String characterName,
+        String serverName,
+        String className,
+        BigDecimal combatPower,
+        String ruleVersion,
+        String simulatorRuleVersion,
+        Instant fetchedAt,
+        Instant pricesAt,
+        String sort,
+        int limit,
+        int total,
+        List<Candidate> candidates,
+        BigDecimal krakenScore,
+        String krakenRuleVersion,
+        boolean cooldownGemsIncluded,
+        String krakenSortUnavailableReason) {
+      this(
+          characterName,
+          serverName,
+          className,
+          combatPower,
+          ruleVersion,
+          simulatorRuleVersion,
+          fetchedAt,
+          pricesAt,
+          sort,
+          limit,
+          total,
+          candidates,
+          krakenScore,
+          krakenRuleVersion,
+          cooldownGemsIncluded,
+          krakenSortUnavailableReason,
+          false,
+          null);
+    }
+  }
+
+  /** 크라켄 점수에 쓴 점수식(DEALER·SUPPORT). 점수를 낼 수 없으면 null. */
+  static String krakenScoreRole(SpecUpKrakenScore.Context context) {
+    if (context == null || !context.available()) return null;
+    return context.support() ? "SUPPORT" : "DEALER";
+  }
 
   boolean enabled() {
     return enabled;
+  }
+
+  /**
+   * 단계 비용에 쓰는 규칙 버전(스펙업·재련·성장 비용·완갑·상급 재련). 목표 경로·추천 순서 캐시 키에 넣어 규칙이 바뀌면 이전 규칙으로 만든 값을 다시 주지 않는다(코드
+   * 리뷰 11-01 P3). 상급 재련은 켜져 있으면 그 규칙 버전, 꺼져 있으면 adv-off(#1081 코덱스 P3 — 빠져 있어 규칙이 바뀐 배포 뒤 10분 동안 옛
+   * 경로를 줄 수 있었고, 스위치를 바꿔도 캐시가 옛 비용을 주지 않게).
+   */
+  String costRuleVersions() {
+    return String.join(
+        "+",
+        RULE_VERSION,
+        plans.rules().ruleVersion(),
+        plans.growthCosts().ruleVersion(),
+        vambrace == null ? "-" : vambrace.ruleVersion(),
+        advancedRefineCostEnabled() && advancedRules != null
+            ? advancedRules.ruleVersion()
+            : "adv-off");
+  }
+
+  private com.loakraken.character.application.CombatPowerGuard guard;
+
+  /** 2부 대비 막기(계약 2026-11-28). 손으로 만든 시험 객체에는 없다(막지 않음). */
+  @org.springframework.beans.factory.annotation.Autowired
+  void guard(com.loakraken.character.application.CombatPowerGuard guard) {
+    this.guard = guard;
+  }
+
+  /** 코어 줄 비용(PM 총괄 12-01). 없으면(시험 객체) 코어 줄은 비용 미확정 그대로. */
+  private CorePointPricing corePointPricing;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void corePointPricing(CorePointPricing pricing) {
+    this.corePointPricing = pricing;
   }
 
   public Guide guide(String characterName, Sort sort, int limit) {
@@ -193,8 +781,45 @@ public class SpecUpService {
 
   /** includeCooldownGems가 null이면 KRAKEN은 작열(쿨) 보석 후보를 빼고, 그 밖 정렬은 넣는다(비교 기준 B 기본 조건, 기존 동작 유지). */
   public Guide guide(String characterName, Sort sort, int limit, Boolean includeCooldownGems) {
+    return guide(characterName, sort, limit, includeCooldownGems, Set.of());
+  }
+
+  /** free: 0골드로 셀 재련 재료 묶음(#1157). 비면 지금과 같다. */
+  public Guide guide(
+      String characterName,
+      Sort sort,
+      int limit,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!enabled) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
-    return guide(simulator.snapshot(characterName), sort, limit, includeCooldownGems);
+    countFree(meters, "list", free);
+    return guide(simulator.snapshot(characterName), sort, limit, includeCooldownGems, false, free);
+  }
+
+  /**
+   * freeCurrencies를 쓴 요청 수(#1157). 태그는 endpoint 하나(list·detail·path·goal, 고정 4개) — 묶음 조합은 태그로 두지
+   * 않는다(최대 256가지). 목록 캐시가 조합으로 나뉘는지는 loakraken.spec_up.guide{outcome}의 cache_hit 비율로 본다.
+   */
+  static void countFree(
+      io.micrometer.core.instrument.MeterRegistry meters,
+      String endpoint,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    if (meters == null || free == null || free.isEmpty()) return;
+    meters.counter("loakraken.spec_up.free_currencies", "endpoint", endpoint).increment();
+  }
+
+  /**
+   * 재료 1개 값 표에서 free 묶음을 0으로 덮는다(#1157). 비었거나 시세 캐시가 없으면 그대로(파라미터가 없으면 지금과 같은 값). 재련·상급 재련·팔 보호구
+   * 비용이 모두 이 표를 쓴다.
+   */
+  public static java.util.Optional<RefiningMaterialPriceService.Prices> withFree(
+      java.util.Optional<RefiningMaterialPriceService.Prices> prices,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    if (free == null || free.isEmpty() || prices.isEmpty()) return prices;
+    var p = prices.get();
+    return java.util.Optional.of(
+        new RefiningMaterialPriceService.Prices(
+            p.observedAt(), com.loakraken.specup.domain.FreeCurrency.apply(p.unitPrices(), free)));
   }
 
   /** 이미 읽은 캐릭터 캐시로 목록을 만든다(줄 상세 #544가 같은 세팅으로 후보를 다시 찾을 때). */
@@ -216,6 +841,132 @@ public class SpecUpService {
       int limit,
       Boolean includeCooldownGems,
       boolean allRefineStages) {
+    return guide(snapshot, requested, limit, includeCooldownGems, allRefineStages, Set.of());
+  }
+
+  Guide guide(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    var profile = snapshot.details().profile();
+    var loadout = snapshot.details().loadout();
+    // 2부 대비 막기(계약 2026-11-28, 계산 검증 P2·PM 총괄 02:58): 후보를 만들기 전에 본다. 막으면 후보 0개(오늘 표에서 나온 보석·재련 목표·%도
+    // 내지 않음)와 맨 위 이유(krakenSortUnavailableReason)만. 줄 상세는 후보가 없어 SPEC_UP_CANDIDATE_NOT_FOUND다. 요청마다
+    // 한 번 센다.
+    if (guard != null
+        && guard.blocks(
+            snapshot, com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP))
+      return blockedGuide(snapshot, requested, limit, includeCooldownGems);
+    // 보안 v0.3.16 리드(목록 만들기가 요청 스레드에서 자리·캐시 없이 돔): 목록은 같은 입력이면 60초 캐시(limit과 무관하게 전체를 두고 자름),
+    // 새로 만들 때는 계산 자리(인스턴스 처리기 수의 절반, 주소당 하나). 줄 상세는 가격 일치 확인 때문에 캐시하지 않고 자리만 쓴다.
+    long deadline = System.nanoTime() + GUIDE_SEAT_WAIT.toNanos();
+    if (allRefineStages)
+      return seated(
+          deadline,
+          GUIDE_VIEW_ROW,
+          () ->
+              build(
+                  snapshot,
+                  requested,
+                  limit,
+                  includeCooldownGems,
+                  true,
+                  new MarketAuctionService.PolishFill(false),
+                  free));
+    // 캐시 키 = 만들기 전 입력 지문(SHA-256). 연마 칸은 만들 때 무엇을 읽을지 미리 모르므로, 캐시에 읽은 칸을 같이 두고 꺼낼 때 그 칸이
+    // 그대로인지 다시 본다(코드 리뷰 #1146 P1-1).
+    var before = guideSignature(snapshot, requested, includeCooldownGems, free);
+    var key = sha256(before);
+    var cached = guideCache.find(key, this::polishUnchanged);
+    if (cached != null) {
+      guideOutcome("cache_hit");
+      return cached.withLimit(limit);
+    }
+    var full =
+        guideFlight(
+            key,
+            deadline,
+            () -> {
+              var hit = guideCache.find(key, this::polishUnchanged);
+              if (hit != null) return hit;
+              var fill = new MarketAuctionService.PolishFill(polishPriceFill);
+              var built =
+                  seated(
+                      deadline,
+                      GUIDE_VIEW_LIST,
+                      () ->
+                          build(
+                              snapshot,
+                              requested,
+                              Integer.MAX_VALUE,
+                              includeCooldownGems,
+                              false,
+                              fill,
+                              free));
+              guideOutcome("computed");
+              // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
+              // 채운 연마 칸은 읽은 기록에 있어 다음 요청이 그대로 쓴다.
+              // 시세를 아직 받지 못한 줄(비용 PENDING — 보석·재련 재료·각인서·연마, 어디서 왔든)이 있는 목록도 두지 않는다. 캐시에서 꺼내면
+              // 채우기가 다시 돌지 않고, 만드는 동안 한 번 비었던 재료 칸이 멀쩡한 키에 60초 남을 수 있어서다(계산 검증·코드 리뷰 #1146, PM 총괄
+              // 22:40). 다음 요청이 새로 만든다.
+              if (!pricePending(built)
+                  && before.equals(guideSignature(snapshot, requested, includeCooldownGems, free)))
+                guideCache.save(key, built, fill.reads());
+              else guideOutcome("not_cached");
+              return built;
+            });
+    return full.withLimit(limit);
+  }
+
+  /** 비용이 PENDING(시세를 아직 받지 못함)인 줄이 하나라도 있는가. */
+  static boolean pricePending(Guide guide) {
+    for (var candidate : guide.candidates())
+      if (candidate.cost() != null && "PENDING".equals(candidate.cost().status())) return true;
+    return false;
+  }
+
+  /** 캐시한 목록이 읽었던 연마 칸이 지금도 같은가(캐시만 봄, 채우지 않음, 공식 호출 없음). */
+  private boolean polishUnchanged(List<MarketAuctionService.PolishRead> reads) {
+    for (var read : reads)
+      if (!samePolish(auctions.cachedPolishPrice(read.part(), read.lines()), read.price()))
+        return false;
+    return true;
+  }
+
+  /** 상태·최저가·관측 시각(ms)이 같은가. 저장소를 거친 시각은 ms 아래가 달라질 수 있어 ms로 맞춘다. */
+  static boolean samePolish(
+      MarketAuctionService.PolishPrice now, MarketAuctionService.PolishPrice then) {
+    if (now == null || then == null) return now == then;
+    return now.status() == then.status()
+        && java.util.Objects.equals(now.minBuyPrice(), then.minBuyPrice())
+        && java.util.Objects.equals(
+            now.observedAt() == null ? null : now.observedAt().toEpochMilli(),
+            then.observedAt() == null ? null : then.observedAt().toEpochMilli());
+  }
+
+  static String sha256(String text) {
+    try {
+      return java.util.HexFormat.of()
+          .formatHex(
+              java.security.MessageDigest.getInstance("SHA-256")
+                  .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException exception) {
+      throw new IllegalStateException(exception);
+    }
+  }
+
+  /** 목록 만들기(캐시·자리 밖). limit은 순위에 든 후보를 자르는 수(캐시용은 전체). fill은 연마 시세 몫이자 읽은 칸 기록. */
+  private Guide build(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      MarketAuctionService.PolishFill fill,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     var prices = new HashMap<String, MarketAuctionService.GemCell>();
@@ -225,21 +976,39 @@ public class SpecUpService {
     gems(loadout, gemCoefficients, prices, pricesAt, planned);
     quality(loadout, planned);
     engravings(loadout, books::price, books::icon, pricesAt, planned);
-    refines(loadout, materials.cached(), pricesAt, planned);
-    armGuard(loadout, planned);
+    var refinePrices = withFree(materials.cached(), free);
+    refines(loadout, refinePrices, pricesAt, planned);
+    if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);
     var krakenContext = kraken.context(snapshot);
-    others(loadout, planned, krakenContext);
+    // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
+    var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
+    var coreSwapScores = new HashMap<String, Double>();
+    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps);
+    // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
+    var removed = removedKinds();
+    if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
 
     // 점수를 낼 수 없으면 KRAKEN도 효율 순으로 되돌리고 그 이유를 응답에 둔다.
     var sort = requested == Sort.KRAKEN && !krakenContext.available() ? Sort.EFFICIENCY : requested;
     boolean cooldownGemsIncluded =
         includeCooldownGems != null ? includeCooldownGems : requested != Sort.KRAKEN;
     var ok = new ArrayList<Candidate>();
+    var unrankedOk = new ArrayList<Candidate>();
     var unsupported = new ArrayList<Candidate>();
     // 딜러가 아니면 모든 후보를 역할 이유로 UNSUPPORTED(PM-백엔드 P0 10-11 20:23).
     var roleReason = CombatPowerSimulationService.roleReason(snapshot);
+    // 점수 입력 줄(연마 교체·스톤)의 계산 모델(보석·재련·팔찌)은 같은 캐시라 요청마다 한 번만 만든다(코드 리뷰 #945 P3: 줄마다 다시 만들었다).
+    var models = new Models(snapshot);
     for (var plan : planned) {
       if (!cooldownGemsIncluded && "COOLDOWN".equals(plan.gemType())) continue;
+      // 99·109·1010돌은 EFFICIENCY·KRAKEN 정렬 목록에만(PM 총괄 11-19).
+      // DELTA는 비용을 보지 않아 맨 위에 오고, 추천 순서 DELTA와도 맞춘다.
+      // 줄 상세는 어느 정렬 목록의 id든 찾는다.
+      if (sort == Sort.DELTA && !allRefineStages && SpecUpScoreCandidates.extremeStone(plan.id()))
+        continue;
+      // 코어 젬 교체 줄(PM 총괄 12-01 계획 (a) 1단계): 전투력은 그 교체의 기대 변화(바꾸는 젬의 옵션이 빠지는 것까지)라 효율 순위에 든다.
+      // Δ크라켄 점수는 단계 2라 비우고 이유를 준다.
+      var swap = roleReason == null ? coreSwaps.get(plan.id()) : null;
       var candidate =
           roleReason != null
               ? plan.candidate(
@@ -250,21 +1019,53 @@ public class SpecUpService {
                   null,
                   CombatPowerReasons.classify(roleReason),
                   null)
-              : evaluate(snapshot, plan);
-      var raw = krakenDelta(krakenContext, loadout, plan);
+              : swap != null
+                  ? coreSwapCandidate(snapshot, plan, swap)
+                  : evaluate(snapshot, models, plan);
+      // 코어 젬 교체 줄의 Δ크라켄 점수는 교체 끝 분포의 기대값(같은 목록 만들기 안에서 같은 끝은 한 번만 잼, 계획 (a) 2단계).
+      var raw =
+          swap == null
+              ? krakenDelta(krakenContext, loadout, plan)
+              : kraken.coreSwapDelta(
+                  krakenContext,
+                  loadout,
+                  plan.change().slotIndex(),
+                  plan.change().grade(),
+                  swap.outcomes(),
+                  coreSwapScores);
       candidate =
           candidate.withKraken(
               raw == null ? null : SpecUpKrakenScore.round2(raw), raw, plan.cost());
+      if (swap != null) {
+        candidate =
+            candidate.withCoreGemSwap(CoreGemSwap.of(swap.gemIndex(), swap.type(), swap.grade()));
+        if (raw == null && krakenContext.available())
+          candidate =
+              candidate.withKrakenReason(
+                  Candidate.CORE_GEM_SWAP_KRAKEN, Candidate.CORE_GEM_SWAP_KRAKEN_TEXT);
+      }
+      // 점수를 낼 수 있는 캐릭터의 빈 보석 칸 줄은 점수를 매기지 않은 이유를 준다(PM 총괄 11-21 (a)).
+      if (raw == null && krakenContext.available() && Boolean.TRUE.equals(plan.emptySlot()))
+        candidate =
+            candidate.withKrakenReason(Candidate.EMPTY_GEM_SLOT, Candidate.EMPTY_GEM_SLOT_TEXT);
       // KRAKEN은 Δ크라켄 점수가 있으면 전투력 계산과 상관없이 순위에 넣는다.
       boolean ranked =
           "OK".equals(candidate.status())
               || (sort == Sort.KRAKEN && candidate.deltaKrakenScore() != null);
       if (!ranked && !allRefineStages && sort != Sort.KRAKEN && laterRefineStage(plan)) continue;
+      // F1(PM 총괄 12-02): 정렬 키가 없는 줄(비용 모름 등)은 순위 끝에서 limit에 잘렸다. limit 밖 꼬리에 늘 붙인다.
+      if (ranked && !hasRankKey(sort, candidate)) {
+        unrankedOk.add(candidate);
+        continue;
+      }
       (ranked ? ok : unsupported).add(candidate);
     }
     ok.sort(order(sort));
     int total = ok.size();
     var result = new ArrayList<Candidate>(ok.subList(0, Math.min(limit, ok.size())));
+    // 꼬리는 같은 정렬 순서다. 키가 있는 줄은 정렬에서 늘 앞이라, limit이 줄 수 이상이면 목록은 꼬리 전과 줄마다 같다(PM 총괄 12-02).
+    unrankedOk.sort(order(sort));
+    result.addAll(unrankedOk);
     result.addAll(unsupported);
     return new Guide(
         profile.characterName(),
@@ -274,7 +1075,7 @@ public class SpecUpService {
             ? null
             : profile.combatPower().setScale(2, RoundingMode.HALF_UP),
         RULE_VERSION,
-        CombatPowerSimulationService.RULE_VERSION,
+        simulator.ruleVersion(),
         snapshot.fetchedAt(),
         pricesAt[0],
         sort.name(),
@@ -284,7 +1085,281 @@ public class SpecUpService {
         krakenContext.shown(),
         krakenContext.available() ? SpecUpKrakenScore.RULE_VERSION : null,
         cooldownGemsIncluded,
-        krakenContext.unavailable());
+        krakenContext.unavailable(),
+        // 추천 순서 sort=KRAKEN을 이 캐릭터에 쓸 수 있는지(스위치 + 점수 문맥, 프론트·PM 11-15: 웹은 이 값으로 버튼을 보인다).
+        supportOrderEnabled() && krakenContext.available(),
+        krakenScoreRole(krakenContext));
+  }
+
+  /**
+   * 막은 목록: 후보 0개, total 0, 점수 null, krakenSortUnavailableReason = GAME_UPDATE_UNSUPPORTED(정렬과 상관없이
+   * 맨 위 이유). sort는 KRAKEN을 요청해도 EFFICIENCY(쓸 수 있을 때만 KRAKEN을 돌려주는 규칙). 공식 전투력은 공식 값이라 그대로 둔다.
+   */
+  /** 목록 캐시 수명. 시세 칸이 요청 중에 채워질 수 있어(연마 시세 채우기) 짧게 둔다 — 같은 요청을 되풀이해도 계산은 60초에 한 번. */
+  static final java.time.Duration GUIDE_CACHE_TTL = java.time.Duration.ofSeconds(60);
+
+  static final int GUIDE_CACHE_MAX = 256;
+
+  /** loakraken.spec_up.guide_build의 view 태그(고정 값 둘): 목록 만들기와 줄 상세(allRefineStages) 만들기. */
+  static final String GUIDE_VIEW_LIST = "list";
+
+  static final String GUIDE_VIEW_ROW = "row";
+
+  /** 새로 만드는 목록·줄 상세 동시 수(인스턴스) 기본: 처리기 수의 절반, 최소 1(운영 2개 → 1, 나머지 하나는 다른 요청 몫). */
+  static int defaultGuideConcurrency() {
+    return Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+  }
+
+  /** 자리를 기다리는 최대 시간(주소 자리와 인스턴스 자리 합). 공유 주소(PC방·통신사)는 같은 주소의 다른 사람이 흔해 바로 거절하지 않는다. */
+  static final java.time.Duration GUIDE_SEAT_WAIT = java.time.Duration.ofMillis(800);
+
+  static final java.time.Duration GUIDE_RETRY_AFTER = java.time.Duration.ofSeconds(1);
+
+  private java.util.concurrent.Semaphore guideSeats =
+      new java.util.concurrent.Semaphore(defaultGuideConcurrency());
+
+  /** spec-up.list.max-concurrent(SPEC_UP_LIST_MAX_CONCURRENT): 0이면 처리기 수의 절반(최소 1). */
+  @org.springframework.beans.factory.annotation.Autowired
+  void guideConcurrency(
+      @org.springframework.beans.factory.annotation.Value("${spec-up.list.max-concurrent:0}")
+          int configured) {
+    if (configured < 0) throw new IllegalArgumentException("spec-up.list.max-concurrent는 0 이상");
+    guideSeats =
+        new java.util.concurrent.Semaphore(
+            configured == 0 ? defaultGuideConcurrency() : configured);
+  }
+
+  int guideConcurrency() {
+    return guideSeats.availablePermits();
+  }
+
+  private final java.util.Set<String> guideSeatHolders =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final java.util.concurrent.ConcurrentHashMap<
+          String, java.util.concurrent.CompletableFuture<Guide>>
+      guideFlights = new java.util.concurrent.ConcurrentHashMap<>();
+  private final GuideCache guideCache = new GuideCache(GUIDE_CACHE_MAX, GUIDE_CACHE_TTL);
+
+  /** 최근 목록(전체, limit 전). 크기·수명 상한이 있는 접근 순서 LRU. */
+  static final class GuideCache {
+    private record Entry(
+        Guide guide, List<MarketAuctionService.PolishRead> reads, long expiresAtNanos) {}
+
+    private final int max;
+    private final long ttlNanos;
+    private final java.util.LinkedHashMap<String, Entry> entries;
+
+    GuideCache(int max, java.time.Duration ttl) {
+      this.max = max;
+      this.ttlNanos = ttl.toNanos();
+      this.entries = new java.util.LinkedHashMap<>(16, 0.75f, true);
+    }
+
+    /** 수명이 남았고 읽었던 연마 칸이 그대로면 목록, 아니면 지우고 null. 연마 칸 확인은 잠금 밖에서(캐시 읽기라도 Valkey일 수 있다). */
+    Guide find(
+        String key, java.util.function.Predicate<List<MarketAuctionService.PolishRead>> fresh) {
+      Entry entry;
+      synchronized (this) {
+        entry = entries.get(key);
+        if (entry == null) return null;
+        if (System.nanoTime() - entry.expiresAtNanos() > 0) {
+          entries.remove(key, entry);
+          return null;
+        }
+      }
+      if (fresh.test(entry.reads())) return entry.guide();
+      synchronized (this) {
+        entries.remove(key, entry);
+      }
+      return null;
+    }
+
+    synchronized void save(String key, Guide guide, List<MarketAuctionService.PolishRead> reads) {
+      entries.put(key, new Entry(guide, List.copyOf(reads), System.nanoTime() + ttlNanos));
+      while (entries.size() > max) entries.remove(entries.keySet().iterator().next());
+    }
+
+    synchronized int size() {
+      return entries.size();
+    }
+  }
+
+  /**
+   * 목록 입력 지문(캐시 키는 이 글의 SHA-256): 캐릭터 캐시(수집 시각) · 정렬 · 쿨 보석 포함 · 시세 칸(보석 칸 전체 — 관측 시각·최저가, 재련
+   * 재료·각인서 관측 시각) · 스위치 · 규칙 버전. limit은 넣지 않는다(전체를 두고 자름). 연마 칸은 여기 없고 캐시 항목의 읽은 기록으로 따로 확인한다.
+   */
+  String guideSignature(CharacterResult snapshot, Sort requested, Boolean includeCooldownGems) {
+    return guideSignature(snapshot, requested, includeCooldownGems, Set.of());
+  }
+
+  /** free(0골드 재료 묶음, #1157)는 있을 때만 끝에 붙는다 — 없으면 지금과 같은 지문. 묶음 8개라 캐릭터당 최대 256가지(목록 캐시 LRU가 묶음). */
+  String guideSignature(
+      CharacterResult snapshot,
+      Sort requested,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    var profile = snapshot.details().profile();
+    var gems = new StringBuilder();
+    for (var cell : auctions.cachedGems())
+      gems.append(cell.kind())
+          .append(cell.level())
+          .append('@')
+          .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().observedAt()))
+          // 최저가도 넣는다 — 같은 관측 시각에 값만 바뀌는 경우(PM 총괄 22:40, 싸다).
+          .append('=')
+          .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().minBuyPrice()))
+          .append(cell.stale() ? 's' : '-')
+          .append(';');
+    return String.join(
+            ":",
+            profile.serverName(),
+            profile.characterName(),
+            String.valueOf(snapshot.fetchedAt() == null ? 0 : snapshot.fetchedAt().toEpochMilli()),
+            requested.name(),
+            String.valueOf(includeCooldownGems),
+            gems.toString(),
+            String.valueOf(materials.cached().map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
+            String.valueOf(books.observedAt().map(Instant::toEpochMilli).orElse(0L)),
+            RULE_VERSION,
+            simulator.ruleVersion(),
+            costRuleVersions(),
+            SpecUpKrakenScore.RULE_VERSION,
+            (armGuardEnabled() ? "ag" : "-")
+                + (polishCpEnabled() ? "pc" : "-")
+                + (stoneCpEnabled() ? "sc" : "-")
+                + (karmaCpEnabled() ? "kc" : "-")
+                + (polishPathEnabled() ? "pp" : "-")
+                + (supportOrderEnabled() ? "so" : "-")
+                + (simulator.armorGateEnabled() ? "acg" : "-")
+                + (polishPriceFill ? "pf" : "-"))
+        + removedKinds().signature()
+        + (corePointPricing == null ? "" : corePointPricing.signature())
+        + (free == null || free.isEmpty()
+            ? ""
+            : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free));
+  }
+
+  /**
+   * 같은 키를 이미 만드는 중이면 그 결과를 같은 기한(deadline)까지만 기다린다. 넘기거나 끊기면 busy로 429 — 따라온 요청이 만든 요청보다 오래 붙잡히지
+   * 않게(코드 리뷰 #1146 P2).
+   */
+  private Guide guideFlight(String key, long deadline, java.util.function.Supplier<Guide> loader) {
+    var future = new java.util.concurrent.CompletableFuture<Guide>();
+    var existing = guideFlights.putIfAbsent(key, future);
+    if (existing != null) {
+      try {
+        return existing.get(
+            Math.max(0, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS);
+      } catch (java.util.concurrent.ExecutionException exception) {
+        if (exception.getCause() instanceof RuntimeException cause) throw cause;
+        if (exception.getCause() instanceof Error cause) throw cause;
+        throw new IllegalStateException(exception.getCause());
+      } catch (java.util.concurrent.TimeoutException | InterruptedException exception) {
+        if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
+        guideOutcome("busy");
+        throw new com.loakraken.common.api.BusinessException(
+            SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+      }
+    }
+    try {
+      var result = loader.get();
+      future.complete(result);
+      return result;
+    } catch (RuntimeException | Error exception) {
+      future.completeExceptionally(exception);
+      throw exception;
+    } finally {
+      guideFlights.remove(key, future);
+    }
+  }
+
+  /**
+   * 계산 자리 안에서 만든다. 주소마다 하나, 인스턴스는 spec-up.list.max-concurrent개. 둘을 합쳐 최대 0.8초 기다리고(공유 주소), 그래도 없으면
+   * 429 SPEC_UP_LIST_BUSY(Retry-After 1초) — 같은 주소면 client_busy, 인스턴스가 차면 busy. 주소 키가 없으면(내부 호출·같은
+   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간
+   * loakraken.spec_up.guide_build{view}. view는 고정 값 둘(list·row)뿐 — 캐릭터·경로는 태그에 넣지 않는다.
+   */
+  private Guide seated(long deadline, String view, java.util.function.Supplier<Guide> build) {
+    var holder = com.loakraken.common.lostark.ClientLimiter.currentClient();
+    var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
+    if (seat != null)
+      while (!guideSeatHolders.add(seat)) {
+        if (System.nanoTime() - deadline >= 0 || !pause()) {
+          guideOutcome("client_busy");
+          throw new com.loakraken.common.api.BusinessException(
+              SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+        }
+      }
+    boolean acquired = false;
+    try {
+      long remaining = Math.max(0, deadline - System.nanoTime());
+      acquired = guideSeats.tryAcquire(remaining, java.util.concurrent.TimeUnit.NANOSECONDS);
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+    }
+    if (!acquired) {
+      if (seat != null) guideSeatHolders.remove(seat);
+      guideOutcome("busy");
+      throw new com.loakraken.common.api.BusinessException(
+          SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+    }
+    long started = System.nanoTime();
+    try {
+      return build.get();
+    } finally {
+      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포). 목록(list)과 줄 상세(row)를 따로 본다(보안
+      // v0.3.17 리드: 줄 상세는 캐시가 없고 두 번 만들 수 있음, PM 총괄 11-30).
+      io.micrometer.core.instrument.Timer.builder("loakraken.spec_up.guide_build")
+          .description("스펙업 목록·줄 상세를 새로 만든 시간(캐시 밖, 자리 안)")
+          .tag("view", view)
+          .publishPercentileHistogram()
+          .register(meters)
+          .record(java.time.Duration.ofNanos(System.nanoTime() - started));
+      guideSeats.release();
+      if (seat != null) guideSeatHolders.remove(seat);
+    }
+  }
+
+  /** 같은 주소 자리를 다시 볼 때까지 잠깐 쉰다(20 ms). 끊기면 false. */
+  private static boolean pause() {
+    try {
+      Thread.sleep(20);
+      return true;
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private void guideOutcome(String outcome) {
+    meters.counter("loakraken.spec_up.guide", "outcome", outcome).increment();
+  }
+
+  private Guide blockedGuide(
+      CharacterResult snapshot, Sort requested, int limit, Boolean includeCooldownGems) {
+    var profile = snapshot.details().profile();
+    var sort = requested == Sort.KRAKEN ? Sort.EFFICIENCY : requested;
+    return new Guide(
+        profile.characterName(),
+        profile.serverName(),
+        profile.className(),
+        profile.combatPower() == null
+            ? null
+            : profile.combatPower().setScale(2, RoundingMode.HALF_UP),
+        RULE_VERSION,
+        simulator.ruleVersion(),
+        snapshot.fetchedAt(),
+        null,
+        sort.name(),
+        limit,
+        0,
+        List.of(),
+        null,
+        null,
+        includeCooldownGems != null ? includeCooldownGems : requested != Sort.KRAKEN,
+        com.loakraken.character.domain.CombatPowerReasons.GAME_UPDATE_UNSUPPORTED.code(),
+        false,
+        null);
   }
 
   /**
@@ -294,9 +1369,34 @@ public class SpecUpService {
   /** 반올림 전 Δ크라켄 점수(응답 값은 round2). */
   private Double krakenDelta(
       SpecUpKrakenScore.Context context, CharacterLoadout loadout, Planned plan) {
+    // 완갑은 Δ크라켄 점수도 비운다(핫픽스 v0.3.9.2, PM 총괄 11-09: 비교 기준 대조 전). 방어구 재련은 비교 기준과 같아 그대로 둔다.
+    if (plan.change() != null && plan.change().kind() == Kind.ARM_GUARD) return null;
     return plan.kraken() != null
         ? kraken.delta(context, plan.kraken())
         : kraken.delta(context, loadout, plan.change());
+  }
+
+  /**
+   * 이 정렬에서 순위를 매길 키가 있는가(F1, PM 총괄 12-02). 순위 = 골드당 값이 있는 줄(두 정렬 모두). 키가 있는 줄은 {@link #order}에서 키가
+   * 없는 줄보다 늘 앞이다. EFFICIENCY: 1만 골드당 전투력. KRAKEN: 묶음 ①(10만 골드당)만. 묶음 ②(Δ > 0, 골드당 없음)·③은 꼬리에 같은 순서로
+   * 붙는다. DELTA: 늘 있음(OK 줄은 Δ가 있다).
+   */
+  static boolean hasRankKey(Sort sort, Candidate candidate) {
+    return switch (sort) {
+      case DELTA -> true;
+      case EFFICIENCY -> candidate.combatPowerPer10kGold() != null;
+      case KRAKEN -> krakenGroup(candidate) == 0;
+    };
+  }
+
+  /**
+   * KRAKEN 정렬 묶음. ① Δ > 0·비용 있음: 10만 골드당 내림차순 ② Δ > 0·10만 골드당 없음(비용 0골드와 비용 모름을 나누지 않음): Δ 내림차순 ③
+   * 나머지.
+   */
+  static int krakenGroup(Candidate candidate) {
+    if (candidate.krakenScorePer100kGold() != null) return 0;
+    if (candidate.deltaKrakenScore() != null && candidate.deltaKrakenScore().signum() > 0) return 1;
+    return 2;
   }
 
   /** 효율 순: 효율 있음(내림차순) → 비용 모름(Δ 내림차순). Δ 순: Δ 내림차순. 같으면 id 순. */
@@ -307,32 +1407,68 @@ public class SpecUpService {
     Comparator<Candidate> tail = Comparator.comparing(Candidate::id);
     if (sort == Sort.DELTA) return byDelta.thenComparing(tail);
     if (sort == Sort.KRAKEN) {
-      // ① Δ > 0·비용 있음: 10만 골드당 내림차순 ② Δ > 0·10만 골드당 없음(비용 0골드와 비용 모름을 나누지 않음): Δ 내림차순 ③ 나머지: 효율
-      // 순. 같으면 id 순(PM 확정 10-18 — 효율 없는 줄은 효율 있는 줄 뒤, 그 안에서는 Δ 큰 순).
-      Comparator<Candidate> group =
-          Comparator.comparingInt(
-              candidate -> {
-                if (candidate.krakenScorePer100kGold() != null) return 0;
-                if (candidate.deltaKrakenScore() != null
-                    && candidate.deltaKrakenScore().signum() > 0) return 1;
-                return 2;
-              });
+      // 묶음(krakenGroup) 안에서 ③ 나머지는 Δ 큰 순, 그다음 효율 순. 같으면 id 순(PM 확정 10-18 — 효율 없는 줄은 효율 있는 줄 뒤).
+      Comparator<Candidate> group = Comparator.comparingInt(SpecUpService::krakenGroup);
       return group
-          .thenComparing(
-              Candidate::krakenScorePer100kGold, Comparator.nullsLast(Comparator.reverseOrder()))
+          .thenComparing(SpecUpService::krakenRank, Comparator.nullsLast(Comparator.reverseOrder()))
           .thenComparing(
               Candidate::deltaKrakenScore, Comparator.nullsLast(Comparator.reverseOrder()))
           .thenComparing(order(Sort.EFFICIENCY));
     }
+    // 효율 순은 화면 값(둘째 자리)이 아니라 반올림 전 비율로 가른다(계산 검증 11-01: 둘째 자리에서 같아지면 Δ·id로 갈렸다). 효율이 있는 줄만 같은
+    // Δ·비용으로 다시 잰다.
     return Comparator.comparing(
             (Candidate candidate) -> candidate.combatPowerPer10kGold() == null ? 1 : 0)
         .thenComparing(
-            Candidate::combatPowerPer10kGold, Comparator.nullsLast(Comparator.reverseOrder()))
+            SpecUpService::rankEfficiency, Comparator.nullsLast(Comparator.reverseOrder()))
         .thenComparing(byDelta)
         .thenComparing(tail);
   }
 
-  private Candidate evaluate(CharacterResult snapshot, Planned plan) {
+  /** KRAKEN ① 묶음 정렬 키: 반올림 전 값(없으면, 예: 이전 캐시 값이면 화면 값). 화면 값이 없으면 null. */
+  static Double krakenRank(Candidate candidate) {
+    if (candidate.krakenScorePer100kGold() == null) return null;
+    return candidate.krakenRank() != null
+        ? candidate.krakenRank()
+        : candidate.krakenScorePer100kGold().doubleValue();
+  }
+
+  static BigDecimal rankEfficiency(Candidate candidate) {
+    if (candidate.combatPowerPer10kGold() == null) return null;
+    return SpecUpCost.rankEfficiency(
+        candidate.deltaCombatPower(), candidate.cost() == null ? null : candidate.cost().amount());
+  }
+
+  /** 요청 하나에서 나눠 쓰는 시뮬레이터 계산 모델(처음 쓸 때 만든다). */
+  private final class Models {
+    private final CharacterResult snapshot;
+    private CombatPowerSimulationService.Models value;
+
+    Models(CharacterResult snapshot) {
+      this.snapshot = snapshot;
+    }
+
+    CombatPowerSimulationService.Models get() {
+      if (value == null) value = simulator.models(snapshot);
+      return value;
+    }
+  }
+
+  private Candidate evaluate(CharacterResult snapshot, Models models, Planned plan) {
+    // 점수 입력에서 만든 줄(연마 교체·스톤)의 전투력: 한 줄이 실패해도 목록 전체가 실패하지 않게 그 줄만 점수만 남긴다(PM 총괄 11-15 14:14, 스위치를
+    // 켜기 전 필수).
+    if (plan.change() == null && plan.kraken() != null)
+      try {
+        var scored = scoreRowCombatPower(snapshot, models, plan);
+        if (scored != null) return scored;
+      } catch (RuntimeException exception) {
+        var error = exception.getClass().getSimpleName();
+        log.warn(
+            "event=spec_up_row_cp_failed id={} kind={} error={}", plan.id(), plan.kind(), error);
+        meters
+            .counter("loakraken.spec_up.row_cp_failed", "kind", plan.kind(), "error", error)
+            .increment();
+      }
     if (plan.change() == null)
       return plan.candidate(
           "UNSUPPORTED",
@@ -344,8 +1480,103 @@ public class SpecUpService {
               ? CombatPowerReasons.SCORE_ONLY
               : CombatPowerReasons.MODEL_UNCONFIRMED,
           null);
+    return evaluated(plan, simulator.simulate(snapshot, List.of(plan.change())));
+  }
+
+  /**
+   * 코어 젬 교체 줄의 전투력(PM 총괄 12-01 계획 (a) 1단계): 그 코어 줄을 시뮬레이터로 계산할 수 있으면(같은 이유 처리, 지금 전투력) Δ = 지금 모델
+   * 전투력 × 교체의 기대 변화율. 변화율은 성공한 끝에 대한 조건부 기대값이라 바꾸는 젬의 옵션이 빠지는 것까지 든다. Δ ≤ 0이면 값은 그대로 보이고 효율은 비워 이득이
+   * 있는 줄 위에 오지 않는다.
+   */
+  private Candidate coreSwapCandidate(
+      CharacterResult snapshot, Planned plan, CorePointPricing.Swap swap) {
     var result = simulator.simulate(snapshot, List.of(plan.change()));
-    var contribution = result.contributions().getFirst();
+    var evaluated = evaluated(plan, result);
+    if (!"OK".equals(evaluated.status())
+        || result.before() == null
+        || result.before().signum() == 0) return evaluated;
+    var gain = BigDecimal.valueOf(swap.expectedGainPct());
+    var delta =
+        result
+            .before()
+            .multiply(gain)
+            .divide(HUNDRED, result.delta().scale(), RoundingMode.HALF_UP);
+    var cost = plan.cost();
+    var efficiency =
+        delta.signum() > 0
+            ? SpecUpCost.efficiency(delta, cost == null ? null : cost.amount())
+            : null;
+    return plan.candidate(
+        "OK", delta, gain.setScale(3, RoundingMode.HALF_UP), cost, efficiency, null, null);
+  }
+
+  /** 연마 교체·스톤 줄의 전투력(스위치가 켜졌고 계산할 수 있을 때). 그렇지 않으면 null(점수만). */
+  private Candidate scoreRowCombatPower(CharacterResult snapshot, Models models, Planned plan) {
+    if (plan.kraken() instanceof SpecUpKrakenScore.Polish polish
+        && polish.index() != null
+        && polish.lines() != null
+        && polishCpEnabled()) {
+      var swap =
+          simulator.simulatePolishSwap(
+              snapshot, models.get(), polish.index(), polish.current(), polish.lines());
+      if (swap != null) return evaluated(plan, swap);
+      var reject =
+          simulator.polishSwapReject(snapshot, polish.index(), polish.current(), polish.lines());
+      rowRejected(
+          plan, reject == null ? CombatPowerSimulationService.POLISH_REJECT_UNMAPPABLE : reject);
+      return null;
+    }
+    if (plan.kraken() instanceof SpecUpKrakenScore.Stone stone && stoneCpEnabled()) {
+      var changes = stoneChanges(snapshot.details().loadout(), stone.levels());
+      if (changes != null)
+        return evaluated(plan, simulator.simulate(snapshot, models.get(), changes));
+      rowRejected(plan, CombatPowerSimulationService.POLISH_REJECT_UNMAPPABLE);
+      return null;
+    }
+    // 카르마: 딜러만(서포터 전투력은 비교 기준과 식이 달라 점수만, PM 총괄 11-15).
+    if (plan.kraken() instanceof SpecUpKrakenScore.Karma karma
+        && karmaCpEnabled()
+        && CombatPowerSimulationService.roleReason(snapshot) == null) {
+      // 점수 입력의 지금 레벨과 툴팁(아크 패시브 설명)의 레벨이 다르면 두 원문 파서가 갈라진 것: 틀린 Δ 대신 점수만.
+      var tooltip = CombatPowerRefineModel.observedKarmaLevel(snapshot.details().loadout());
+      if (tooltip == null || !(tooltip + "레벨").equals(plan.from())) {
+        rowRejected(plan, KARMA_REJECT_LEVEL_MISMATCH);
+        return null;
+      }
+      return evaluated(
+          plan,
+          simulator.simulate(
+              snapshot,
+              models.get(),
+              List.of(CombatPowerSimulationService.karmaLevelChange(karma.level()))));
+    }
+    return null;
+  }
+
+  /** 카르마 줄: 점수 입력의 지금 레벨과 툴팁 레벨이 다름(지표 error 값, 코드 리뷰 #1004 P3: 연마의 line_mismatch와 나눔). */
+  static final String KARMA_REJECT_LEVEL_MISMATCH = "level_mismatch";
+
+  /**
+   * 스위치가 켜졌는데 계산하지 못해 점수만 남는 줄(예외 아님): 연마 교체는 점수 입력 줄이 툴팁 줄과 다르면 line_mismatch, 그 밖은 unmappable. 같은
+   * row_cp_failed 수에 센다(코드 리뷰 #949 P3, PM 총괄 11-15 14:44 스위치를 켜기 전 필수).
+   */
+  private void rowRejected(Planned plan, String error) {
+    log.warn("event=spec_up_row_cp_failed id={} kind={} error={}", plan.id(), plan.kind(), error);
+    meters
+        .counter("loakraken.spec_up.row_cp_failed", "kind", plan.kind(), "error", error)
+        .increment();
+  }
+
+  /** 시뮬레이터 결과 → 후보. 바꾼 줄 가운데 하나라도 계산할 수 없으면 그 이유로 UNSUPPORTED(연마 교체는 줄 여럿, 그 밖은 변경 하나). */
+  private Candidate evaluated(Planned plan, CombatPowerSimulationService.Result result) {
+    var contribution =
+        result.contributions().stream()
+            .filter(item -> item.status() != CombatPowerSimulationService.Status.OK)
+            .findFirst()
+            .orElse(result.contributions().isEmpty() ? null : result.contributions().getFirst());
+    if (contribution == null)
+      return plan.candidate(
+          "UNSUPPORTED", null, null, null, null, CombatPowerReasons.SCORE_ONLY, null);
     if (contribution.status() != CombatPowerSimulationService.Status.OK) {
       var reason = CombatPowerReasons.classify(contribution.basis());
       return plan.candidate(
@@ -357,7 +1588,7 @@ public class SpecUpService {
           reason,
           reason.text().equals(contribution.basis()) ? null : contribution.basis());
     }
-    var delta = contribution.delta();
+    var delta = result.delta();
     var percent =
         result.before() == null || result.before().signum() == 0
             ? null
@@ -396,7 +1627,8 @@ public class SpecUpService {
       String skill = skills.get(gem.slot());
       String label = gem.level() + "레벨 " + (kind == null ? "보석" : kind);
       var tier = kind == null ? null : coefficients.tierOf(kind);
-      String target = skill == null ? "보석 " + gem.slot() + "번 · " + label : skill + " · " + label;
+      String target =
+          skill == null ? gemSlotLabel(gem.slot()) + " · " + label : skill + " · " + label;
       // 슬롯마다 다음 레벨부터 10까지 단계별 후보를 각각 낸다(PM-프론트·PM-백엔드 16:37 ①).
       for (int next = gem.level() + 1; next <= 10; next++)
         planned.add(
@@ -417,6 +1649,11 @@ public class SpecUpService {
                 gemType(kind, effects.get(gem.slot()))));
     }
     emptySlot(loadout.gems(), coefficients, prices, pricesAt, planned);
+  }
+
+  /** 화면에 보이는 보석 칸 이름(사람은 1부터 센다, 프론트2 12-01): 칸 0 → '보석 1번'. id·change.slot은 0부터 그대로. */
+  static String gemSlotLabel(int slot) {
+    return CombatPowerGemModel.slotLabel(slot);
   }
 
   /**
@@ -515,6 +1752,8 @@ public class SpecUpService {
       return SpecUpCost.PRICE_PENDING;
     observed(pricesAt, nextCell);
     Long current = null;
+    var priceAt = nextCell.cell().observedAt();
+    boolean stale = nextCell.stale();
     if (!bound && level >= 1) {
       var currentCell = prices.get(kind + ":" + level);
       // 지금 레벨 매물 최저가가 없으면 뺄 값을 몰라 PRICE_PENDING이다(PM-백엔드 10-12 05:01 P2).
@@ -523,8 +1762,11 @@ public class SpecUpService {
           || currentCell.cell().minBuyPrice() == null) return SpecUpCost.PRICE_PENDING;
       observed(pricesAt, currentCell);
       current = currentCell.cell().minBuyPrice();
+      var at = currentCell.cell().observedAt();
+      if (at != null && (priceAt == null || at.isBefore(priceAt))) priceAt = at;
+      stale |= currentCell.stale();
     }
-    return SpecUpCost.gem(nextCell.cell().minBuyPrice(), current, bound);
+    return SpecUpCost.gem(nextCell.cell().minBuyPrice(), current, bound).withPrice(priceAt, stale);
   }
 
   static void observed(Instant[] pricesAt, MarketAuctionService.GemCell cell) {
@@ -537,8 +1779,11 @@ public class SpecUpService {
     return com.loakraken.character.domain.GemTrade.bound(gem);
   }
 
-  /** 무기 품질: 지금보다 높은 다음 10 단위 값과 100(추가 피해 식이 0~100 전부를 다룸). */
-  private static void quality(CharacterLoadout loadout, List<Planned> planned) {
+  /**
+   * 무기 품질: 지금보다 높은 다음 10 단위 값과 100(추가 피해 식이 0~100 전부를 다룸). 방어구·장신구 품질 줄은 내지 않는다. 2부에서 품질 0으로 와도(W4)
+   * 0 → 100 같은 가짜 큰 이득 줄이 생기지 않는다.
+   */
+  static void quality(CharacterLoadout loadout, List<Planned> planned) {
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
       if (item == null || !"무기".equals(item.type()) || item.detail() == null) continue;
@@ -655,7 +1900,7 @@ public class SpecUpService {
 
   /**
    * 재련 +1·상급 재련 +1: 무기·방어구마다. Δ전투력은 시뮬레이터(재련 모델)가 정한다. 일반 재련 비용은 재련 계획의 기대 소모 × 재료 시세 캐시(L30 후속),
-   * 상급 재련은 계획 범위 밖이라 UNKNOWN이다.
+   * 상급 재련은 상급 재련 기대 비용 모델(계산 검증 명세 2026-11-22) × 같은 시세 캐시다.
    */
   private void refines(
       CharacterLoadout loadout,
@@ -664,7 +1909,10 @@ public class SpecUpService {
       List<Planned> planned) {
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !WEAPON_ARMOR.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !WEAPON_ARMOR.contains(item.type())
+          || item.detail() == null) continue;
       var refine = item.detail().refineLevel();
       if (refine != null && refine >= 10 && refine < 25)
         // 다음 단계부터 재련 계획 최대 단계까지 줄마다 따로(누적 Δ·누적 비용, #585). 계획이 다루지 않는 장비는 +1 줄 하나.
@@ -711,7 +1959,7 @@ public class SpecUpService {
                 item.grade(),
                 null,
                 change(Kind.EQUIPMENT_ADVANCED_REFINE, null, index, advanced + 1, null, null),
-                SpecUpCost.REFINE_COST_UNCONFIRMED));
+                advancedRefineCost(item, advanced, advanced + 1, prices, pricesAt)));
     }
   }
 
@@ -719,39 +1967,216 @@ public class SpecUpService {
    * 팔 보호구(완갑) 재련 +1(#575): kind는 EQUIPMENT_REFINE(index = 완갑 장비), 시뮬레이터 입력은 ARM_GUARD(목표 단계, 목표 단계의
    * 등급 — 지금 등급의 최대 단계를 넘으면 승급). 비용은 완갑 재련 규칙(확률·재료)을 아직 넣지 않아 UNKNOWN이다.
    */
-  private void armGuard(CharacterLoadout loadout, List<Planned> planned) {
+  /**
+   * 팔 보호구 재련: 지금 단계 + 1 … 25 목표마다 한 줄(일반 재련 다단계 줄과 같은 규칙, 비교 기준 B도 지금 단계에서 목표까지 줄을 낸다). 목표가 등급의 끝을
+   * 넘으면 승급한 등급으로 계산한다.
+   */
+  private void armGuard(
+      CharacterLoadout loadout,
+      java.util.Optional<RefiningMaterialPriceService.Prices> prices,
+      Instant[] pricesAt,
+      List<Planned> planned) {
     var item = SpecUpKrakenScore.armGuardItem(loadout);
     if (item == null || item.detail() == null || item.detail().refineLevel() == null) return;
     int refine = item.detail().refineLevel();
     if (refine < 0 || refine >= 25) return;
-    var grade = kraken.armGuardGrade(item.grade(), refine + 1);
-    if (grade == null) return;
-    planned.add(
-        new Planned(
-            "EQUIPMENT_REFINE:" + loadout.equipment().indexOf(item) + ":" + (refine + 1),
-            Kind.EQUIPMENT_REFINE.name(),
-            item.name(),
-            "+" + refine,
-            "+" + (refine + 1) + (grade.equals(item.grade()) ? "" : " " + grade),
-            item.icon(),
-            item.grade(),
+    for (int target = refine + 1; target <= 25; target++) {
+      var grade = kraken.armGuardGrade(item.grade(), target);
+      if (grade == null) break;
+      var breakdown = armGuardBreakdown(refine, target, prices);
+      if ("OK".equals(breakdown.cost().status())
+          && (pricesAt[0] == null || breakdown.prices().observedAt().isBefore(pricesAt[0])))
+        pricesAt[0] = breakdown.prices().observedAt();
+      planned.add(armGuardRow(loadout, item, refine, target, grade, breakdown.cost()));
+    }
+  }
+
+  private Planned armGuardRow(
+      CharacterLoadout loadout,
+      CharacterLoadout.Equipment item,
+      int refine,
+      int target,
+      String grade,
+      SpecUpCost cost) {
+    return new Planned(
+        "EQUIPMENT_REFINE:" + loadout.equipment().indexOf(item) + ":" + target,
+        Kind.EQUIPMENT_REFINE.name(),
+        item.name(),
+        "+" + refine,
+        "+" + target + (grade.equals(item.grade()) ? "" : " " + grade),
+        item.icon(),
+        item.grade(),
+        null,
+        new Change(
+            Kind.ARM_GUARD,
             null,
-            new Change(
-                Kind.ARM_GUARD,
-                null,
-                null,
-                null,
-                refine + 1,
-                null,
-                null,
-                null,
-                grade,
-                null,
-                null,
-                null,
-                null,
-                null),
-            SpecUpCost.ARM_GUARD_COST_UNCONFIRMED));
+            null,
+            null,
+            target,
+            null,
+            null,
+            null,
+            grade,
+            null,
+            null,
+            null,
+            null,
+            null),
+        cost);
+  }
+
+  /**
+   * 팔 보호구(완갑) 지금 단계 refine에서 target까지 누적 비용 내역. 단계마다 회차별 최적 전략(시도마다 쓸 숨결 수를 골라 기대 비용 최소, 용암·빙하는 싼
+   * 숨결부터, 장인의 기운·실패 횟수는 단계 시작에서 0)으로 풀고 단계 비용을 더한다(일반 재련과 같은 방식). PM 총괄 10-25: 숨결을 사는 편이 싸면 사는 비용을
+   * 낸다 — 비교 기준 B는 기본 설정에서 숨결을 사지 않아 조금 비싸게 나온다(증명된 차이). 성장 지원·책은 없다. 재료·파편·숨결 시세가 하나라도 없으면 PENDING.
+   */
+  RefineBreakdown armGuardBreakdown(
+      int refine, int target, java.util.Optional<RefiningMaterialPriceService.Prices> prices) {
+    if (refine < 0 || target <= refine || target > 25)
+      return new RefineBreakdown(null, false, null, SpecUpCost.ARM_GUARD_COST_UNCONFIRMED);
+    if (prices.isEmpty())
+      return new RefineBreakdown(null, false, null, SpecUpCost.REFINE_PRICE_PENDING);
+    var unitPrices = prices.get();
+    var stages = new ArrayList<RefiningPlan.StagePlan>();
+    var totals = new java.util.LinkedHashMap<String, BigDecimal>();
+    var gold = BigDecimal.ZERO;
+    boolean breath = false;
+    for (int stage = refine + 1; stage <= target; stage++) {
+      var rule = vambrace.stage(stage);
+      var stagePrices = vambracePrices(rule, unitPrices);
+      if (stagePrices == null)
+        return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
+      var optimal =
+          stageCache(stagePrices)
+              .get(
+                  vambraceKey(rule, stagePrices),
+                  () -> com.loakraken.refining.domain.RefiningOptimal.calculate(rule, stagePrices))
+              .orElse(null);
+      if (optimal == null)
+        return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
+      breath |= optimal.usesBreath();
+      double attempts = optimal.expectedAttempts();
+      var quantities = new ArrayList<RefiningPlan.Quantity>();
+      for (var material : rule.materials())
+        quantities.add(quantity(material.name(), material.count() * attempts, totals));
+      quantities.add(quantity(RefiningPlan.SHARD, rule.shard() * attempts, totals));
+      // 시도마다 싼 숨결부터 채우므로 싼 숨결 = 전체 - 비싼 숨결(풀이와 같은 순서: 값 오름차순).
+      var byPrice =
+          rule.breaths().stream()
+              .sorted(java.util.Comparator.comparing(b -> stagePrices.get(b.name())))
+              .toList();
+      double second = optimal.expectedSecondBreaths();
+      double first = optimal.expectedBreaths() - second;
+      if (first > 0) quantities.add(quantity(byPrice.get(0).name(), first, totals));
+      if (second > 0 && byPrice.size() > 1)
+        quantities.add(quantity(byPrice.get(1).name(), second, totals));
+      var stageGold = exact(rule.gold() * attempts);
+      gold = gold.add(stageGold);
+      stages.add(
+          new RefiningPlan.StagePlan(
+              stage,
+              optimal.firstRateBp(),
+              exact(attempts),
+              0,
+              0,
+              0,
+              quantities,
+              List.of(),
+              stageGold,
+              0,
+              null));
+    }
+    var expected = new ArrayList<RefiningPlan.Quantity>();
+    totals.forEach((name, amount) -> expected.add(new RefiningPlan.Quantity(name, amount)));
+    var plan = new RefiningPlan(stages, expected, List.of(), gold, 0);
+    var total = plan.expectedGold();
+    for (var quantity : plan.expectedMaterials()) {
+      if (quantity.amount().signum() == 0) continue;
+      var unit = unitPrices.unit(quantity.name()).orElse(null);
+      if (unit == null)
+        return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
+      total = total.add(quantity.amount().multiply(unit));
+    }
+    return new RefineBreakdown(
+        plan,
+        breath,
+        unitPrices,
+        SpecUpCost.armGuardExpected(total.setScale(0, RoundingMode.CEILING).longValue()));
+  }
+
+  /** 0골드 재료 묶음(#1157)으로 만든 단계 풀이를 따로 두는 수. 공유 단계 캐시(영수증과 함께 쓰는 512개)를 밀어내지 않게. */
+  static final int FREE_STAGE_CACHE_MAX = 128;
+
+  private final java.util.Map<
+          String, java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+      freeStageEntries =
+          new java.util.LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                java.util.Map.Entry<
+                        String,
+                        java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+                    eldest) {
+              return size() > FREE_STAGE_CACHE_MAX;
+            }
+          };
+
+  private final com.loakraken.refining.domain.OptimalStageCache freeStageCache =
+      (key, compute) -> {
+        synchronized (freeStageEntries) {
+          var cached = freeStageEntries.get(key);
+          if (cached != null) return cached;
+        }
+        var result = java.util.Optional.ofNullable(compute.get());
+        synchronized (freeStageEntries) {
+          freeStageEntries.put(key, result);
+        }
+        return result;
+      };
+
+  /**
+   * 단계 풀이 캐시 고르기. 시장 시세는 0이 아니므로 1개 값이 0인 재료가 있으면 freeCurrencies로 덮은 값이다 — 그런 풀이는 따로 둔 작은 캐시를 쓴다(공유
+   * 캐시를 묶음 조합으로 밀어내지 않게, #1099 사용자 가격 풀이와 같은 생각). 파라미터가 없으면 지금처럼 공유 캐시.
+   */
+  private com.loakraken.refining.domain.OptimalStageCache stageCache(
+      java.util.Map<String, BigDecimal> stagePrices) {
+    for (var price : stagePrices.values())
+      if (price != null && price.signum() == 0) return freeStageCache;
+    return optimalCache;
+  }
+
+  /** 팔 보호구 단계 재료·파편·숨결 두 가지 1개 값. 하나라도 없으면 null(PENDING). */
+  private static java.util.Map<String, BigDecimal> vambracePrices(
+      com.loakraken.refining.domain.VambraceRules.Stage rule,
+      RefiningMaterialPriceService.Prices prices) {
+    var map = new java.util.HashMap<String, BigDecimal>();
+    for (var material : rule.materials()) {
+      if (material.count() == 0) continue;
+      var unit = prices.unit(material.name()).orElse(null);
+      if (unit == null) return null;
+      map.put(material.name(), unit);
+    }
+    if (rule.shard() > 0) {
+      var unit = prices.unit(RefiningPlan.SHARD).orElse(null);
+      if (unit == null) return null;
+      map.put(RefiningPlan.SHARD, unit);
+    }
+    for (var breath : rule.breaths()) {
+      var unit = prices.unit(breath.name()).orElse(null);
+      if (unit == null) return null;
+      map.put(breath.name(), unit);
+    }
+    return map;
+  }
+
+  /** 팔 보호구 단계표는 하나뿐이고(등급별 표 없음) 성장 지원이 없어 골드 비율이 늘 1이라, 키는 단계와 그 단계 시세면 된다. */
+  private static String vambraceKey(
+      com.loakraken.refining.domain.VambraceRules.Stage rule,
+      java.util.Map<String, BigDecimal> prices) {
+    var key = new StringBuilder("spec-up:VAMBRACE:").append(rule.targetStage());
+    new java.util.TreeMap<>(prices)
+        .forEach((name, unit) -> key.append('|').append(name).append('=').append(unit));
+    return key.toString();
   }
 
   /**
@@ -778,6 +2203,36 @@ public class SpecUpService {
         && (pricesAt[0] == null || breakdown.prices().observedAt().isBefore(pricesAt[0])))
       pricesAt[0] = breakdown.prices().observedAt();
     return breakdown.cost();
+  }
+
+  /**
+   * 상급 재련 from → to 기대 비용(계산 검증 명세 2026-11-22). 업화 무기·방어구만(전율은 후보 없음, 계열을 모르면 미확정). 재료 시세 캐시가 없거나
+   * 기본 재료 시세가 없으면 PRICE_PENDING. 숨결·책 시세가 없으면 그 재료를 쓰는 조합을 빼고 고른다.
+   */
+  public SpecUpCost advancedRefineCost(
+      CharacterLoadout.Equipment item,
+      int from,
+      int to,
+      java.util.Optional<RefiningMaterialPriceService.Prices> prices,
+      Instant[] pricesAt) {
+    // 스위치가 꺼져 있으면 #1081 전과 같은 값(풀이 없음).
+    if (!advancedRefineCostEnabled()) return SpecUpCost.REFINE_COST_UNCONFIRMED;
+    if (refineGrade(item.name()) != RefiningRules.Grade.UPHWA)
+      return SpecUpCost.REFINE_COST_UNCONFIRMED;
+    if (prices.isEmpty()) return SpecUpCost.REFINE_PRICE_PENDING;
+    var unit = prices.get();
+    var result =
+        com.loakraken.refining.domain.AdvancedRefineCost.expected(
+            advancedRules,
+            "무기".equals(item.type()) ? "WEAPON" : "ARMOR",
+            from,
+            to,
+            name -> unit.unit(name).orElse(null));
+    if (result == null) return SpecUpCost.REFINE_PRICE_PENDING;
+    if (pricesAt[0] == null || unit.observedAt().isBefore(pricesAt[0]))
+      pricesAt[0] = unit.observedAt();
+    return SpecUpCost.advancedRefineExpected(
+        result.expectedGold().setScale(0, java.math.RoundingMode.CEILING).longValueExact());
   }
 
   /**
@@ -808,7 +2263,9 @@ public class SpecUpService {
   /** 재련 +2 단계 이상 줄(목표 단계가 지금 단계 + 1보다 큼). */
   private static boolean laterRefineStage(Planned plan) {
     if (!Kind.EQUIPMENT_REFINE.name().equals(plan.kind()) || plan.change() == null) return false;
-    var target = plan.change().refine();
+    // 팔 보호구 줄은 목표 단계가 level에 있다.
+    var target =
+        plan.change().kind() == Kind.ARM_GUARD ? plan.change().level() : plan.change().refine();
     return target != null && !plan.from().equals("+" + (target - 1));
   }
 
@@ -871,7 +2328,7 @@ public class SpecUpService {
       var stagePrices = stagePrices(rule, unitPrices);
       if (stagePrices == null) return pending(grade, type, refine, target, unitPrices);
       var optimal =
-          optimalCache
+          stageCache(stagePrices)
               .get(
                   optimalKey(grade, type, rule, goldRate, stagePrices),
                   () ->
@@ -1014,7 +2471,13 @@ public class SpecUpService {
    * #575), 그럴 수 없으면 종류마다 한 줄로 알린다(지원 현황표: 계산식 미확정). 팔찌·아크 그리드·아크 패시브는 한 줄 그대로.
    */
   private void others(
-      CharacterLoadout loadout, List<Planned> planned, SpecUpKrakenScore.Context context) {
+      CharacterResult snapshot,
+      List<Planned> planned,
+      SpecUpKrakenScore.Context context,
+      Instant[] pricesAt,
+      MarketAuctionService.PolishFill fill,
+      Map<String, CorePointPricing.Swap> coreSwaps) {
+    var loadout = snapshot.details().loadout();
     boolean bracelet =
         loadout.equipment().stream()
             .anyMatch(
@@ -1032,12 +2495,20 @@ public class SpecUpService {
                         && !item.detail().polishEffects().isEmpty());
     if (bracelet) planned.add(Planned.line(Kind.BRACELET_EFFECT, "팔찌 효과"));
     var scored = context.available();
+    // 서포터 연마 후보는 비교 기준 B의 서포터 옵션 표·등급 사다리로 만든다(딜러와 규칙이 다름).
+    // 연마 종류를 뺐으면 연마 후보를 만들지 않는다(시세 칸 채우기도 쓰지 않음). 줄은 build에서 빠진다.
     var polishRows =
-        scored ? SpecUpScoreCandidates.polish(context.input(), loadout, polishValues) : null;
-    if (polishRows != null) planned.addAll(polishRows);
-    else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
+        !scored || removedKinds().removes(Kind.POLISH.name())
+            ? null
+            : context.support()
+                ? SpecUpSupportPolish.rows(kraken, context, loadout, polishValues)
+                : SpecUpScoreCandidates.polish(context.input(), loadout, polishValues);
+    if (polishRows != null) {
+      for (var row : polishRows)
+        planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
+    } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
+      arkGridCores(snapshot, planned, coreSwaps);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -1047,6 +2518,121 @@ public class SpecUpService {
     var stoneRows = scored ? SpecUpScoreCandidates.stone(kraken, context, loadout) : null;
     if (stoneRows != null) planned.addAll(stoneRows);
     else planned.add(Planned.line("ABILITY_STONE", "어빌리티 스톤 교체"));
+  }
+
+  /**
+   * 아크 그리드 코어 줄(PM 총괄 12-01): 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩. 전투력은
+   * 시뮬레이터 ARK_GRID_CORE(같은 코어 표, 사이 포인트는 아래 구간), 크라켄 점수는 점수 입력의 그 코어 포인트를 바꿔 잰다. 젬 교체를 가정할 수
+   * 있으면(CorePointPricing, CORE_GEM_SWAP_EXPECTED — 딜러·시세가 있을 때) 비용은 그 교체의 기대 비용, 전투력은 그 교체의 기대
+   * 변화(바꾸는 젬의 옵션이 빠지는 것까지)이고 효율 순위에 든다. Δ크라켄 점수는 비우고 이유를 준다(PM 총괄 12-01 계획 (a) 1단계, coreSwaps에 줄
+   * id별 교체). 매길 수 없으면 미확정(CORE_COST_UNCONFIRMED, 전투력·점수는 코어 포인트만 바꾼 값, 효율 순위 밖). 목록에만 있고 추천 순서·목표
+   * 경로에는 넣지 않는다. 계산하지 않는 코어(혼돈의 별 : 무기·확인하지 않은 코어·읽지 못함)만 있고 줄이 하나도 없으면 예전처럼 종류 한 줄로 알린다.
+   */
+  private void arkGridCores(
+      CharacterResult snapshot,
+      List<Planned> planned,
+      Map<String, CorePointPricing.Swap> coreSwaps) {
+    var loadout = snapshot.details().loadout();
+    boolean unsupported = false;
+    int before = planned.size();
+    for (var slot : loadout.arkGrid().slots()) {
+      if (slot == null || slot.index() == null || slot.grade() == null || slot.point() == null) {
+        unsupported = true;
+        continue;
+      }
+      var targets = simulator.arkGridCoreTargets(slot);
+      // 계산하지 않는 코어는 표 구간이 없다(빈 목록). 이미 상한이면 줄이 없다.
+      if (targets.isEmpty() && !simulator.arkGridCoreCalculable(slot)) {
+        unsupported = true;
+        continue;
+      }
+      var swaps =
+          corePointPricing == null || targets.isEmpty()
+              ? java.util.Map.<Integer, CorePointPricing.Swap>of()
+              : corePointPricing.swaps(snapshot, slot, targets);
+      for (var point : targets) {
+        var id = "ARK_GRID_CORE:" + slot.index() + ":" + point;
+        var swap = swaps.get(point);
+        if (swap != null) coreSwaps.put(id, swap);
+        planned.add(
+            new Planned(
+                id,
+                Kind.ARK_GRID_CORE.name(),
+                slot.name(),
+                slot.grade() + " " + slot.point() + "P",
+                slot.grade() + " " + point + "P",
+                slot.icon(),
+                slot.grade(),
+                null,
+                new Change(
+                    Kind.ARK_GRID_CORE,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    slot.grade(),
+                    null,
+                    null,
+                    null,
+                    slot.index(),
+                    point,
+                    null,
+                    null,
+                    null),
+                swap == null ? SpecUpCost.CORE_COST_UNCONFIRMED : swap.cost(),
+                null,
+                null,
+                null,
+                null));
+      }
+    }
+    if (planned.size() == before && unsupported)
+      planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
+  }
+
+  /** 연마 교체 줄의 비용(비교 기준 B: 목표 조합 시세 − 지금 조합 시세(거래 가능할 때)). 계산할 수 없으면 미확정, 채우는 중이면 PENDING. */
+  private SpecUpCost polishCost(
+      CharacterLoadout loadout,
+      SpecUpKrakenScore.Context context,
+      Planned row,
+      MarketAuctionService.PolishFill fill,
+      Instant[] pricesAt) {
+    return polishCost(loadout, context, row, fill, pricesAt, false);
+  }
+
+  /** afterTop: '상·상 뒤' 셋째 줄 후보(목표 시세 키에 고정값을 남김, SpecUpPolishCost.cost의 targetKeepFlat). */
+  private SpecUpCost polishCost(
+      CharacterLoadout loadout,
+      SpecUpKrakenScore.Context context,
+      Planned row,
+      MarketAuctionService.PolishFill fill,
+      Instant[] pricesAt,
+      boolean afterTop) {
+    if (!(row.kraken() instanceof SpecUpKrakenScore.Polish polish)) return row.cost();
+    int index = Integer.parseInt(row.id().split(":")[1]);
+    var item = loadout.equipment().get(index);
+    var current = new ArrayList<String>();
+    context
+        .input()
+        .path("armory")
+        .path("accessory")
+        .path(polish.slot())
+        .path("option")
+        .forEach(line -> current.add(line.asString("")));
+    return SpecUpPolishCost.cost(
+        auctions,
+        fill,
+        polishPriceFill,
+        context.support(),
+        item,
+        current,
+        polish.option(),
+        polishValues,
+        pricesAt,
+        afterTop);
   }
 
   private static Change change(
@@ -1166,6 +2752,25 @@ public class SpecUpService {
           kraken);
     }
 
+    Planned withCost(SpecUpCost next) {
+      return new Planned(
+          id,
+          kind,
+          target,
+          from,
+          to,
+          icon,
+          grade,
+          skillName,
+          change,
+          next,
+          emptySlot,
+          baseAttackPctFrom,
+          baseAttackPctTo,
+          gemType,
+          kraken);
+    }
+
     static Planned line(Kind kind, String target) {
       return line(kind.name(), target);
     }
@@ -1206,7 +2811,11 @@ public class SpecUpService {
           baseAttackPctTo,
           null,
           null,
-          gemType);
+          gemType,
+          null,
+          null,
+          null,
+          null);
     }
   }
 }

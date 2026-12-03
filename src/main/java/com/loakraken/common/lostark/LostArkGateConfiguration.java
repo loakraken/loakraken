@@ -21,7 +21,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * 하나 더 만들면 Boot 자동 구성이 꺼지므로, 연결은 빈이 아닌 {@link GateRedis} 안에서 만든다.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({LostArkGateProperties.class, ClientLimitProperties.class})
+@EnableConfigurationProperties({
+  LostArkGateProperties.class,
+  ClientLimitProperties.class,
+  CrawlerVerifyProperties.class,
+  ByokProperties.class
+})
 class LostArkGateConfiguration {
   @Bean
   GateRedis lostArkGateRedis(
@@ -53,18 +58,24 @@ class LostArkGateConfiguration {
     return new ValkeyGateStore(redis.template(), keyId(gate, lostArk));
   }
 
+  /** 클라이언트 한도 창 시계. 운영은 앱 시계 그대로(통합 테스트만 {@code @Primary}로 바꿔 끼운다). */
+  @Bean
+  ClientLimitClock clientLimitClock(Clock clock) {
+    return new ClientLimitClock(clock);
+  }
+
   @Bean
   ClientLimiter clientLimiter(
       GateRedis redis,
       ClientLimitProperties limits,
       LostArkProperties lostArk,
-      Clock clock,
+      ClientLimitClock clock,
       io.micrometer.core.instrument.MeterRegistry registry) {
     ClientLimitStore store =
         redis.template() == null
             ? new ClientLimitStore.Memory()
             : new ClientLimitStore.Valkey(redis.template());
-    return new ClientLimiter(limits, store, clock, registry, lostArk.apiKey());
+    return new ClientLimiter(limits, store, clock.clock(), registry, lostArk.apiKey());
   }
 
   /**
@@ -96,14 +107,50 @@ class LostArkGateConfiguration {
     }
   }
 
+  /** 검색봇 표시 요청의 주소 확인(역방향 DNS + 정방향 확인, 결과는 주소마다 남김). */
+  @Bean
+  CrawlerVerifier crawlerVerifier(
+      CrawlerVerifyProperties crawlers,
+      Clock clock,
+      io.micrometer.core.instrument.MeterRegistry registry) {
+    return CrawlerVerifier.system(crawlers, clock, registry);
+  }
+
   @Bean
   org.springframework.boot.web.servlet.FilterRegistrationBean<ClientLimitFilter> clientLimitFilter(
-      ClientLimiter limiter) {
+      ClientLimiter limiter, CrawlerVerifier crawlers) {
     var registration =
         new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
-            new ClientLimitFilter(limiter));
+            new ClientLimitFilter(limiter, crawlers));
     registration.addUrlPatterns("/api/v1/*");
     registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 10);
+    return registration;
+  }
+
+  /** 사용자 키(BYOK) 게이트. 키별 카운터는 클라이언트 한도와 같은 저장소(Valkey, 없으면 메모리)에 HMAC id로만 둔다. */
+  @Bean
+  UserKeyGate userKeyGate(
+      GateRedis redis,
+      ByokProperties byok,
+      ClientLimiter limiter,
+      LostArkMetrics metrics,
+      Clock clock) {
+    ClientLimitStore store =
+        redis.template() == null
+            ? new ClientLimitStore.Memory()
+            : new ClientLimitStore.Valkey(redis.template());
+    return new UserKeyGate(byok, limiter, store, metrics, clock);
+  }
+
+  /** 클라이언트 한도 필터 바로 뒤(형식 오류도 그 한도에 먼저 세어지게). */
+  @Bean
+  org.springframework.boot.web.servlet.FilterRegistrationBean<UserKeyFilter> userKeyFilter(
+      ByokProperties byok, ClientLimiter limiter) {
+    var registration =
+        new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
+            new UserKeyFilter(byok, limiter));
+    registration.addUrlPatterns("/api/v1/*");
+    registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 11);
     return registration;
   }
 

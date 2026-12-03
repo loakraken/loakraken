@@ -15,9 +15,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 크라켄 점수 입력 변환(#559) 고정 테스트: 같은 시각에 받은 기준 캐릭터 6명(l01~l06)과 서폿 공증 조건(스킬 + 빠른 준비)이 참인 서폿 표본 1명(l07)의
- * 공식 armories 응답(변환기가 읽는 부분만, 식별 정보 없음)을 바꾼 입력이 비교 기준 B 입력의 '엔진이 읽는 경로' 값과 같고, 그 입력의 점수가 비교 기준 B
- * 점수와 double 끝자리까지 같은지 본다.
+ * 크라켄 점수 입력 변환(#559) 고정 테스트: 같은 시각에 받은 표본 A 6명(l01~l06)과 서폿 공증 조건(스킬 + 빠른 준비)이 참인 서폿 표본 1명(l07)의 공식
+ * armories 응답(변환기가 읽는 부분만, 식별 정보 없음)을 바꾼 입력이 비교 기준 B 입력의 '엔진이 읽는 경로' 값과 같고, 그 입력의 점수가 비교 기준 B 점수와
+ * double 끝자리까지 같은지 본다.
  */
 class KrakenScoreInputMapperTest {
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -117,6 +117,99 @@ class KrakenScoreInputMapperTest {
         .isEqualTo(doc.path("expectedScore").asDouble());
   }
 
+  /**
+   * 완갑이 둘이면(#1175, 재련 모델 #1171과 같은 규칙) 크라켄 점수와 딜러 전투력을 내지 않는다: 완갑 칸을 비우고 읽지 못한 칸(unparsed)에 남겨, 점수
+   * 가능 여부(scorable)와 딜러 전투력 입력 확인(complete)이 모두 막는다. 완갑 하나는 그대로.
+   */
+  @Test
+  void 완갑이_둘이면_점수와_딜러_전투력을_내지_않는다() throws IOException {
+    var raw = read("l01").path("raw").deepCopy();
+    var single = KrakenScoreInputMapper.from(raw);
+    assertThat(single.path("unparsed").toString()).doesNotContain("vambrace");
+    assertThat(single.at("/armory/equipment/vambrace/baseAtkFlat").isNumber()).isTrue();
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(single)).isTrue();
+    JsonNode guard = null;
+    for (var item : raw.path("ArmoryEquipment"))
+      if ("완갑".equals(item.path("Type").asString(""))) guard = item;
+    assertThat(guard).isNotNull();
+    ((tools.jackson.databind.node.ArrayNode) raw.path("ArmoryEquipment")).add(guard.deepCopy());
+    var twice = KrakenScoreInputMapper.from(raw);
+    assertThat(twice.path("unparsed").toString()).contains("armory.equipment.vambrace.count");
+    assertThat(twice.at("/armory/equipment/vambrace/baseAtkFlat").isNumber()).isFalse();
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(twice)).isFalse();
+    assertThat(DealerCombatPower.complete(twice)).isFalse();
+  }
+
+  /**
+   * 완갑이 있는데 기본 공격력 +N을 읽지 못하면(줄 없음·숫자 없음·'+,'·툴팁 빔) 엔진이 0으로 계산하므로 점수를 내지 않는다(계산 검증 11-30 16:42: 실제
+   * 원문 3,803.49가 OK 3,697.37·3,310.58로 나오던 모양). 실제 원문(중립 이름)에서 그 토큰만 바꿨다.
+   */
+  @Test
+  void 완갑_칸을_하나라도_읽지_못하면_점수를_내지_않는다() throws IOException {
+    var original =
+        MAPPER.readTree(
+            new ClassPathResource("combat-power/avatar-grade-mid-20261129.json")
+                .getContentAsString(StandardCharsets.UTF_8));
+    assertThat(
+            com.loakraken.character.application.KrakenScoreService.scorable(
+                KrakenScoreInputMapper.from(original)))
+        .isTrue();
+    var shapes = new java.util.LinkedHashMap<String, java.util.function.UnaryOperator<String>>();
+    shapes.put("줄 없음", t -> t.replace("<BR>기본 공격력 +5980", ""));
+    shapes.put("숫자 없음", t -> t.replace("기본 공격력 +5980", "기본 공격력 +"));
+    shapes.put("'+,'", t -> t.replace("기본 공격력 +5980", "기본 공격력 +,"));
+    shapes.put("툴팁 빔", t -> "");
+    for (var shape : shapes.entrySet()) {
+      var raw = original.deepCopy();
+      int changed = 0;
+      for (var item : raw.path("ArmoryEquipment"))
+        if ("완갑".equals(item.path("Type").asString(""))) {
+          var before = item.path("Tooltip").asString("");
+          var after = shape.getValue().apply(before);
+          if (!after.equals(before)) changed++;
+          ((tools.jackson.databind.node.ObjectNode) item).put("Tooltip", after);
+        }
+      assertThat(changed).as(shape.getKey()).isEqualTo(1);
+      var input = KrakenScoreInputMapper.from(raw);
+      assertThat(com.loakraken.character.application.KrakenScoreService.scorable(input))
+          .as(shape.getKey())
+          .isFalse();
+      assertThat(DealerCombatPower.complete(input)).as(shape.getKey()).isFalse();
+    }
+  }
+
+  /**
+   * 정수가 int를 넘거나(카르마 '99999999999레벨') Type 없는 장비가 있으면 그 칸이 null(엔진은 0)이 되므로 읽지 못한 칸 표시를 남기고 점수·딜러
+   * 전투력을 내지 않는다(#1179, 코드 리뷰 #1181 P1). 기준 원문은 표시 없음.
+   */
+  @Test
+  void 숫자가_넘치거나_Type_없는_장비면_점수를_내지_않는다() throws IOException {
+    var base = read("l01").path("raw");
+    var plain = KrakenScoreInputMapper.from(base);
+    assertThat(plain.path("unparsed").toString())
+        .doesNotContain("number.overflow")
+        .doesNotContain("armory.equipment.type");
+    var overflow = base.deepCopy();
+    for (var point : overflow.path("ArkPassive").path("Points"))
+      if ("깨달음".equals(point.path("Name").asString("")))
+        ((tools.jackson.databind.node.ObjectNode) point).put("Description", "6랭크 99999999999레벨");
+    var overflowInput = KrakenScoreInputMapper.from(overflow);
+    assertThat(overflowInput.path("unparsed").toString()).contains("number.overflow");
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(overflowInput))
+        .isFalse();
+    assertThat(DealerCombatPower.complete(overflowInput)).isFalse();
+    var noType = base.deepCopy();
+    for (var item : noType.path("ArmoryEquipment"))
+      if ("반지".equals(item.path("Type").asString(""))) {
+        ((tools.jackson.databind.node.ObjectNode) item).remove("Type");
+        break;
+      }
+    var noTypeInput = KrakenScoreInputMapper.from(noType);
+    assertThat(noTypeInput.path("unparsed").toString()).contains("armory.equipment.type");
+    assertThat(com.loakraken.character.application.KrakenScoreService.scorable(noTypeInput))
+        .isFalse();
+  }
+
   @Test
   void 빈_원문이나_모르는_모양이어도_예외_없이_빈_입력을_만든다() throws IOException {
     for (var raw :
@@ -184,6 +277,26 @@ class KrakenScoreInputMapperTest {
     assertThat(input.path("armory").path("abilityStone").path("attackbonus").asDouble())
         .isEqualTo(base.path("armory").path("abilityStone").path("attackbonus").asDouble());
     // 이 레벨이 점수에 주는 영향(질풍노도 속도 계산)은 엔진 고정 테스트·계산 검증 대조가 원본 값으로 확인한다.
+  }
+
+  @Test
+  void 보주_낙원력에_쉼표가_붙어도_같은_값과_점수를_만든다() throws IOException {
+    // 합성: l01 보주 원문의 낙원력 숫자에 천 단위 쉼표를 넣는다. 첫 묶음만 읽으면 낙원력이 35가 되어 점수가 바뀐다.
+    var doc = read("l01");
+    var raw = doc.path("raw").deepCopy();
+    int replaced = 0;
+    for (var item : raw.path("ArmoryEquipment")) {
+      if (!"보주".equals(item.path("Type").asString(""))) continue;
+      var tooltip = item.path("Tooltip").asString("");
+      var changed = tooltip.replace("최대 낙원력 : 35647915", "최대 낙원력 : 35,647,915");
+      if (!changed.equals(tooltip)) replaced++;
+      ((tools.jackson.databind.node.ObjectNode) item).put("Tooltip", changed);
+    }
+    assertThat(replaced).isOne();
+    var input = KrakenScoreInputMapper.from(raw);
+    assertThat(input.path("armory").path("orb").path("trinity").asLong()).isEqualTo(35647915L);
+    assertThat(KrakenScoreEngine.dealerScore(input, TABLES))
+        .isEqualTo(doc.path("expectedScore").asDouble());
   }
 
   @Test

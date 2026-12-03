@@ -32,10 +32,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class MarketAuctionController {
   private final MarketAuctionService auctions;
   private final GemSkillFilterService gemSkills;
+  private final io.micrometer.core.instrument.MeterRegistry meters;
+  private final com.loakraken.market.application.MarketHistoryRangeService ranges;
 
-  public MarketAuctionController(MarketAuctionService auctions, GemSkillFilterService gemSkills) {
+  public MarketAuctionController(
+      MarketAuctionService auctions,
+      GemSkillFilterService gemSkills,
+      io.micrometer.core.instrument.MeterRegistry meters,
+      com.loakraken.market.application.MarketHistoryRangeService ranges) {
+    this.ranges = ranges;
     this.auctions = auctions;
     this.gemSkills = gemSkills;
+    this.meters = meters;
   }
 
   @GetMapping("/gems/skills")
@@ -53,12 +61,25 @@ public class MarketAuctionController {
   @GetMapping("/gems")
   @Operation(
       summary = "T4 보석 시세 표",
-      description = "겁화·작열 1~10레벨의 즉시 구매 최저가와 매물 수, 전일 대비. 빈 칸은 PENDING이며 잠시 뒤 다시 조회하면 채워집니다.")
+      description =
+          "겁화·작열 1~10레벨의 즉시 구매 최저가와 매물 수, 전일 대비. 최근 3분 안의 값이 없으면 마지막으로 관측한 값을 그 시각과 함께 주고(stale=true),"
+              + " 한 번도 관측하지 못한 칸만 PENDING입니다. 잠시 뒤 다시 조회하면 새 값으로 채워집니다.")
   @StandardErrors
   public ApiResponse<AuctionResponses.AuctionGemBoardResponse> gems() {
+    var cells = auctions.gems();
+    // 칸 상태별 응답 수(운영에서 '집계 중'·마지막 값이 얼마나 보이는지): fresh·stale·pending.
+    for (var cell : cells)
+      meters
+          .counter(
+              "loakraken.market.gem_board.cells",
+              "state",
+              cell.status() == MarketAuctionService.Status.PENDING
+                  ? "pending"
+                  : cell.stale() ? "stale" : "fresh")
+          .increment();
     return ApiResponse.of(
         MarketSuccessCode.AUCTION_GEMS_SUCCESS,
-        AuctionResponses.AuctionGemBoardResponse.from(auctions.gems()));
+        AuctionResponses.AuctionGemBoardResponse.from(cells));
   }
 
   @GetMapping("/gems/listings")
@@ -91,7 +112,7 @@ public class MarketAuctionController {
   @Operation(
       summary = "T4 장신구 시세 표",
       description =
-          "목걸이·귀걸이·반지별 핵심 연마 효과 조합(상상~하중, 서포터 귀걸이는 무공% 상·중·하)의 즉시 구매 최저가와 매물 수, 전일 대비. "
+          "목걸이·귀걸이·반지별 핵심 연마 효과 조합(상상~하상, 서포터 귀걸이는 무공% 상·중·하)의 즉시 구매 최저가와 매물 수, 전일 대비. "
               + "딜러: 적주피·추피 / 무공%·공% / 치피·치적. 서포터: 낙인력·아덴 / 무공% / 아피강·아공강.")
   @StandardErrors
   public ApiResponse<AuctionResponses.AuctionAccessoryBoardResponse> accessories(
@@ -111,6 +132,63 @@ public class MarketAuctionController {
         MarketSuccessCode.AUCTION_ACCESSORIES_SUCCESS,
         AuctionResponses.AuctionAccessoryBoardResponse.from(
             g, r, q, auctions.accessories(g, r, q)));
+  }
+
+  @GetMapping("/gems/history")
+  @Operation(
+      summary = "T4 보석 칸 기간 시세",
+      description =
+          "보석 시세 표 칸 하나(kind·level)의 일별 마지막 관측 최저가(LOAKraken 관측, 공식 일평균 아님). 공식 호출 없음. range는 7d·14d(기본)·30d·90d·365d이고 응답 range로 돌려줍니다. "
+              + "최신순, 저장 없는 날은 행 없음, 오늘은 partial=true. recordedSince는 처음 저장한 날, storedDays는 기간 안 저장 일수입니다. 저장소 장애는 503 MARKET_CACHE_UNAVAILABLE.")
+  @StandardErrors
+  public ApiResponse<AuctionResponses.AuctionCellHistoryResponse> gemHistory(
+      @Parameter(description = "겁화 또는 작열") @RequestParam @Pattern(regexp = "겁화|작열") String kind,
+      @Parameter(description = "1~10") @RequestParam @Min(1) @Max(10) int level,
+      @Parameter(description = "기간: 7d, 14d(기본), 30d, 90d, 365d")
+          @RequestParam(required = false)
+          @Pattern(regexp = com.loakraken.market.domain.MarketHistoryRange.PATTERN)
+          String range) {
+    return ApiResponse.of(
+        MarketSuccessCode.AUCTION_GEMS_SUCCESS,
+        AuctionResponses.AuctionCellHistoryResponse.from(
+            ranges.gemHistory(
+                kind, level, com.loakraken.market.domain.MarketHistoryRange.parse(range))));
+  }
+
+  @GetMapping("/accessories/history")
+  @Operation(
+      summary = "T4 장신구 칸 기간 시세",
+      description =
+          "장신구 시세 표 칸 하나의 일별 마지막 관측 최저가(LOAKraken 관측, 공식 일평균 아님). 공식 호출 없음. 칸은 표 조회와 같은 grade·role·minQuality와 표의 slot·levels(옵션 순서대로 LOW·MID·HIGH)로 지정하고, 표에 없는 조합은 400 INVALID_AUCTION_LEVELS. "
+              + "range는 7d·14d(기본)·30d·90d·365d. 최신순, 저장 없는 날은 행 없음, 오늘은 partial=true. 저장소 장애는 503 MARKET_CACHE_UNAVAILABLE.")
+  @StandardErrors
+  public ApiResponse<AuctionResponses.AuctionCellHistoryResponse> accessoryHistory(
+      @Parameter(description = "ANCIENT(고대, 기본) 또는 RELIC(유물)") @RequestParam(required = false)
+          AuctionCatalog.Grade grade,
+      @Parameter(description = "DEALER(기본) 또는 SUPPORT") @RequestParam(required = false)
+          AuctionCatalog.Role role,
+      @Parameter(description = "최소 품질 0~90(10 단위, 기본 70, 0이면 무관)")
+          @RequestParam(required = false)
+          @Min(0)
+          @Max(90)
+          Integer minQuality,
+      @Parameter(description = "NECKLACE, EARRING, RING") @RequestParam AuctionCatalog.Slot slot,
+      @Parameter(description = "옵션 순서대로 LOW·MID·HIGH를 쉼표로") @RequestParam @Size(min = 1, max = 2)
+          List<AuctionCatalog.Level> levels,
+      @Parameter(description = "기간: 7d, 14d(기본), 30d, 90d, 365d")
+          @RequestParam(required = false)
+          @Pattern(regexp = com.loakraken.market.domain.MarketHistoryRange.PATTERN)
+          String range) {
+    return ApiResponse.of(
+        MarketSuccessCode.AUCTION_ACCESSORIES_SUCCESS,
+        AuctionResponses.AuctionCellHistoryResponse.from(
+            ranges.accessoryHistory(
+                grade == null ? AuctionCatalog.Grade.ANCIENT : grade,
+                role == null ? AuctionCatalog.Role.DEALER : role,
+                quality(minQuality),
+                slot,
+                levels,
+                com.loakraken.market.domain.MarketHistoryRange.parse(range))));
   }
 
   @GetMapping("/accessories/listings")

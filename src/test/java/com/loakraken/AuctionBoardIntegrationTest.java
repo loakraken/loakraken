@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import com.loakraken.market.application.AuctionPort.AuctionCell;
 import com.loakraken.market.application.AuctionPort.AuctionListing;
 import com.loakraken.market.application.AuctionPort.AuctionPage;
 import com.loakraken.market.application.AuctionPort.AuctionQuery;
@@ -44,6 +45,7 @@ class AuctionBoardIntegrationTest {
   @MockitoBean AuctionSearchPort search;
   @Autowired com.loakraken.common.lostark.LostArkRequestGate gate;
   @Autowired io.micrometer.core.instrument.MeterRegistry meters;
+  @Autowired ClientLimitWindow window;
   private final JsonMapper mapper = new JsonMapper();
 
   @BeforeEach
@@ -56,6 +58,30 @@ class AuctionBoardIntegrationTest {
     if (limits != null) keys.addAll(limits);
     if (!keys.isEmpty()) redis.delete(keys);
     jdbc.sql("DELETE FROM auction_price_daily").update();
+  }
+
+  @Autowired com.loakraken.market.application.AuctionPort auctions;
+
+  @Test
+  void 마지막_값은_늦게_끝난_옛_관측이_새_값을_덮지_않는다() {
+    // 코드 리뷰 10-25: 무조건 덮어써서, 늦게 끝난 옛 관측이 새 값을 지우면 3분 칸이 빈 뒤 옛 시세가 보였다.
+    var key = "gem:test-last";
+    var newer = new AuctionCell(1_200_000L, 5, Instant.parse("2026-10-25T03:00:00Z"));
+    var older = new AuctionCell(900_000L, 4, Instant.parse("2026-10-25T02:59:00Z"));
+    auctions.saveLastCell(key, newer);
+    auctions.saveLastCell(key, older);
+    assertThat(auctions.findLastCell(key)).contains(newer);
+    // 같은 시각이나 더 새 관측은 바꾼다
+    var same = new AuctionCell(1_100_000L, 6, newer.observedAt());
+    auctions.saveLastCell(key, same);
+    assertThat(auctions.findLastCell(key)).contains(same);
+    var latest = new AuctionCell(1_000_000L, 7, Instant.parse("2026-10-25T03:05:00Z"));
+    auctions.saveLastCell(key, latest);
+    assertThat(auctions.findLastCell(key)).contains(latest);
+    // 관측 시각 없는 칸은 남기지 않고, 마지막 값 키는 만료가 없다
+    auctions.saveLastCell(key, new AuctionCell(1L, 1, null));
+    assertThat(auctions.findLastCell(key)).contains(latest);
+    assertThat(redis.getExpire("market:v1:auction-last:" + key)).isEqualTo(-1L);
   }
 
   @Test
@@ -93,8 +119,17 @@ class AuctionBoardIntegrationTest {
     assertThat(first.path("previousDayChangeRate").decimalValue()).isEqualByComparingTo("25.0");
     assertThat(data.at("/cells/1/previousDayChangeRate").isNull()).isTrue();
     assertThat(first.path("status").asText()).isEqualTo("READY");
+    assertThat(first.path("stale").asBoolean(true)).isFalse();
     ApiContractFixture.write("auction-gems.json", get("/api/v1/markets/auctions/gems").body());
     verify(search, times(20)).search(any());
+    // 3분 칸만 지우면(만료) 다음 요청은 앞 5칸만 다시 채우고, 나머지는 마지막 관측 값을 stale=true로 준다(관측 시각 그대로).
+    var observed = data.at("/cells/10/observedAt").asText();
+    redis.delete(redis.keys("market:v1:auction-cell:*"));
+    var again = mapper.readTree(get("/api/v1/markets/auctions/gems").body()).at("/data/cells/10");
+    assertThat(again.path("status").asText()).isEqualTo("READY");
+    assertThat(again.path("stale").asBoolean()).isTrue();
+    assertThat(again.path("observedAt").asText()).isEqualTo(observed);
+    verify(search, org.mockito.Mockito.atMost(25)).search(any());
     assertThat(
             jdbc.sql("SELECT COUNT(*) FROM auction_price_daily WHERE kst_date = :d")
                 .param("d", LocalDate.now(ZoneId.of("Asia/Seoul")))
@@ -122,7 +157,8 @@ class AuctionBoardIntegrationTest {
     assertThat(necklace.path("slot").asText()).isEqualTo("NECKLACE");
     assertThat(necklace.at("/options/0/shortName").asText()).isEqualTo("적주피");
     assertThat(necklace.at("/options/0/values/2").decimalValue()).isEqualByComparingTo("2.00");
-    assertThat(necklace.path("cells").size()).isEqualTo(8);
+    assertThat(necklace.path("cells").size()).isEqualTo(6);
+    assertThat(necklace.at("/cells/5/label").asText()).isEqualTo("하상");
     assertThat(necklace.at("/cells/1/label").asText()).isEqualTo("상중");
     assertThat(necklace.at("/cells/1/levels/1").asText()).isEqualTo("MID");
     ApiContractFixture.write(
@@ -142,6 +178,10 @@ class AuctionBoardIntegrationTest {
     ApiContractFixture.write(
         "auction-accessory-listings.json",
         get("/api/v1/markets/auctions/accessories/listings?slot=NECKLACE&levels=HIGH,HIGH").body());
+    // 표에서 뺀 중하 조합도 매물 목록으로는 그대로 검색한다(예전 링크가 400이 되지 않게).
+    var midLow = get("/api/v1/markets/auctions/accessories/listings?slot=NECKLACE&levels=MID,LOW");
+    assertThat(midLow.statusCode()).as(midLow.body()).isEqualTo(200);
+    assertThat(mapper.readTree(midLow.body()).at("/data/totalCount").asLong()).isEqualTo(25);
   }
 
   @Test
@@ -384,7 +424,7 @@ class AuctionBoardIntegrationTest {
 
   @Test
   void 시세표_칸_채우기도_요청_클라이언트의_공식_호출_한도에_매긴다() throws Exception {
-    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다. 딜러 장신구 표는 24칸이고 클라이언트 공식 한도는 분당 20이다.
+    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다. 딜러 장신구 표는 품질마다 18칸이고 클라이언트 공식 한도는 분당 20이다.
     when(search.search(any()))
         .thenAnswer(
             invocation -> {
@@ -395,22 +435,33 @@ class AuctionBoardIntegrationTest {
                 gate.release();
               }
             });
-    // 요청마다 최대 5칸: 4번의 요청이 20칸(클라이언트 한도 20)을 채우고, 5번째 요청의 첫 호출이 한도에 걸린다.
+    // 클라이언트 한도는 1분 고정 창이다. 21번의 호출이 한 창 안에 들어야 21번째가 걸린다(분 경계를 넘으면 새 창에서 허용) — 새 창에서 시작한다.
+    window.startFreshWindow();
+    // 요청마다 최대 5칸: 품질 70 표(보이는 18칸 먼저, 표에서 뺀 중하·하중 6칸은 그 뒤)를 4번의 요청이 20회 채워 클라이언트 한도 20에 닿고,
+    // 품질 90 표 요청의 첫 호출이 한도에 걸린다.
     HttpResponse<String> response = null;
-    for (int visit = 1; visit <= 5; visit++) {
+    for (int visit = 1; visit <= 4; visit++) {
       response =
           get("/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER", "203.0.113.40");
       assertThat(response.statusCode()).isEqualTo(200);
     }
-    var cells = new ArrayList<JsonNode>();
-    for (var slot : mapper.readTree(response.body()).at("/data/slots"))
-      for (var cell : slot.path("cells")) cells.add(cell);
-    assertThat(cells).hasSize(24);
-    assertThat(cells.stream().filter(cell -> cell.path("status").asText().equals("READY")))
-        .hasSize(20);
-    assertThat(cells.stream().filter(cell -> cell.path("status").asText().equals("PENDING")))
-        .hasSize(4);
+    assertThat(statuses(response)).containsOnly("READY").hasSize(18);
+    response =
+        get(
+            "/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER&minQuality=90",
+            "203.0.113.40");
+    assertThat(response.statusCode()).isEqualTo(200);
+    var statuses = statuses(response);
+    assertThat(statuses).hasSize(18);
+    assertThat(statuses).containsOnly("PENDING");
     verify(search, times(21)).search(any());
+  }
+
+  private List<String> statuses(HttpResponse<String> response) throws Exception {
+    var statuses = new ArrayList<String>();
+    for (var slot : mapper.readTree(response.body()).at("/data/slots"))
+      for (var cell : slot.path("cells")) statuses.add(cell.path("status").asText());
+    return statuses;
   }
 
   @Test

@@ -9,6 +9,7 @@ import com.loakraken.market.application.AuctionPort.AuctionPage;
 import com.loakraken.market.domain.GemSkillCatalog;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -61,6 +62,22 @@ public class GemSkillFilterService {
   public GemSkillCatalog catalog() {
     requireEnabled();
     return catalog;
+  }
+
+  /**
+   * 그 직업의 공식 보석 스킬 옵션 가운데 kind(겁화·작열)로 찾을 수 있는 스킬 이름(공식 옵션 순서). 목록에 없는 직업이면 빈 목록. 매물 검색 스위치와 상관없이
+   * 읽는다(스펙업 크라켄 점수 빈 칸 채우기, 공식 호출 없음).
+   */
+  public List<String> skillNames(String className, String kind) {
+    return catalog
+        .find(className)
+        .map(
+            gemClass ->
+                gemClass.skills().stream()
+                    .filter(skill -> skill.kinds().contains(kind))
+                    .map(GemSkillCatalog.GemSkill::name)
+                    .toList())
+        .orElse(List.of());
   }
 
   /** 조건이 없으면 지금 매물 경로 그대로, 있으면 조건 붙은 검색. */

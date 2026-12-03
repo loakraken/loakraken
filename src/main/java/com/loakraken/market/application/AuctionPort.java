@@ -17,6 +17,17 @@ public interface AuctionPort {
 
   void saveCell(String key, AuctionCell cell);
 
+  /**
+   * 시세 표 칸의 마지막 관측 값(만료 없음, 보석 20칸 + 장신구 예열 24칸 = 고정 44키). 3분 칸이 비었을 때 '집계 중' 대신 관측 시각과 함께 보인다.
+   * 저장소를 쓰지 못하면 빈 값.
+   */
+  default Optional<AuctionCell> findLastCell(String key) {
+    return Optional.empty();
+  }
+
+  /** 시세 표 칸의 마지막 관측 값을 남긴다(만료 없음 — 키는 보석 20칸 + 장신구 예열 24칸, 고정 44개로 늘지 않음). */
+  default void saveLastCell(String key, AuctionCell cell) {}
+
   Optional<AuctionPage> findListings(String key);
 
   void saveListings(String key, AuctionPage page);
@@ -26,6 +37,20 @@ public interface AuctionPort {
 
   /** 각 칸의 전날 마지막 최저가. */
   Map<String, Long> previousDay(List<String> keys, LocalDate day);
+
+  /** 칸 하나의 일별 마지막 관측 최저가 가운데 from 이후(포함), 최신순과 처음 저장한 날짜(기간과 상관없이, 없으면 null). 시세 기간 차트가 읽는다. */
+  default AuctionDailyRange dailyRange(String key, LocalDate from) {
+    return new AuctionDailyRange(List.of(), null);
+  }
+
+  /** 칸 하나의 저장된 하루(그날 마지막 관측). */
+  record AuctionDailyDay(LocalDate date, long minBuyPrice, long totalCount, Instant observedAt) {}
+
+  record AuctionDailyRange(List<AuctionDailyDay> days, LocalDate firstDate) {
+    public AuctionDailyRange {
+      days = List.copyOf(days);
+    }
+  }
 
   /** 보석 매물 직업·스킬 필터(#542)의 이번 분 기능 몫에서 공식 호출 하나를 가져온다. 넘었거나 저장소 장애면 false(공식 예산 보호). */
   /**

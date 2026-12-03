@@ -14,7 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class CritSpeedCalculationTest {
-  // 2026-10-05 공식 원문 문구(기준 캐릭터·랭킹 캐릭터)에서 발췌한 효과 문장
+  // 2026-10-05 공식 원문 문구(표본 A·랭킹 캐릭터)에서 발췌한 효과 문장
   private static final String ADRENALINE =
       "이동기 및 기본공격을 제외한 스킬 사용 후 6초 동안 공격력이 1.73% 증가하며 (최대 6중첩) 해당 효과가 최대 중첩 도달 시 치명타 적중률이 추가로 18.50% 증가한다.";
   private static final String KEEN = "치명타 적중률이 8.0% 증가하고, 진화형 피해가 10.0% 증가합니다.";
@@ -27,7 +27,7 @@ class CritSpeedCalculationTest {
       "공격 적중 시, 공격 속도 및 이동 속도 증가량의 10.0% 만큼 진화형 피해가 증가합니다. 공격 및 이동 속도가 모두 상한을 초과했다면, 진화형 피해가 추가로 8.0% 증가하며, 상한을 초과한 속도 증가량의 30.0%만큼 적중 시 진화형 피해가 증가합니다. 이 노드에 의한 진화형 피해는 최대 24.0%까지 적용됩니다.";
 
   @Test
-  void 기준_캐릭터_세팅은_비교_기준_A와_같은_치적과_음돌_적정_신속을_낸다() {
+  void 표본_A_세팅은_비교_기준_A와_같은_치적과_음돌_적정_신속을_낸다() {
     var result =
         CritSpeedCalculation.calculate(
             profile("576", "77"),
@@ -452,7 +452,7 @@ class CritSpeedCalculationTest {
 
   @Test
   void 치명타_피해는_기본_200에_일반_문구만_더하고_스킬_한정과_받는_피해는_뺀다() {
-    // 계산 검증(2026-10-09): 기준 캐릭터 208.40% = 기본 200 + 팔찌 8.40, 일격의 방향성 공격 스킬 한정 +32%는 제외(비교 기준 B·C와
+    // 계산 검증(2026-10-09): 표본 A 208.40% = 기본 200 + 팔찌 8.40, 일격의 방향성 공격 스킬 한정 +32%는 제외(비교 기준 B·C와
     // 같음)
     var bracelet =
         new CharacterLoadout.Equipment(
@@ -528,6 +528,148 @@ class CritSpeedCalculationTest {
     assertThat(CritSpeedCalculation.classState("깨달음 1티어 다른 노드 Lv.3", "치명타 적중률이 23.0% 로 변경된다."))
         .isNull();
     assertThat(CritSpeedCalculation.classState("피냄새 Lv.3", "혼돈 게이지 획득량이 50.0% 증가한다.")).isNull();
+  }
+
+  @Test
+  void 치명_신속_스탯을_읽지_못하면_0퍼센트_대신_이유를_낸다() {
+    var noStats =
+        CritSpeedCalculation.calculate(
+            statsOnly(List.of()),
+            new CharacterLoadout(List.of(), null, null, null, null, null),
+            null);
+    assertThat(noStats.crit().unavailableReason()).contains("치명 스탯을 읽지 못해");
+    assertThat(noStats.speed().unavailableReason()).contains("신속 스탯을 읽지 못해");
+    // 화면에 그대로 보이는 문장이라 해요체(프론트 요청 10-25).
+    assertThat(noStats.crit().unavailableReason()).endsWith("계산하지 않았어요.");
+    assertThat(noStats.speed().unavailableReason()).endsWith("계산하지 않았어요.");
+
+    // 수치가 숫자가 아니고 Tooltip도 없음 → 이유. 신속은 수치로 환산되니 계산함
+    var unreadCrit =
+        CritSpeedCalculation.calculate(
+            statsOnly(
+                List.of(
+                    new CharacterProfile.Stat("치명", "-"),
+                    new CharacterProfile.Stat("신속", "1,000"))),
+            new CharacterLoadout(List.of(), null, null, null, null, null),
+            null);
+    assertThat(unreadCrit.crit().unavailableReason()).isNotNull();
+    assertThat(unreadCrit.speed().unavailableReason()).isNull();
+    assertThat(unreadCrit.speed().attack().observed()).isEqualByComparingTo("17.17");
+
+    // 스탯 0도 읽은 값이라 0%를 그대로 낸다
+    var zero =
+        CritSpeedCalculation.calculate(
+            statsOnly(
+                List.of(
+                    new CharacterProfile.Stat("치명", "0"), new CharacterProfile.Stat("신속", "0"))),
+            new CharacterLoadout(List.of(), null, null, null, null, null),
+            null);
+    assertThat(zero.crit().unavailableReason()).isNull();
+    assertThat(zero.speed().unavailableReason()).isNull();
+
+    var normal =
+        CritSpeedCalculation.calculate(
+            profile("576", "77"),
+            new CharacterLoadout(List.of(), null, null, null, null, null),
+            null);
+    assertThat(normal.crit().unavailableReason()).isNull();
+    assertThat(normal.speed().unavailableReason()).isNull();
+  }
+
+  private static CharacterProfile statsOnly(List<CharacterProfile.Stat> stats) {
+    return new CharacterProfile(
+        "기준캐릭터", "카단", "블레이드", 70, null, null, null, null, null, null, stats);
+  }
+
+  /**
+   * 기민함 환산(계산 검증 11-09, 표본 캐릭터 11-09 공식 원문의 속도 줄): 신속 15.92 + 질풍노도 12 + 팔찌 5, 질량 증가 −10. 웹 기본 가정(갈망
+   * 9 + 만찬 5 = 14)을 질량 전에 더해 상한 40으로 환산하면 비교 기준 값(치명타 적중률 몫 12, 치명타 피해 몫 48)과 같다. 가정이 0이면 관측 속도
+   * 32.92만 환산한다.
+   */
+  @Test
+  void 기민함은_웹_기본_가정을_더한_질량_전_속도를_상한_40으로_환산한다() {
+    var profile =
+        new CharacterProfile(
+            "표본",
+            "카단",
+            "기상술사",
+            70,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(
+                new CharacterProfile.Stat("치명", "1138", List.of("치명타 적중률이 40.73% 증가합니다.")),
+                new CharacterProfile.Stat(
+                    "신속", "927", List.of("공격 속도가 15.92% 증가합니다.", "이동 속도가 15.92% 증가합니다."))));
+    var bracelet =
+        new CharacterLoadout.Equipment(
+            "팔찌",
+            "팔찌",
+            null,
+            "고대",
+            new CharacterLoadout.EquipmentDetail(
+                null,
+                null,
+                null,
+                4,
+                null,
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new CharacterLoadout.BraceletEffect("공격 및 이동 속도가 5% 증가한다.", null))));
+    var loadout =
+        new CharacterLoadout(
+            List.of(bracelet),
+            new CharacterLoadout.Engravings(
+                List.of(),
+                List.of(),
+                List.of(
+                    new CharacterLoadout.PassiveEngraving(
+                        null, "유물", 4, "질량 증가", "공격속도가 10.00% 감소하지만, 적에게 주는 피해가 19.00% 증가한다."))),
+            null,
+            null,
+            new CharacterLoadout.ArkPassive(
+                "깨달음",
+                true,
+                List.of(),
+                List.of(
+                    new CharacterLoadout.PassiveEffect(
+                        "깨달음", "깨달음 1티어 질풍노도 Lv.1", null, "질풍노도 : 공격 및 이동 속도가 12.0% 증가한다."),
+                    new CharacterLoadout.PassiveEffect(
+                        "깨달음",
+                        "깨달음 1티어 기민함 Lv.3",
+                        null,
+                        "기본 공격 속도 증가량 %의 120.0% 만큼 치명타 피해량이 증가하고 기본 이동 속도 증가량 %의 30.0% 만큼 치명타 적중률이 증가한다."))),
+            null);
+    var web =
+        CritSpeedCalculation.calculate(
+            profile,
+            loadout,
+            new Assumptions(
+                false, false, 0, null, null, null, new BigDecimal("14"), new BigDecimal("14")));
+    // 이동 15.92 + 12 + 5 + 14 = 46.92, 공격 같은 증가분(질량 −10은 빼지 않음) → 상한 40 → 30% × 40 = 12, 120% × 40 =
+    // 48
+    assertThat(agility(web)).containsExactly("기민함(이동 속도 40%)=12", "기민함(공격 속도 40%)=48");
+    assertThat(web.speed().attack().total()).isEqualByComparingTo("36.92");
+    assertThat(web.speed().move().total()).isEqualByComparingTo("46.92");
+    var none =
+        CritSpeedCalculation.calculate(
+            profile,
+            loadout,
+            new Assumptions(false, false, 0, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO));
+    // 가정 0: 15.92 + 12 + 5 = 32.92 → 9.876 / 39.504(계산 검증 스텁 덤프가 본 값)
+    assertThat(agility(none))
+        .containsExactly("기민함(이동 속도 32.92%)=9.876", "기민함(공격 속도 32.92%)=39.504");
+  }
+
+  private static List<String> agility(CritSpeedCalculation.Result result) {
+    return result.sources().stream()
+        .filter(source -> source.name().startsWith("기민함("))
+        .map(source -> source.name() + "=" + source.value().stripTrailingZeros().toPlainString())
+        .toList();
   }
 
   private static CharacterProfile profile(String crit, String swiftness) {

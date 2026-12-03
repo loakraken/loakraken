@@ -63,7 +63,7 @@ class CombatPowerPolishValueTest {
 
   @Test
   void 실제_원문의_1680_고대_장신구는_수치표와_같은_장신구다() throws Exception {
-    // 기준 캐릭터 원문(고정 자료 l01): 목걸이·귀걸이·반지 모두 1680 고대.
+    // 표본 A 원문(고정 자료 l01): 목걸이·귀걸이·반지 모두 1680 고대.
     var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
     var values =
         mapper.readValue(
@@ -83,6 +83,15 @@ class CombatPowerPolishValueTest {
     assertThat(accessories).hasSize(5);
     assertThat(accessories)
         .allMatch(item -> CombatPowerSimulationService.polishTableFits(values, item));
+  }
+
+  /** 거래 제한 아이템 레벨이 숫자 없이 ','이거나 int를 넘어도 500이 아니라 같은 장신구가 아니다(#1172, 코드 리뷰 #1178 P2). */
+  @Test
+  void 거래_제한_아이템_레벨이_깨져도_예외가_아니다() {
+    for (var line : List.of("거래 제한 아이템 레벨 ,", "거래 제한 아이템 레벨 99999999999"))
+      org.assertj.core.api.Assertions.assertThatCode(
+              () -> assertThat(fits(earring("고대", List.of(line)))).as(line).isFalse())
+          .doesNotThrowAnyException();
   }
 
   private static boolean fits(CharacterLoadout.Equipment item) {

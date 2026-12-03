@@ -23,10 +23,10 @@ public final class CombatPowerArkGridModel {
   private static final BigDecimal BASIS = BigDecimal.valueOf(10_000);
   private static final String SEPARATOR = " : ";
   private static final String WEAPON_CORE = "혼돈의 별 코어 : 무기";
-  static final String CORE_UNREADABLE = "코어 이름·등급·포인트를 읽지 못해 계산하지 않았습니다.";
-  static final String WEAPON_CORE_REASON = "혼돈의 별 : 무기 코어는 무기 공격력으로 전투력에 들어가 아직 계산하지 않습니다.";
-  static final String CORE_UNCONFIRMED = "이 코어의 전투력 계수를 아직 확인하지 않아 계산하지 않았습니다.";
-  static final String GEM_UNREADABLE = "젬 옵션 레벨을 읽지 못해 계산하지 않았습니다.";
+  static final String CORE_UNREADABLE = "코어 이름·등급·포인트를 읽지 못해 계산하지 않았어요.";
+  static final String WEAPON_CORE_REASON = "혼돈의 별 : 무기 코어는 무기 공격력으로 전투력에 들어가 아직 계산하지 않아요.";
+  static final String CORE_UNCONFIRMED = "이 코어의 전투력 계수를 아직 확인하지 않아 계산하지 않았어요.";
+  static final String GEM_UNREADABLE = "젬 옵션 레벨을 읽지 못해 계산하지 않았어요.";
 
   private CombatPowerArkGridModel() {}
 
@@ -84,7 +84,7 @@ public final class CombatPowerArkGridModel {
     if (name.startsWith(WEAPON_CORE)) return new CoreValue(null, WEAPON_CORE_REASON);
     var cap = c.gradeCaps().get(slot.grade());
     if (cap == null)
-      return new CoreValue(null, "코어 등급(" + slot.grade() + ")의 상한을 확인하지 않아 계산하지 않았습니다.");
+      return new CoreValue(null, "코어 등급(" + slot.grade() + ")의 상한을 확인하지 않아 계산하지 않았어요.");
     int split = name.indexOf(SEPARATOR);
     var prefix = split < 0 ? name : name.substring(0, split).strip();
     var option = split < 0 ? "" : name.substring(split + SEPARATOR.length()).strip();
@@ -106,6 +106,35 @@ public final class CombatPowerArkGridModel {
     return new CoreValue(pct, null);
   }
 
+  /**
+   * 코어 표의 포인트 구간 시작(10·14·17~20 등, 오름차순)을 등급 상한까지. 효과는 이 포인트에서 켜지고 쌓이며 그 사이 포인트는 아래 구간과 같다(공식 「아크
+   * 그리드」 안내, 계산 검증 D10, PM 총괄 12-01 (ii)). 계산하지 않는 코어(무기·확인하지 않은 코어·읽지 못함·상한 모름)는 빈 목록.
+   */
+  public static List<Integer> tiers(Coefficients c, CharacterLoadout.GridSlot slot) {
+    if (core(c, slot).reason() != null) return List.of();
+    var cap = c.gradeCaps().get(slot.grade());
+    var name = slot.name().strip();
+    int split = name.indexOf(SEPARATOR);
+    var prefix = split < 0 ? name : name.substring(0, split).strip();
+    var option = split < 0 ? "" : name.substring(split + SEPARATOR.length()).strip();
+    var result = new ArrayList<Integer>();
+    for (var item : c.cores())
+      if (item.prefixes().contains(prefix)
+          && (item.options().isEmpty() || item.options().contains(option))) {
+        for (var key : item.points().keySet()) {
+          try {
+            int point = Integer.parseInt(key);
+            if (point <= cap) result.add(point);
+          } catch (NumberFormatException ignored) {
+            // 숫자가 아닌 키는 구간이 아니다.
+          }
+        }
+        break;
+      }
+    result.sort(Integer::compare);
+    return List.copyOf(result);
+  }
+
   public static GemValue gems(Coefficients c, List<CharacterLoadout.GridEffect> effects) {
     var ratio = BigDecimal.ONE;
     var parts = new ArrayList<String>();
@@ -116,7 +145,7 @@ public final class CombatPowerArkGridModel {
       if (c.gemZeroOptions().contains(name)) continue;
       var coefficient = c.gemOptions().get(name);
       if (coefficient == null)
-        return new GemValue(gemText(parts), null, "확인하지 않은 젬 옵션(" + name + ")이 있어 계산하지 않았습니다.");
+        return new GemValue(gemText(parts), null, "확인하지 않은 젬 옵션(" + name + ")이 있어 계산하지 않았어요.");
       if (effect.level() == null || effect.level() < 0)
         return new GemValue(gemText(parts), null, GEM_UNREADABLE);
       long bp = (long) effect.level() * coefficient / c.gemLevelDivisor();

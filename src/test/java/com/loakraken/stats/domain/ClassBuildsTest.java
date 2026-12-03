@@ -219,6 +219,59 @@ class ClassBuildsTest {
         rune);
   }
 
+  private static List<ClassBuilds.Core> named(String orderSun, String orderMoon) {
+    return List.of(
+        new ClassBuilds.Core("질서", "해", orderSun), new ClassBuilds.Core("질서", "달", orderMoon));
+  }
+
+  /**
+   * 코어 조합(PM 총괄 12-02): 6칸 이름이 모두 같은 캐릭터를 한 칸으로 센다(칸 순서가 다르면 다른 조합). 5명 미만 조합은 hidden, 이름을 못 읽은 코어가
+   * 있는 캐릭터는 분모에서 빠진다. 기타 = known − 보이는 칸 합.
+   */
+  @Test
+  void 코어_조합은_6칸_이름이_모두_같은_캐릭터를_세고_작은_조합은_숨긴다() {
+    var samples = new ArrayList<ClassBuilds.Sample>();
+    samples.addAll(repeat(12, detailed(named("살상연희", "흐름의 결"), List.of())));
+    samples.addAll(repeat(8, detailed(named("불타는 일격", "흐름의 결"), List.of())));
+    // 같은 이름이 칸만 바뀐 조합은 다른 조합이다.
+    samples.addAll(repeat(6, detailed(named("흐름의 결", "살상연희"), List.of())));
+    // 질서 해 하나만 낀 조합(나머지 빈 칸 null), 3명.
+    samples.addAll(
+        repeat(3, detailed(List.of(new ClassBuilds.Core("질서", "해", "살상연희")), List.of())));
+    // 이름을 못 읽은 코어가 있으면(혼돈 해 이름 null) 분모에서 빠진다.
+    samples.addAll(repeat(4, detailed(cores("살상연희"), List.of())));
+
+    var details = ClassBuilds.details(samples, ClassBuilds.DEFAULT_LIMIT, 30);
+
+    var combos = details.coreCombos();
+    assertThat(combos.known()).isEqualTo(29);
+    assertThat(combos.cells())
+        .extracting(ClassBuilds.Cell::key, ClassBuilds.Cell::count)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(
+                java.util.Arrays.asList("살상연희", "흐름의 결", null, null, null, null), 12L),
+            org.assertj.core.groups.Tuple.tuple(
+                java.util.Arrays.asList("불타는 일격", "흐름의 결", null, null, null, null), 8L),
+            org.assertj.core.groups.Tuple.tuple(
+                java.util.Arrays.asList("흐름의 결", "살상연희", null, null, null, null), 6L));
+    assertThat(combos.cells().get(0).share()).isEqualByComparingTo("41.38");
+    // 3명뿐인 조합은 숨긴다. 기타 = 29 − (12 + 8 + 6) = 3.
+    assertThat(combos.hidden().count()).isEqualTo(3);
+    assertThat(combos.known() - combos.cells().stream().mapToLong(ClassBuilds.Cell::count).sum())
+        .isEqualTo(3);
+
+    // limit 2면 상위 두 칸만, 기타 = 29 − 20 = 9.
+    var top2 = ClassBuilds.details(samples, 2, 30).coreCombos();
+    assertThat(top2.cells()).hasSize(2);
+    assertThat(top2.known() - top2.cells().stream().mapToLong(ClassBuilds.Cell::count).sum())
+        .isEqualTo(9);
+
+    // v2 표본이 30명 미만이면 비어 있다.
+    var few = ClassBuilds.details(samples.subList(0, 20), ClassBuilds.DEFAULT_LIMIT, 30);
+    assertThat(few.coreCombos().known()).isZero();
+    assertThat(few.coreCombos().cells()).isEmpty();
+  }
+
   @Test
   void 상세_항목은_v2_표본이_30명_미만이면_칸을_비우고_표본_수와_비율만_준다() {
     var samples = repeat(20, sample("광기", ENGRAVINGS, null, null, null, BRACELET_MIN));
@@ -232,6 +285,14 @@ class ClassBuildsTest {
     assertThat(details.cores()).isEmpty();
     assertThat(details.skills().cells()).isEmpty();
     assertThat(details.skillDetails()).isEmpty();
+  }
+
+  /** 정의는 화면에 그대로 나간다. 응답 필드 이름(영문 단어)이 섞이면 안 된다. */
+  @Test
+  void 항목_정의에는_응답_필드_이름이_없다() {
+    assertThat(ClassBuilds.definitions())
+        .isNotEmpty()
+        .allSatisfy((key, text) -> assertThat(text).as(key).doesNotContainPattern("[A-Za-z]{3,}"));
   }
 
   @Test

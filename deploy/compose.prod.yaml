@@ -19,7 +19,7 @@ x-logging: &default-logging
 
 services:
   edge:
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -73,8 +73,12 @@ services:
       # 기능 플래그(web #233): 치명 계산 도구(치적) 노출. on|off, 비우면 web 기본값(SITE_URL이 운영 주소일 때만 숨김).
       # 운영 stack.env는 off를 명시한다(PM 총괄 결정 10-09: 첫 운영 배포 제외). 스테이징은 비워 두어 보인다.
       CRIT_SPEED_TOOL: "${CRIT_SPEED_TOOL:-}"
+      # 치명 계산 도구 안의 스킬별 치명타 적중률 줄. on일 때만 보임(비우거나 다른 값이면 숨김, web #2077). 도구(CRIT_SPEED_TOOL)가 꺼지면 늘 숨김.
+      CRIT_SPEED_SKILLS: "${CRIT_SPEED_SKILLS:-}"
       # 전투력 시뮬레이터 화면(web #365). on|off, 비우면 web 기본값. 운영은 공개 기준(비교 기준 대조) 전까지 off(백엔드 COMBAT_POWER_SIM_ENABLED=false와 이중 숨김).
       COMBAT_POWER_SIM: "${COMBAT_POWER_SIM:-}"
+      # T4 팔찌 효과 시뮬레이터 화면. on일 때만 보임(비우거나 다른 값이면 숨김, web #2081).
+      BRACELET_SIM: "${BRACELET_SIM:-}"
       # 원정대 영수증 화면(web). on|off, 비우면 web 기본값. 운영은 계산 재대조 전까지 off(PM 총괄 10-11, api RECEIPT_ENABLED=false와 함께).
       RECEIPT_TOOL: "${RECEIPT_TOOL:-}"
       # 캐릭터 '세팅 점검' 탭(web #489). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김). 운영은 명시로 off(PM 총괄 10-11, 표본이 적은 동안).
@@ -98,6 +102,33 @@ services:
       GUILD_TAB: "${GUILD_TAB:-}"
       SPEC_UP_GUIDE: "${SPEC_UP_GUIDE:-}"
       TITLE_STATS: "${TITLE_STATS:-}"
+      # 통계 전체 인구 탭(통계 B5). api STATS_POPULATION_SNAPSHOT_ENABLED와 함께 켠다(api 먼저 — 기동 2분 뒤 첫 스냅샷).
+      POPULATION_STATS: "${POPULATION_STATS:-}"
+      # 스펙업 추천 순서 화면(web #1216). api는 스펙업 가이드 스위치(SPEC_UP_ENABLED)를 그대로 쓴다.
+      SPEC_UP_PATH: "${SPEC_UP_PATH:-}"
+      # 지옥·나락 열쇠 보상 도구(web #1525). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김).
+      # 백엔드 짝 스위치는 없다(이미 쓰는 재료 시세 API로 값을 매긴다).
+      HELL_REWARD_TOOL: "${HELL_REWARD_TOOL:-}"
+      # 재련 도구 · 악세서리 보드 화면. 이미 공개된 화면이라 비우면 web 기본값(켜짐), off면 숨김(2부 날에 끄는 용도).
+      REFINING_TOOL: "${REFINING_TOOL:-}"
+      ACCESSORY_BOARD: "${ACCESSORY_BOARD:-}"
+      # 2부 날 web에서 뺄 종류 하나의 스위치(쉼표 목록, web #2174 — api SPEC_UP_REMOVED_KINDS와 짝). 비우면 지금과 같음. 2부 날에만 넣는다.
+      WEB_REMOVED_KINDS: "${WEB_REMOVED_KINDS:-}"
+      # 휘장 통계 탭 스위치(web #2264, 정확히 on일 때만 켜짐 — 비우면 꺼짐). api #1291이 운영에 있는 판에서만 켠다.
+      EMBLEM_STATS: "${EMBLEM_STATS:-}"
+      # 시뮬레이터 깨달음 카르마 레벨 칸 · 카르마 단계(web #1815). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김, 시뮬레이터가 꺼져 있으면 늘 숨김).
+      # 백엔드 짝 SPEC_UP_KARMA_CP_ENABLED와 같이 켠다(계산 검증 판정 + PM 총괄 OK 뒤, 하나만 켜지 않는다).
+      KARMA_SIM: "${KARMA_SIM:-}"
+      # 시뮬레이터 방어구 재련 · 상급 재련 칸(프론트2 web PR). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김).
+      # 백엔드 짝 스위치(방어구 Δ전투력 게이트, 백엔드 PR3)와 같이 켠다(계산 검증 실경로 판정 + PM 총괄 OK 뒤, 하나만 켜지 않는다).
+      ARMOR_CP_SIM: "${ARMOR_CP_SIM:-}"
+      # 시뮬레이터 아크 그리드 젬 바꾸기 · 바꿔 본 젬 순위(web #1936, api #1079). on|off, 비우면 web 기본값(운영 SITE_URL이면 숨김).
+      # api #1079가 든 api와 같은 배포에서 켠다(그 kind가 없는 api는 시뮬레이션 전체를 400으로 돌려준다).
+      ARK_GEM_SIM: "${ARK_GEM_SIM:-}"
+      # 시뮬레이터 젬 가공 순위(web #1970). on일 때만 켜짐. 백엔드 짝 GEM_RANKING_ENABLED를 먼저 켜고 젬 시세 예열이 찬 뒤 켠다.
+      GEM_RANKING: "${GEM_RANKING:-}"
+      # 재련 계산기 상급 재련 +10 · 구간별 기대 비용(web #1951). on일 때만 켜짐. 백엔드 짝 REFINING_ADVANCED_ENABLED를 먼저 켠다.
+      REFINING_ADVANCED: "${REFINING_ADVANCED:-}"
       # 이 둘은 비우면 어디서나 꺼짐(on일 때만 켜짐): 검색엔진 색인, 시세 알림 화면.
       CHARACTER_INDEXING: "${CHARACTER_INDEXING:-}"
       PRICE_ALERTS: "${PRICE_ALERTS:-}"
@@ -146,9 +177,14 @@ services:
       # /run/secrets의 파일 이름을 설정 키로 읽는다(DB_PASSWORD, LOSTARK_API_KEY, spring.data.redis.password).
       SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-loakraken}
-      DB_USERNAME: ${POSTGRES_USER:-loakraken}
+      # 실행 중 접속은 데이터 읽기·쓰기 전용 역할(deploy/sql/db-app-role.sql, 배포 전에 서버에서 만든다).
+      DB_USERNAME: loakraken_app
+      # 스키마 변경은 migrate 서비스가 먼저 끝낸다. api는 Flyway를 돌리지 않고 소유자 비밀번호도 갖지 않는다.
+      SPRING_FLYWAY_ENABLED: "false"
       VALKEY_HOST: valkey
       VALKEY_PORT: "6379"
+      # valkey의 앱 전용 사용자(기본 사용자는 꺼져 있다). 암호는 비밀 파일 spring.data.redis.password.
+      SPRING_DATA_REDIS_USERNAME: app
       # 공식 API 호출 한도를 쓰는 백그라운드 작업은 스택마다 명시한다(운영 1곳만 true).
       STATS_COLLECTOR_ENABLED: ${STATS_COLLECTOR_ENABLED:-false}
       # 수집기 속도. 기본 3s·예약분 40(사용자 요청 몫). 공개 전 한시로 1s·25까지 허용(PM-백엔드 10-10 23:26), 도메인 공개 전 기본으로 되돌린다.
@@ -156,13 +192,33 @@ services:
       STATS_COLLECTOR_RESERVE: ${STATS_COLLECTOR_RESERVE:-40}
       # 방문자 한 명이 분당 일으킬 수 있는 공식 호출 수(기본 20). 접속이 몰려 예산 거절이 이어질 때만 낮춘다(부하 대응 2단계).
       CLIENT_LIMIT_OFFICIAL: ${CLIENT_LIMIT_OFFICIAL:-20}
-      # 검색봇 표시 요청 전체가 분당 일으킬 수 있는 공식 호출 수(기본 20). 캐릭터 페이지 색인을 켤 때만 낮춘다.
+      # 요청 본문 크기 상한(기본 64KB). 앞단 프록시 상한(256KB)보다 작게 둔다.
+      HTTP_MAX_REQUEST_BODY: ${HTTP_MAX_REQUEST_BODY:-64KB}
+      # 크롤러로 확인된 검색봇 요청 전체가 분당 일으킬 수 있는 공식 호출 수(기본 20). 캐릭터 페이지 색인을 켤 때만 낮춘다.
       CLIENT_LIMIT_BOT_OFFICIAL: ${CLIENT_LIMIT_BOT_OFFICIAL:-20}
+      # 검색봇 표시가 붙었지만 크롤러로 확인되지 않은 요청 전체가 분당 일으킬 수 있는 공식 호출 수(기본 20, 확인된 봇 합계와 따로). 봇 주소별 한도(5)보다 커야 한다(6 이상, 아니면 api 기동 실패).
+      CLIENT_LIMIT_UNVERIFIED_BOT_OFFICIAL: ${CLIENT_LIMIT_UNVERIFIED_BOT_OFFICIAL:-20}
+      # 검색봇 표시 요청의 주소 확인(#1054): 역방향 DNS가 이 이름으로 끝나고 정방향 확인이 맞을 때만 봇 칸. 쉼표로 나눔(빈칸 없이). 비우면 코드 기본값.
+      CRAWLER_VERIFY_SUFFIXES: "${CRAWLER_VERIFY_SUFFIXES:-googlebot.com,google.com,search.msn.com,applebot.apple.com}"
+      CRAWLER_VERIFY_TIMEOUT: ${CRAWLER_VERIFY_TIMEOUT:-300ms}
+      # 상점 공지 알림 배치(#640): 하루 한 번 공식 공지를 읽어 새 상점·패키지 공지를 Slack에 알린다. 기본 꺼짐.
+      # 웹훅 주소는 상점 공지 전용 비밀 파일(감시 알림 웹훅과 분리)에서 보낼 때마다 읽는다.
+      SHOP_NOTICE_ENABLED: ${SHOP_NOTICE_ENABLED:-false}
+      SHOP_NOTICE_CRON: "${SHOP_NOTICE_CRON:-0 10 10 * * *}"
+      SHOP_NOTICE_SLACK_WEBHOOK_FILE: /run/secrets/slack_webhook_shop
+      # 공식 소식 감시(일일 배치 ③). 켜면 30분마다 안전 확인(공식 호출은 캐시가 지났을 때 2회까지). api에만 둔다.
+      OFFICIAL_WATCH_ENABLED: ${OFFICIAL_WATCH_ENABLED:-false}
       # 시드 목록(#255): 쉼표 구분 이름. 값은 운영 서버 stack.env에만 둔다(저장소 커밋 금지).
       STATS_SEED_ENABLED: ${STATS_SEED_ENABLED:-false}
       STATS_SEED_NAMES: ${STATS_SEED_NAMES:-}
       # 시드 파일(#271): 한 줄에 한 이름, # 주석. 스택 디렉터리 seed/에 두면 /seed로 읽기 전용 마운트된다(예: /seed/names.txt). 기동 때 한 번 읽는다.
       STATS_SEED_FILE: ${STATS_SEED_FILE:-}
+      # 전체 인구 주간 스냅샷(통계 B5). 웹 전체 인구 탭과 함께 켠다. 켜면 기동 2분 뒤 첫 스냅샷, 그 뒤 매일 05:10(KST)에 보고 7일마다.
+      STATS_POPULATION_SNAPSHOT_ENABLED: ${STATS_POPULATION_SNAPSHOT_ENABLED:-false}
+      # 칭호 장착 확인 일별 스냅숏(칭호 통계 날짜 비교). 켜면 기동 2분 뒤 첫 스냅숏, 그 뒤 매일 05:20(KST). 365일 보관.
+      STATS_TITLE_SNAPSHOT_ENABLED: ${STATS_TITLE_SNAPSHOT_ENABLED:-false}
+      # 랭킹·통계 일별 스냅숏(일일 배치 ②). 켜면 매일 03:10(KST), 실패하면 05:00까지 다시. 켠 날부터 기록이 쌓인다(지난 날짜 없음). api에만 둔다.
+      STATS_DAILY_SNAPSHOT_ENABLED: ${STATS_DAILY_SNAPSHOT_ENABLED:-false}
       MARKET_WARMUP_ENABLED: ${MARKET_WARMUP_ENABLED:-false}
       # 기능 플래그(#214): 비우면 꺼짐. 스테이징은 치명 계산을 켜고(web 치적 도구가 보임), 영수증·젬 가공은 검증 때만 켠다.
       CRIT_SPEED_ENABLED: ${CRIT_SPEED_ENABLED:-false}
@@ -186,6 +242,51 @@ services:
       RANKING_TITLES_ENABLED: ${RANKING_TITLES_ENABLED:-false}
       # 나머지 기능 스위치(오픈 준비 A3). 기본값은 앱 기본값과 같다 — 넘기기만 하고 동작은 바꾸지 않는다.
       SPEC_UP_ENABLED: ${SPEC_UP_ENABLED:-false}
+      # 스펙업 완갑 재련 줄. 기본 켬, 끄면 목록·줄 상세에서 뺀다.
+      SPEC_UP_ARM_GUARD_ENABLED: ${SPEC_UP_ARM_GUARD_ENABLED:-true}
+      # 스펙업 상급 재련 기대 비용(#1081). 기본 끔(끄면 상급 재련 비용 미확정, 풀이 없음). 계산 검증 판정·요청 시간 측정 뒤 켠다.
+      SPEC_UP_ADVANCED_REFINE_COST_ENABLED: ${SPEC_UP_ADVANCED_REFINE_COST_ENABLED:-false}
+      # 스펙업 목록·줄 상세를 새로 만드는 동시 수. 0이면 처리기 수의 절반(최소 1, 운영 2코어 → 1).
+      SPEC_UP_LIST_MAX_CONCURRENT: ${SPEC_UP_LIST_MAX_CONCURRENT:-0}
+      # 스펙업 연마 교체 줄 Δ전투력. 기본 끔, 계산 검증 판정 뒤 켠다.
+      SPEC_UP_POLISH_CP_ENABLED: ${SPEC_UP_POLISH_CP_ENABLED:-false}
+      # 스펙업 어빌리티 스톤 줄 Δ전투력. 기본 끔, 계산 검증 판정 뒤 켠다.
+      SPEC_UP_STONE_CP_ENABLED: ${SPEC_UP_STONE_CP_ENABLED:-false}
+      SPEC_UP_KARMA_CP_ENABLED: ${SPEC_UP_KARMA_CP_ENABLED:-false}
+      SPEC_UP_ARMOR_CP_GATE_ENABLED: ${SPEC_UP_ARMOR_CP_GATE_ENABLED:-false}
+      # 아크 그리드 젬 가공 순위 API(/combat-power/gem-ranking, #1095). 기본 끔(꺼져 있으면 경로 없음 = 404). web GEM_RANKING보다 먼저 켠다.
+      # 젬 시세 예열(#1119)도 이 스위치를 따른다: MARKET_WARMUP_ENABLED가 켜진 인스턴스에서 켜야 예열이 돈다(켜진 동안 하루 약 290 공식 호출).
+      GEM_RANKING_ENABLED: ${GEM_RANKING_ENABLED:-false}
+      # 젬 순위 계산 자리 GEM_RANKING_MAX_CONCURRENT는 여기서 넘기지 않아 기본 2다. 주소당 자리는 하나라 2 이상이어야 한 주소가 다른 사용자를 막지
+      # 못한다 — 1로 낮추면 그 문제(보안 리드: 한 주소가 자리를 모두 쥠)가 돌아온다.
+      # 시뮬레이터 아바타 등급 편집(AVATAR_GRADE). 기본 끔(옵션·검색 응답 avatarGrades 빈 목록, 줄은 UNSUPPORTED). 웹 계약 동기화 뒤 켠다. 공식 호출 없음.
+      COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:-false}
+      # 2부 대비(#1125 · #1127): 원본 형태 검사 결과로 전투력 화면을 막기. 기본 끔(세기만). 검사 실패 수가 사흘 0인 뒤, web이 422 문구를 받은 판에서 켠다.
+      RAW_SHAPE_GUARD_ENFORCE: ${RAW_SHAPE_GUARD_ENFORCE:-false}
+      # 2부 날 화면별 끄기(켜면 그 화면의 전투력 숫자 대신 '게임 업데이트로 바뀐 캐릭터 정보' 문장). 기본 끔. 요청마다 읽지만 env를 바꾸면 컨테이너를 다시 만든다.
+      # 치명·속도 · 영수증은 web이 그 응답을 받는 판 전에는 켜지 않는다.
+      CP_KILL_SIMULATOR: ${CP_KILL_SIMULATOR:-false}
+      CP_KILL_CARD: ${CP_KILL_CARD:-false}
+      CP_KILL_SPEC_UP: ${CP_KILL_SPEC_UP:-false}
+      CP_KILL_GEM_RANKING: ${CP_KILL_GEM_RANKING:-false}
+      CP_KILL_CRIT_SPEED: ${CP_KILL_CRIT_SPEED:-false}
+      CP_KILL_RECEIPT: ${CP_KILL_RECEIPT:-false}
+      # 스펙업 추천 순서·목표 경로 연마 단계. 기본 끔, 웹 NONE 처리·계산 검증 판정 뒤 켠다.
+      SPEC_UP_POLISH_PATH_ENABLED: ${SPEC_UP_POLISH_PATH_ENABLED:-false}
+      # 시작 때 스펙업 추천 순서 예열(묶음 캐릭터, 공식 호출 없음). 기본 켬. 끄려면 false. 결과는 로그 event=spec_up_warmup.
+      SPEC_UP_WARMUP_ENABLED: ${SPEC_UP_WARMUP_ENABLED:-true}
+      # 스펙업 추천 순서 '점수 효율'(sort=KRAKEN). 기본 끔. 계산 검증 켠 재실행·QA 뒤 켠다(KRAKEN_SCORE_ENABLED도 켜져 있어야 함).
+      SPEC_UP_SUPPORT_ORDER_ENABLED: ${SPEC_UP_SUPPORT_ORDER_ENABLED:-false}
+      # 스펙업에서 뺄 단계 종류(쉼표 목록, 게임 업데이트로 없어지는 시스템). 기본 빈 값 = 지금과 같음. 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL.
+      SPEC_UP_REMOVED_KINDS: ${SPEC_UP_REMOVED_KINDS:-}
+      # 재련 계획 숨결 OPTIMAL. 웹 화면(v0.3.4)과 같이 켠다.
+      REFINING_OPTIMAL_ENABLED: ${REFINING_OPTIMAL_ENABLED:-false}
+      # 재련 계획 상급 재련 기대 비용 API(/refining/advanced-plans, #1091). 기본 끔, web REFINING_ADVANCED보다 먼저 켠다. 요청마다 읽는다.
+      REFINING_ADVANCED_ENABLED: ${REFINING_ADVANCED_ENABLED:-false}
+      # 특수 재련 돌파석 1개 가치 API(/refining/special-stone-values, #1099). 기본 끔(꺼져 있으면 404). 요청마다 읽는다.
+      REFINING_SPECIAL_STONE_ENABLED: ${REFINING_SPECIAL_STONE_ENABLED:-false}
+      # 사용자 가격 돌파석 요청의 따로 계산 자리 수(#1101 · #1105). 기본 1, PM 판단 없이는 바꾸지 않는다.
+      REFINING_SPECIAL_STONE_USER_PRICE_SOLVES: ${REFINING_SPECIAL_STONE_USER_PRICE_SOLVES:-1}
       FEATURE_AUCTION_SEARCH: ${FEATURE_AUCTION_SEARCH:-false}
       MARKET_GEM_FILTER_ENABLED: ${MARKET_GEM_FILTER_ENABLED:-true}
       MARKET_GEM_FILTER_QUOTA: ${MARKET_GEM_FILTER_QUOTA:-10}
@@ -202,6 +303,14 @@ services:
       # 시세 예열 세부(MARKET_WARMUP_ENABLED가 켜진 인스턴스에서만 돈다). 재련 재료·유물 각인서는 켜면 공식 호출이 늘어 수집기와 게이트를 나눈다.
       MARKET_WARMUP_REFINING_MATERIALS_ENABLED: ${MARKET_WARMUP_REFINING_MATERIALS_ENABLED:-false}
       MARKET_WARMUP_RELIC_BOOKS_ENABLED: ${MARKET_WARMUP_RELIC_BOOKS_ENABLED:-false}
+      # 보석 시세 표 칸 예열(스펙업 보석 비용, 10분마다 20칸 = 분당 공식 호출 2회).
+      MARKET_WARMUP_GEMS_ENABLED: ${MARKET_WARMUP_GEMS_ENABLED:-false}
+      # 아크 그리드 젬 시세 예열 간격(#1119, GEM_RANKING_ENABLED가 켜진 예열 인스턴스에서만 돈다). 기본 10m.
+      MARKET_WARMUP_ARK_GRID_INTERVAL: ${MARKET_WARMUP_ARK_GRID_INTERVAL:-10m}
+      # 장신구 시세 표 기본 필터 24칸 예열(일별 최저가 빈 날 없애기, 1분에 최대 1칸 = 하루 최대 1,440 공식 호출, 보통 576).
+      MARKET_WARMUP_ACCESSORIES_ENABLED: ${MARKET_WARMUP_ACCESSORIES_ENABLED:-false}
+      # 거래량 정렬용 거래량 채우기(분당 15·하루 800 공식 호출 상한, 리더 한 곳만). 끄면 거래량 정렬은 스캔 순서로 보이고 거래량 칸은 비어 있다.
+      MARKET_VOLUME_WARMUP_ENABLED: ${MARKET_VOLUME_WARMUP_ENABLED:-false}
       API_DOCS_ENABLED: "false"
       # 관리(actuator) 포트를 앱 포트와 나누고, metrics망의 api 주소에만 묶는다(prometheus만 닿음, internal·data망의 다른 컨테이너는 닿지 않음).
       MANAGEMENT_SERVER_PORT: "9090"
@@ -212,11 +321,12 @@ services:
       # 구조화 로그(JSON, ECS 형식). 감시 설계의 로그 원칙(운영 문서 deploy).
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
       # JVM 힙 = 컨테이너 한도의 65%(768m이면 약 500MB). 나머지는 메타스페이스·스레드·코드 캐시 몫(2GB 서버 기준).
-      JAVA_TOOL_OPTIONS: "${API_JAVA_OPTS:--XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError}"
+      # -XX:-UseBASE64Intrinsics는 CVE-2026-114938 완화(Dockerfile 설명). API_JAVA_OPTS를 바꿔도 빠지지 않게 치환 밖에 둔다.
+      JAVA_TOOL_OPTIONS: "-XX:-UseBASE64Intrinsics ${API_JAVA_OPTS:--XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError}"
       # 클라이언트 IP 헤더를 믿는 프록시를 web 한 곳으로 한정한다(Tomcat RemoteIpValve 정규식). 사설 대역 전체를 믿지 않는다.
       SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES: ${TRUSTED_PROXY_REGEX:-172\.31\.250\.10}
     secrets:
-      - source: db_password
+      - source: db_app_password
         target: DB_PASSWORD
       - source: valkey_password
         target: spring.data.redis.password
@@ -225,6 +335,8 @@ services:
       # 원정대 전투력 불러오기의 표시 키 비밀값(16자 이상). 없으면 불러오기가 404다.
       - source: roster_marker_secret
         target: character.roster-combat-power.marker-secret
+      # 상점 공지 알림 전용 Slack 웹훅(파일 이름 그대로 /run/secrets/slack_webhook_shop). 끈 동안은 빈 파일이어도 된다.
+      - slack_webhook_shop
     volumes:
       # 통계 시드 파일(#271). 저장소에 커밋하지 않는다. 디렉터리가 없어도 기동한다(파일이 없으면 시드 없이 수집).
       - ./seed:/seed:ro
@@ -233,6 +345,9 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
+      # 스키마 변경이 성공한 뒤에만 뜬다(migrate가 실패하면 api를 띄우지 않아 배포가 직전 판으로 되돌아간다).
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       # 운영 이미지에는 curl·wget이 없어 bash /dev/tcp로 health를 확인한다.
       test:
@@ -264,8 +379,43 @@ services:
     cap_drop:
       - ALL
 
+  # 스키마 변경(Flyway)만 하고 끝나는 일회성 단계. api와 같은 이미지·설정 파일로 'migrate' 명령을 돌린다(성공 0, 실패 1).
+  # DB 소유자 역할 비밀번호(db_password)는 여기에만 붙는다. 배포(up)마다 다시 돌고, 적용할 것이 없으면 바로 끝난다.
+  migrate:
+    image: "${API_IMAGE:?API_IMAGE가 필요합니다}"
+    command: ["migrate"]
+    restart: "no"
+    logging: *default-logging
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # /run/secrets의 파일 이름을 설정 키로 읽는다(DB_PASSWORD = 소유자 역할 비밀번호).
+      SPRING_CONFIG_IMPORT: optional:configtree:/run/secrets/
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-loakraken}
+      DB_USERNAME: ${POSTGRES_USER:-loakraken}
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
+    secrets:
+      - source: db_password
+        target: DB_PASSWORD
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # 이미지 루트는 읽기 전용. JVM이 쓰는 /tmp만 메모리에.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,nosuid
+    mem_limit: ${MIGRATE_MEM_LIMIT:-384m}
+    pids_limit: 256
+    # DB 망만(바깥 통신·다른 서비스 없음).
+    networks:
+      - data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   postgres:
-    image: postgres:18.6
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -303,12 +453,14 @@ services:
       - SETUID
 
   valkey:
-    image: valkey/valkey:9.1.2
+    image: valkey/valkey:9.1.4@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e
     restart: unless-stopped
     logging: *default-logging
     # 암호를 프로세스 인자에 넣지 않는다. 컨테이너 안 설정 파일(valkey 그룹만 읽기)에 쓰고,
     # 이미지 진입 스크립트에 .conf를 넘겨 valkey 사용자로 권한을 낮춰 실행한다(sh로 바로 실행하면 root로 돈다).
     # maxmemory를 컨테이너 한도보다 작게 둬, 캐시가 커져도 OOM으로 죽지 않고 만료 시간이 있는 키부터 덜 쓴 순서로 지운다.
+    # 사용자별 권한: 기본 사용자는 끄고 앱 전용 사용자 app만 둔다. 위험 명령(CONFIG·FLUSH·KEYS 등)은 빼고 헬스 체크용 INFO만 남긴다.
+    # api는 같은 암호에 사용자 이름 app으로 접속한다(api의 SPRING_DATA_REDIS_USERNAME).
     entrypoint:
       - tini
       - --
@@ -316,7 +468,7 @@ services:
       - -c
       - >-
         umask 027 &&
-        printf 'requirepass %s\n' "$$(cat /run/secrets/valkey_password)" > /tmp/valkey.conf &&
+        printf 'user default off\nuser app on >%s ~* &* +@all -@dangerous +info\n' "$$(cat /run/secrets/valkey_password)" > /tmp/valkey.conf &&
         chgrp valkey /tmp/valkey.conf &&
         exec docker-entrypoint.sh /tmp/valkey.conf --appendonly yes
         --maxmemory ${VALKEY_MAXMEMORY:-96mb} --maxmemory-policy volatile-lru --maxmemory-samples 10
@@ -328,7 +480,7 @@ services:
       # 인증은 인자(-a) 대신 환경 변수로 넘겨 프로세스 목록에 암호가 남지 않게 한다.
       test:
         - CMD-SHELL
-        - VALKEYCLI_AUTH="$$(cat /run/secrets/valkey_password)" valkey-cli ping | grep -q PONG
+        - VALKEYCLI_AUTH="$$(cat /run/secrets/valkey_password)" valkey-cli --no-auth-warning --user app ping | grep -q PONG
       interval: 5s
       timeout: 3s
       retries: 10
@@ -353,7 +505,7 @@ services:
   # stack.env에 COMPOSE_PROFILES=monitor를 넣은 서버에서만 뜬다. 공개 포트 없음(grafana만 호스트 127.0.0.1에 묶는다).
   # 설정 디렉터리(./monitor/…)는 배포 번들과 함께 바뀌므로 pull-deploy가 배포 뒤 prometheus·grafana를 다시 만든다.
   prometheus:
-    image: prom/prometheus:v3.13.4
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
     profiles: [monitor]
     restart: unless-stopped
     logging: *default-logging
@@ -410,7 +562,7 @@ services:
       - ALL
 
   grafana:
-    image: grafana/grafana:13.2.4
+    image: grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
     profiles: [monitor]
     restart: unless-stopped
     logging: *default-logging
@@ -507,12 +659,18 @@ services:
 secrets:
   db_password:
     file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다(스택별 경로, 예 /opt/loakraken/production/secrets)}/db_password
+  # api 실행 역할(loakraken_app) 암호. 배포 전에 서버에서 만들고 역할에 같은 값을 넣는다.
+  db_app_password:
+    file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/db_app_password
   valkey_password:
     file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/valkey_password
   lostark_api_key:
     file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/lostark_api_key
   roster_marker_secret:
     file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/roster_marker_secret
+  # 상점 공지 알림 Slack 웹훅. api가 쓰므로 파일이 있어야 compose가 올라간다(끈 동안은 빈 파일, 444).
+  slack_webhook_shop:
+    file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/slack_webhook_shop
   # 모니터링(프로필 monitor)만 쓴다. 프로필을 켜지 않은 서버는 이 파일이 없어도 된다.
   grafana_admin_password:
     file: ${SECRETS_DIR:?SECRETS_DIR가 필요합니다}/grafana_admin_password

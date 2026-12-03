@@ -20,11 +20,11 @@ import java.util.regex.Pattern;
 public final class CombatPowerBraceletModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-  private static final Pattern STAT = Pattern.compile("^(치명|특화|신속|제압|인내|숙련) \\+(\\d+)$");
-  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d+)$");
+  private static final Pattern STAT = Pattern.compile("^(치명|특화|신속|제압|인내|숙련) \\+(\\d{1,9})$");
+  private static final Pattern MAIN_STAT = Pattern.compile("^(힘|민첩|지능) \\+(\\d{1,9})$");
   private static final Pattern WEAPON_FLAT = Pattern.compile("^무기 공격력 \\+(\\d+)$");
   private static final Pattern WEAPON_BUFF = Pattern.compile("^무기 공격력이 (\\d+) 증가한다");
-  private static final Pattern NUMBER = Pattern.compile("[\\d.]+");
+  private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
   public static final String REMOVE = "없음";
 
   private CombatPowerBraceletModel() {}
@@ -63,13 +63,16 @@ public final class CombatPowerBraceletModel {
       return value.y() == null ? text : text.replace("{y}", plain(value.y()));
     }
 
+    /** 공식 문구와 같은지 볼 때 쓰는 식. 띄어쓰기·'X.0%'를 무시한다(compact). */
     private Pattern regex() {
-      var normalized = normalize(pattern);
+      var normalized = compact(pattern);
       var builder = new StringBuilder("^");
       int at = 0;
       var holes = Pattern.compile("\\{[xy]\\}").matcher(normalized);
       while (holes.find()) {
-        builder.append(Pattern.quote(normalized.substring(at, holes.start()))).append("([\\d.]+)");
+        builder
+            .append(Pattern.quote(normalized.substring(at, holes.start())))
+            .append("(\\d+(?:\\.\\d+)?)");
         at = holes.end();
       }
       return Pattern.compile(
@@ -123,7 +126,7 @@ public final class CombatPowerBraceletModel {
       if (current.kind() == Kind.UNKNOWN) return current.reason();
       if (next.kind() == Kind.UNKNOWN) return next.reason();
       if ((current.combatStat(coefficients) || next.combatStat(coefficients))
-          && combatStatTotal == null) return "전투 특성 합(치명·특화·신속)을 읽지 못해 계산하지 않았습니다.";
+          && combatStatTotal == null) return "전투 특성 합(치명·특화·신속)을 읽지 못해 계산하지 않았어요.";
       return null;
     }
 
@@ -217,9 +220,27 @@ public final class CombatPowerBraceletModel {
     if (REMOVE.equals(name)) return Line.REMOVED;
     var family = c.family(name);
     if (family == null || family.grades().get(grade) == null)
-      return unknown(name, "이 팔찌 옵션(" + name + ")은 아직 계산하지 않습니다.");
+      return unknown(name, "이 팔찌 옵션(" + name + ")은 아직 계산하지 않아요.");
     var value = family.grades().get(grade);
     return new Line(family.text(grade), Kind.SPECIAL, value.pct(), null, 0, BigDecimal.ZERO, null);
+  }
+
+  /**
+   * 팔찌의 직업 주스탯(statName) +N 줄 합(재련 모델 S의 Σ, 계산 검증 11-09). 다른 직업 몫 줄은 더하지 않는다. 줄 해석은 parse의
+   * MAIN_STAT과 같다. 힘·민첩·지능 줄이 있는데 statName을 모르면 null(계산하지 않음).
+   */
+  public static BigDecimal mainStat(CharacterLoadout loadout, String statName) {
+    var bracelet = bracelet(loadout);
+    if (bracelet == null) return BigDecimal.ZERO;
+    var total = BigDecimal.ZERO;
+    for (var effect : bracelet.detail().braceletEffects()) {
+      if (effect == null || effect.text() == null) continue;
+      var matcher = MAIN_STAT.matcher(normalize(effect.text()));
+      if (!matcher.matches()) continue;
+      if (statName == null) return null;
+      if (statName.equals(matcher.group(1))) total = total.add(new BigDecimal(matcher.group(2)));
+    }
+    return total;
   }
 
   /** 팔찌의 W 항 고정 무기 공격력 합("무기 공격력 +N"과 "무기 공격력이 N 증가한다"의 N, 계산 검증 23:45). */
@@ -235,7 +256,7 @@ public final class CombatPowerBraceletModel {
   }
 
   static Line parse(Coefficients c, String raw) {
-    if (raw == null || raw.isBlank()) return unknown(raw, "팔찌 효과 줄을 읽지 못해 계산하지 않았습니다.");
+    if (raw == null || raw.isBlank()) return unknown(raw, "팔찌 효과 줄을 읽지 못해 계산하지 않았어요.");
     var text = normalize(raw);
     var stat = STAT.matcher(text);
     if (stat.matches())
@@ -269,19 +290,22 @@ public final class CombatPowerBraceletModel {
           null,
           0,
           fixedWeapon(text),
-          "이 팔찌 옵션의 버프 부분 계수를 아직 확인하지 않아 계산하지 않았습니다.");
+          "이 팔찌 옵션의 버프 부분 계수를 아직 확인하지 않아 계산하지 않았어요.");
+    // 계열·0 키워드는 띄어쓰기를 빼고 맞춘다: 공식 툴팁의 띄어쓰기는 표와 다르다(예: 툴팁 '매 초마다'·'증가한다. (최대', 표 '매 초 마다'·'증가한다.(최대',
+    // 계산 검증 11-01 P0).
+    var key = compact(text);
     for (var family : c.families()) {
-      var matcher = family.regex().matcher(text);
+      var matcher = family.regex().matcher(key);
       if (!matcher.matches()) continue;
       for (var grade : family.grades().values())
         if (same(matcher, 1, grade.x()) && (grade.y() == null || same(matcher, 2, grade.y())))
           return new Line(text, Kind.SPECIAL, grade.pct(), null, 0, BigDecimal.ZERO, null);
-      return unknown(text, "이 팔찌 옵션의 등급 수치를 아직 확인하지 않아 계산하지 않았습니다.");
+      return unknown(text, "이 팔찌 옵션의 등급 수치를 아직 확인하지 않아 계산하지 않았어요.");
     }
     for (var keyword : c.zeroKeywords())
-      if (text.contains(keyword))
+      if (key.contains(compact(keyword)))
         return new Line(text, Kind.ZERO, null, null, 0, BigDecimal.ZERO, null);
-    return unknown(text, "이 팔찌 옵션의 전투력 계수를 아직 확인하지 않아 계산하지 않았습니다.");
+    return unknown(text, "이 팔찌 옵션의 전투력 계수를 아직 확인하지 않아 계산하지 않았어요.");
   }
 
   private static Line unknown(String text, String reason) {
@@ -312,7 +336,10 @@ public final class CombatPowerBraceletModel {
     var total = BigDecimal.ZERO;
     int found = 0;
     for (var stat : stats) {
-      if (stat == null || !c.combatStats().contains(stat.type()) || stat.value() == null) continue;
+      if (stat == null
+          || stat.type() == null
+          || !c.combatStats().contains(stat.type())
+          || stat.value() == null) continue;
       try {
         total = total.add(new BigDecimal(stat.value().replace(",", "").strip()));
         found++;
@@ -333,6 +360,11 @@ public final class CombatPowerBraceletModel {
 
   static String normalize(String text) {
     return text.replaceAll("\\s+", " ").strip();
+  }
+
+  /** 맞춤용: 공백을 모두 빼고 'X.0%'를 'X%'로(공식 툴팁·표 표기 차이). 화면 문구는 normalize 값을 그대로 쓴다. */
+  static String compact(String text) {
+    return text.replaceAll("\\s+", "").replaceAll("(\\d+)\\.0%", "$1%");
   }
 
   private static String plain(BigDecimal value) {

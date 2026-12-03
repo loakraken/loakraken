@@ -25,6 +25,11 @@ final class LostArkArkGridTooltip {
   private static final Pattern GEM_POINT = Pattern.compile("젬 포인트\\s*:\\s*(\\d+)");
   private static final Pattern GEM_OPTION = Pattern.compile("^\\[(.+?)\\]\\s*Lv\\.(\\d+)$");
 
+  /**
+   * 옵션 줄 모양('[이름] Lv…')인데 레벨을 읽지 못한 줄. 빼지 않고 레벨 없이 남긴다 — 빼면 옵션 하나가 조용히 사라진다(코드 리뷰 재실행 #1109 P2).
+   */
+  private static final Pattern GEM_OPTION_UNREADABLE = Pattern.compile("^\\[(.+?)\\]\\s*Lv\\b.*$");
+
   private LostArkArkGridTooltip() {}
 
   static CharacterLoadout.CoreDetail core(String tooltip) {
@@ -77,9 +82,10 @@ final class LostArkArkGridTooltip {
       } else if (part.title().equals("젬 효과")) {
         var willpower = REQUIRED_WILLPOWER.matcher(part.body());
         if (willpower.find()) {
-          required = Integer.parseInt(willpower.group(1));
-          if (willpower.group(2) != null) base = Integer.parseInt(willpower.group(2));
-          if (willpower.group(3) != null) efficiency = Integer.parseInt(willpower.group(3));
+          // int를 넘으면 읽지 못한 값(null → 젬을 읽지 못한 것으로 계산하지 않음, #1179).
+          required = safeInt(willpower.group(1));
+          if (willpower.group(2) != null) base = safeInt(willpower.group(2));
+          if (willpower.group(3) != null) efficiency = safeInt(willpower.group(3));
         }
         corePoint = firstInt(CORE_POINT, part.body());
         options.addAll(gemOptions(part.body()));
@@ -110,7 +116,9 @@ final class LostArkArkGridTooltip {
     while (matcher.find()) {
       if (previousThreshold >= 0)
         result.add(option(previousThreshold, body.substring(previousEnd, matcher.start())));
-      previousThreshold = Integer.parseInt(matcher.group(1));
+      // 구간이 int를 넘으면 그 옵션은 읽지 못한 것(표시용, 전투력 계산은 쓰지 않음, #1179).
+      var threshold = safeInt(matcher.group(1));
+      previousThreshold = threshold == null ? -1 : threshold;
       previousEnd = matcher.end();
     }
     if (previousThreshold >= 0) result.add(option(previousThreshold, body.substring(previousEnd)));
@@ -127,12 +135,19 @@ final class LostArkArkGridTooltip {
     var lines = body.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
     for (int i = 0; i < lines.size(); i++) {
       var header = GEM_OPTION.matcher(lines.get(i));
-      if (!header.find()) continue;
+      boolean readable = header.find();
+      if (!readable) {
+        header = GEM_OPTION_UNREADABLE.matcher(lines.get(i));
+        if (!header.find()) continue;
+      }
       String effect = i + 1 < lines.size() ? lines.get(i + 1) : null;
-      if (effect != null && GEM_OPTION.matcher(effect).find()) effect = null;
+      if (effect != null && GEM_OPTION_UNREADABLE.matcher(effect).find()) effect = null;
       result.add(
           new CharacterLoadout.GemOption(
-              header.group(1), Integer.parseInt(header.group(2)), effect, firstDecimal(effect)));
+              header.group(1),
+              readable ? safeInt(header.group(2)) : null,
+              effect,
+              firstDecimal(effect)));
     }
     return result;
   }
@@ -169,7 +184,17 @@ final class LostArkArkGridTooltip {
   private static Integer firstInt(Pattern pattern, String text) {
     if (text == null) return null;
     var matcher = pattern.matcher(text);
-    return matcher.find() ? Integer.parseInt(matcher.group(1)) : null;
+    return matcher.find() ? safeInt(matcher.group(1)) : null;
+  }
+
+  /** 공식 글의 정수. int를 넘으면 읽지 못한 값(null, 500이 아님, #1179). */
+  private static Integer safeInt(String digits) {
+    if (digits == null) return null;
+    try {
+      return Integer.valueOf(digits);
+    } catch (NumberFormatException exception) {
+      return null;
+    }
   }
 
   private static BigDecimal firstDecimal(String text) {

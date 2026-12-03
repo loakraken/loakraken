@@ -3,6 +3,7 @@ package com.loakraken.character.presentation;
 import com.loakraken.character.application.CritSpeedService;
 import com.loakraken.character.domain.CritSpeedCalculation;
 import com.loakraken.common.api.NullableResponse;
+import com.loakraken.common.api.OptionalResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -70,7 +71,16 @@ public record CritSpeedResponse(
                 crit.damage().base(),
                 crit.damage().observed(),
                 crit.damage().total(),
-                crit.damage().assumed())),
+                crit.damage().assumed(),
+                crit.damage().skillLimited(),
+                crit.damage().skillUnconfirmed().stream()
+                    .map(CritSpeedSkillTripodResponse::from)
+                    .toList(),
+                crit.damage().skillExcludedNote()),
+            crit.unavailableReason(),
+            crit.mainSkillRate(),
+            crit.mainSkillCount(),
+            crit.skillLimitedRate()),
         new CritSpeedSpeedResponse(
             speed.swiftnessStat(),
             speed.cap(),
@@ -100,7 +110,8 @@ public record CritSpeedResponse(
                             row.supersonicEvolutionDamage(),
                             row.current(),
                             row.optimal()))
-                .toList()),
+                .toList(),
+            speed.unavailableReason()),
         result.limitations(),
         result.skills().stream().map(CritSpeedSkillResponse::from).toList(),
         result.toggles().stream().map(CritSpeedToggleResponse::from).toList());
@@ -117,7 +128,12 @@ public record CritSpeedResponse(
       @Schema(description = "직업 핵심 상태·자기 버프면 true(기본 켬), 상황 조건이면 false(기본 끔)") boolean coreState,
       @Schema(description = "이번 계산에서 켰는지. 동시에 적용되지 않는 효과와 함께 켜면 한쪽만 true") boolean on,
       @Schema(description = "켜면 axis에 더하는 값(%)") BigDecimal value,
-      @Schema(description = "공식 원문 또는 근거") String text) {
+      @Schema(description = "공식 원문 또는 근거") String text,
+      @Schema(
+              description =
+                  "일부 스킬에만 붙는 효과면 true(예: 진격 태세 중 랜스 스킬). 켜면 합계에 넣고, 축별 합은 crit.skillLimitedRate·crit.damage.skillLimited·speed.*.skillLimited")
+          @OptionalResponse
+          boolean skillLimited) {
     static CritSpeedToggleResponse from(CritSpeedCalculation.ToggleState toggle) {
       return new CritSpeedToggleResponse(
           toggle.key(),
@@ -126,7 +142,8 @@ public record CritSpeedResponse(
           toggle.coreState(),
           toggle.on(),
           toggle.value(),
-          toggle.text());
+          toggle.text(),
+          toggle.skillLimited());
     }
   }
 
@@ -144,16 +161,44 @@ public record CritSpeedResponse(
       @Schema(description = "total에 상한(100, 뭉툭한 가시 장착 시 그 상한) 적용") @NullableResponse
           BigDecimal effective,
       @Schema(description = "합산한 트라이포드") List<CritSpeedSkillTripodResponse> tripods,
-      @Schema(description = "조건부 문구('…시', '…의 치명타 적중률')라 합산하지 않은 트라이포드")
+      @Schema(
+              description =
+                  "조건부 문구라 합산하지 않은 트라이포드: 다른 대상의 치명타 적중률('…의 치명타 적중률', '스킬 및 스택트 효과의'는 제외), '…상태에서'·'…일 때', 스킬 밖 조건(생명력·파티). 스킬을 쓰는 방법으로 맞추는 '…시' 조건은 tripods에 condition과 함께 더한다")
           List<CritSpeedSkillTripodResponse> conditional,
       @Schema(description = "이 스킬에만 붙는 아크 패시브 노드 치명타 적중률 합(예: 관통 필살 → 적룡필살)") BigDecimal node,
       @Schema(description = "합산한 스킬 한정 노드(공식 문구 포함)") List<CritSpeedSkillTripodResponse> nodes,
       @Schema(
               description =
-                  "이 스킬의 치명타 피해(%): 기본 치명타 피해(crit.damage.total) + 이 스킬에만 붙는 노드(예: 분노의 망치 → 해방 스킬)")
+                  "이 스킬의 치명타 피해(%): 기본 치명타 피해 + 이 스킬에만 붙는 노드·코어(예: 분노의 망치 → 해방 스킬, 일격 → 방향성 공격 스킬) + damageTripod(트라이포드 문구를 못 읽었으면 트라이포드 몫 없이)")
           BigDecimal damage,
-      @Schema(description = "합산한 스킬 한정 치명타 피해 노드(공식 문구 포함)")
-          List<CritSpeedSkillTripodResponse> damageNodes) {
+      @Schema(description = "합산한 스킬 한정 치명타 피해 노드·코어(공식 문구 포함)")
+          List<CritSpeedSkillTripodResponse> damageNodes,
+      @Schema(description = "합산한 선택 트라이포드 치명타 피해 합. 갱신 전 캐시라 트라이포드 문구가 없으면 null")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal damageTripod,
+      @Schema(
+              description =
+                  "합산한 트라이포드 치명타 피해(스킬을 쓰는 방법으로 맞추는 조건이면 condition, 보스 대상 가정은 그 가정). 없으면 빈 목록")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> damageTripods,
+      @Schema(
+              description =
+                  "조건부라 합산하지 않은 트라이포드 치명타 피해(확률로 걸리는 효과, 다른 대상, '…상태에서'·'…일 때' 등). condition에 조건이 늘 있다")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> damageConditional,
+      @Schema(
+              description =
+                  "이 스킬의 기본 치명타 피해(%): 200 + 관측 + 켠 자기 상태 가정(직업 상태·직업 버프·자기 상황 토글, 예: 단련·팔찌 8초). damage = damageBase + damageTripod(null이면 0) + damageNodes 값 합. 바깥 가정(crit.damage.skillExcludedNote)은 들지 않는다")
+          @OptionalResponse
+          BigDecimal damageBase,
+      @Schema(
+              description =
+                  "보석 반영 쿨타임(초, 소수 둘째 자리). 캐릭터 응답 skills[].cooldown.cooldownWithGemsSec와 같은 값(같은 계산, 같은 원문): 공식 재사용 대기시간 × (1 − 이 스킬 보석의 재사용 대기시간 감소 합/100). 제목 줄에 재사용 대기시간이 없으면(갱신 전 캐시 등) null",
+              example = "6.72")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal cooldownWithGemsSec) {
     static CritSpeedSkillResponse from(CritSpeedCalculation.SkillCrit skill) {
       return new CritSpeedSkillResponse(
           skill.name(),
@@ -168,16 +213,29 @@ public record CritSpeedResponse(
           skill.node(),
           skill.nodes().stream().map(CritSpeedSkillTripodResponse::from).toList(),
           skill.damage(),
-          skill.damageNodes().stream().map(CritSpeedSkillTripodResponse::from).toList());
+          skill.damageNodes().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageTripod(),
+          skill.damageTripods().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageConditional().stream().map(CritSpeedSkillTripodResponse::from).toList(),
+          skill.damageBase(),
+          skill.cooldownWithGemsSec());
     }
   }
 
   public record CritSpeedSkillTripodResponse(
       String name,
-      @Schema(description = "치명타 적중률 증가(%)") BigDecimal value,
-      @Schema(description = "공식 트라이포드 효과 문구") String text) {
+      @Schema(description = "증가 값(%): 치명타 적중률 행이면 적중률, 치명타 피해 행(damage*·skillUnconfirmed)이면 치명타 피해")
+          BigDecimal value,
+      @Schema(description = "공식 트라이포드 효과 문구") String text,
+      @Schema(
+              description =
+                  "더했지만 스킬을 쓰는 방법으로 맞추는 조건이 있으면 그 조건(예: '퍼펙트 존 성공 시', '차지 완료 가정', \"'운명: 연파' 효과 중\"). 조건이 없으면 null",
+              example = "퍼펙트 존 성공 시")
+          @NullableResponse
+          String condition) {
     static CritSpeedSkillTripodResponse from(CritSpeedCalculation.SkillTripod tripod) {
-      return new CritSpeedSkillTripodResponse(tripod.name(), tripod.value(), tripod.text());
+      return new CritSpeedSkillTripodResponse(
+          tripod.name(), tripod.value(), tripod.text(), tripod.condition());
     }
   }
 
@@ -210,13 +268,49 @@ public record CritSpeedResponse(
           List<CritSpeedTargetResponse> targets,
       @Schema(description = "치명타 적중률 1%당 치명 스탯(27.944)") BigDecimal critStatPerPercent,
       @Schema(description = "치명타 피해(%). 기본 200 + 관측 출처(axis=CRIT_DAMAGE) 합. 스킬 한정 문구 제외")
-          CritSpeedCritDamageResponse damage) {}
+          CritSpeedCritDamageResponse damage,
+      @Schema(
+              description =
+                  "치명 스탯(수치·Tooltip)을 읽지 못해 치명타 적중률을 계산하지 않았을 때 이유. 있으면 적중률·목표·스킬별 치명타 적중률은 스탯이 빠진 값이라 표시하지 않는다. 계산했으면 null")
+          @NullableResponse
+          String unavailableReason,
+      @Schema(
+              description =
+                  "주력 스킬 치명타 적중률: 가장 많은 스킬이 같은 skills[].total(같은 수면 낮은 값) + skills[].total에 없는 켠 가정(시너지·펫·서포터·자기 시너지 등, 백어택·트라이포드 가정 제외). 주력 스킬이 전투 스킬 목록 밖인 빌드(예: 포격 스킬)는 시트 쪽 값(관측 + 켠 가정, 백어택·트라이포드 가정 제외). targets는 이 값으로 잰다. 스킬을 모르면 null이고 targets는 totalRate로 잰다")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal mainSkillRate,
+      @Schema(description = "mainSkillRate를 같이 쓰는 스킬 수. 스킬을 모르거나 주력 스킬이 목록 밖이면 null")
+          @NullableResponse
+          @OptionalResponse
+          Integer mainSkillCount,
+      @Schema(description = "켠 스킬 한정 치명타 적중률 토글 합(totalRate에 포함). 없으면 null")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal skillLimitedRate) {}
 
   public record CritSpeedCritDamageResponse(
       @Schema(description = "기본 치명타 피해(200)") BigDecimal base,
       @Schema(description = "관측 출처 합") BigDecimal observed,
-      @Schema(description = "base + observed + assumed(켠 토글 등 가정 출처)") BigDecimal total,
-      @Schema(description = "가정 출처 합(켠 치명타 피해 토글 등, 없으면 0)") BigDecimal assumed) {}
+      @Schema(description = "base + observed + assumed(켠 토글 등 가정 출처, 스킬 한정 토글 포함)")
+          BigDecimal total,
+      @Schema(description = "가정 출처 합(켠 치명타 피해 토글 등, 없으면 0)") BigDecimal assumed,
+      @Schema(description = "켠 스킬 한정 치명타 피해 토글 합(total에 포함). 없으면 null")
+          @NullableResponse
+          @OptionalResponse
+          BigDecimal skillLimited,
+      @Schema(
+              description =
+                  "소속 스킬을 공식 자료로 가릴 수 없는 분류(포격 스킬, 핸드건 및 라이플 스킬)의 치명타 피해: 어느 스킬에도 넣지 않았고 condition에 이유를 담는다. 없으면 빈 목록")
+          @OptionalResponse
+          List<CritSpeedSkillTripodResponse> skillUnconfirmed,
+      @Schema(
+              description =
+                  "켠 치명타 피해 가정 가운데 skills[].damage에 넣지 않은 바깥 가정을 알리는 문장. 사용자 자신의 상태 가정(직업 상태·직업 버프·자기 상황 토글, 예: 단련·팔찌 8초)은 스킬별 기본에, 분류 한정 토글(예: 해방 스킬·랜스 스킬)은 그 스킬 노드 몫에 들어 있어 빠진다. 없으면 null",
+              example = "켠 가정(바깥 가정 이름) 치명타 피해 +10%는 스킬별 값에 넣지 않았어요.")
+          @NullableResponse
+          @OptionalResponse
+          String skillExcludedNote) {}
 
   public record CritSpeedBluntThornResponse(
       @Schema(description = "EQUIPPED_NODE: 장착 노드 공식 문구, REFERENCE_LEVEL_2: 미장착이라 공식 Lv.2 문구 기준")
@@ -230,6 +324,7 @@ public record CritSpeedResponse(
       @Schema(description = "현재 totalRate에서의 노드 진화형 피해") BigDecimal evolutionDamage,
       @Schema(description = "노드 장착 시 적용 치적") BigDecimal effectiveCritRate) {}
 
+  @Schema(description = "치명타 목표. crit.mainSkillRate가 있으면 그 값으로, 없으면 totalRate로 잰다(필요 스탯 올림)")
   public record CritSpeedTargetResponse(
       String key,
       BigDecimal targetRate,
@@ -246,7 +341,12 @@ public record CritSpeedResponse(
       CritSpeedSupersonicResponse supersonic,
       @Schema(description = "공격·이동 속도 1%당 신속 스탯(58.22)") BigDecimal swiftnessPerPercent,
       @Schema(description = "신속 스탯별 공이속 표. 0부터 200 간격, 현재값·최적값 행 포함(최대 4000)")
-          List<CritSpeedSwiftnessRowResponse> swiftnessTable) {}
+          List<CritSpeedSwiftnessRowResponse> swiftnessTable,
+      @Schema(
+              description =
+                  "신속 스탯(수치·Tooltip)을 읽지 못해 공격·이동 속도를 계산하지 않았을 때 이유. 있으면 속도·음속 돌파 값은 스탯이 빠진 값이라 표시하지 않는다. 계산했으면 null")
+          @NullableResponse
+          String unavailableReason) {}
 
   public record CritSpeedSwiftnessRowResponse(
       int swiftness,
@@ -262,10 +362,12 @@ public record CritSpeedResponse(
       BigDecimal observed,
       BigDecimal assumed,
       BigDecimal total,
-      @Schema(description = "상한 적용") BigDecimal effective) {
+      @Schema(description = "상한 적용") BigDecimal effective,
+      @Schema(description = "켠 스킬 한정 토글 합(total에 포함). 없으면 null") @NullableResponse @OptionalResponse
+          BigDecimal skillLimited) {
     static CritSpeedAxisResponse from(CritSpeedCalculation.SpeedAxis axis) {
       return new CritSpeedAxisResponse(
-          axis.observed(), axis.assumed(), axis.total(), axis.effective());
+          axis.observed(), axis.assumed(), axis.total(), axis.effective(), axis.skillLimited());
     }
   }
 

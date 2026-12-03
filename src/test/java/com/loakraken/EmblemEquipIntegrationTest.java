@@ -73,11 +73,20 @@ class EmblemEquipIntegrationTest {
         Instant.now());
   }
 
+  private static final String C = CDN + "playerinfodecobrooch/playerinfodecobrooch_99.png";
+  private static final String D = CDN + "playerinfodecobrooch/playerinfodecobrooch_100.png";
+
+  private void many(String prefix, int count, List<String> emblems) {
+    for (int i = 0; i < count; i++)
+      record(prefix + i, new CharacterProfile.Decorations(null, emblems));
+  }
+
   @Test
   void 휘장마다_장착한_캐릭터_수와_비율을_주고_모르는_캐릭터는_세지_않는다() throws Exception {
-    // 같은 그림의 쿼리 붙은 주소는 같은 휘장, 공식 서버가 아닌 주소는 버린다.
+    // 같은 그림의 쿼리 붙은 주소는 같은 휘장, 공식 서버가 아닌 주소는 버린다. 한 칸이 보이려면 5명 이상(PM 총괄 12-02).
     record("휘장가", new CharacterProfile.Decorations(null, List.of(A + "?v=2", B)));
-    record("휘장나", new CharacterProfile.Decorations(null, List.of(A)));
+    many("휘장A", 5, List.of(A));
+    many("휘장B", 4, List.of(B));
     record("휘장다", new CharacterProfile.Decorations(null, List.of("https://example.com/x.png")));
     record("휘장없음", new CharacterProfile.Decorations(null, List.of()));
     // 장식 구역을 모르는 관측은 모집단에 넣지 않는다.
@@ -89,21 +98,54 @@ class EmblemEquipIntegrationTest {
         .update();
 
     var data = data(get("/api/v1/emblems/equipped?server=" + encode(SERVER)));
-    assertThat(data.at("/meta/population").asLong()).isEqualTo(4);
+    // 휘장가 1 + A 5 + B 4 + 휘장다 + 휘장없음 = 12명.
+    assertThat(data.at("/meta/population").asLong()).isEqualTo(12);
     assertThat(data.path("withoutEmblem").asLong()).isEqualTo(2);
     assertThat(data.at("/emblems/0/iconUrl").asText()).isEqualTo(A);
-    assertThat(data.at("/emblems/0/characters").asLong()).isEqualTo(2);
+    assertThat(data.at("/emblems/0/characters").asLong()).isEqualTo(6);
     assertThat(data.at("/emblems/0/percent").decimalValue()).isEqualByComparingTo("50.00");
     assertThat(data.at("/emblems/1/iconUrl").asText()).isEqualTo(B);
-    assertThat(data.at("/emblems/1/characters").asLong()).isEqualTo(1);
+    assertThat(data.at("/emblems/1/characters").asLong()).isEqualTo(5);
     assertThat(data.path("emblems").size()).isEqualTo(2);
+    assertThat(data.at("/hidden/characters").asLong()).isZero();
+    assertThat(data.path("limit").asInt()).isEqualTo(20);
+    assertThat(data.path("minCell").asInt()).isEqualTo(5);
 
-    // 다음 관측이 휘장을 바꾸면 그 집합으로 바뀐다.
+    // 다음 관측이 휘장을 바꾸면 그 집합으로 바뀐다: 휘장A0이 B로 → A 5, B 6.
     redis.delete(redis.keys("stats:v1:*"));
-    record("휘장나", new CharacterProfile.Decorations(null, List.of(B)));
+    record("휘장A0", new CharacterProfile.Decorations(null, List.of(B)));
     var again = data(get("/api/v1/emblems/equipped?server=" + encode(SERVER)));
     assertThat(again.at("/emblems/0/iconUrl").asText()).isEqualTo(B);
-    assertThat(again.at("/emblems/0/characters").asLong()).isEqualTo(2);
+    assertThat(again.at("/emblems/0/characters").asLong()).isEqualTo(6);
+  }
+
+  /** 5명 미만 휘장은 목록에서 빼고 hidden에 합친다. limit은 많은 순으로 정렬한 뒤 자른다(잘린 휘장은 hidden에 들지 않음). */
+  @Test
+  void 다섯_명_미만_휘장은_숨기고_limit은_정렬_뒤에_자른다() throws Exception {
+    many("휘장A", 7, List.of(A));
+    many("휘장B", 6, List.of(B));
+    many("휘장C", 5, List.of(C));
+    many("휘장D", 4, List.of(D));
+
+    var all = data(get("/api/v1/emblems/equipped?server=" + encode(SERVER)));
+    assertThat(all.at("/meta/population").asLong()).isEqualTo(22);
+    assertThat(all.path("emblems").size()).isEqualTo(3);
+    assertThat(all.at("/emblems/2/iconUrl").asText()).isEqualTo(C);
+    // 4명 휘장 D는 숨긴다.
+    for (var row : all.path("emblems")) assertThat(row.path("iconUrl").asText()).isNotEqualTo(D);
+    assertThat(all.at("/hidden/characters").asLong()).isEqualTo(4);
+    assertThat(all.at("/hidden/percent").decimalValue()).isEqualByComparingTo("18.18");
+
+    var top2 = data(get("/api/v1/emblems/equipped?limit=2&server=" + encode(SERVER)));
+    assertThat(top2.path("emblems").size()).isEqualTo(2);
+    assertThat(top2.at("/emblems/0/iconUrl").asText()).isEqualTo(A);
+    assertThat(top2.at("/emblems/1/iconUrl").asText()).isEqualTo(B);
+    assertThat(top2.path("limit").asInt()).isEqualTo(2);
+    // limit으로 잘린 C(5명)는 hidden에 들지 않는다.
+    assertThat(top2.at("/hidden/characters").asLong()).isEqualTo(4);
+
+    for (var bad : List.of("0", "51"))
+      assertThat(get("/api/v1/emblems/equipped?limit=" + bad).statusCode()).as(bad).isEqualTo(400);
   }
 
   private JsonNode data(HttpResponse<String> response) throws Exception {

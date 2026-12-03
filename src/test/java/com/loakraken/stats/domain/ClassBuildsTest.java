@@ -287,6 +287,14 @@ class ClassBuildsTest {
     assertThat(details.skillDetails()).isEmpty();
   }
 
+  /** 정의는 화면에 그대로 나간다. 응답 필드 이름(영문 단어)이 섞이면 안 된다. */
+  @Test
+  void 항목_정의에는_응답_필드_이름이_없다() {
+    assertThat(ClassBuilds.definitions())
+        .isNotEmpty()
+        .allSatisfy((key, text) -> assertThat(text).as(key).doesNotContainPattern("[A-Za-z]{3,}"));
+  }
+
   @Test
   void 상세_항목은_v2_표본만_코어_이름_스킬_트라이포드_룬으로_센다() {
     var samples = repeat(10, sample("광기", ENGRAVINGS, null, null, null, BRACELET_MIN));

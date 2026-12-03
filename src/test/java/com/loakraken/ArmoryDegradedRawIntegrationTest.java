@@ -82,6 +82,63 @@ class ArmoryDegradedRawIntegrationTest {
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
   }
 
+  /**
+   * PM 총괄 12-02(web #2251 짝): 팔찌 실 효율은 팔찌를 읽지 못하면 CHARACTER_DATA_UNREADABLE(웹이 '팔찌 없음 0%'로 그리지 않게),
+   * 원문에 팔찌가 정말 없을 때만 UNAVAILABLE, 그대로면 OK다. 응답 모양은 그대로다.
+   */
+  @Test
+  void 팔찌를_읽지_못하면_팔찌_실_효율은_읽지_못함이고_없을_때만_팔찌_없음이다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var unread = "원문형태팔찌읽기";
+    serve(
+        unread,
+        raw -> {
+          for (var item : raw.path("ArmoryEquipment"))
+            if ("팔찌".equals(item.path("Type").asString("")))
+              ((ObjectNode) item)
+                  .put("Tooltip", item.path("Tooltip").asString("").replace("팔찌 효과", "팔찌 효괴"));
+        });
+    var unreadCard = ok(get("/api/v1/characters/search?characterName=" + encode(unread)));
+    assertThat(unreadCard.at("/braceletEfficiency").isObject()).isTrue();
+    assertThat(unreadCard.at("/braceletEfficiency/real/status").asString())
+        .isEqualTo("UNSUPPORTED");
+    assertThat(unreadCard.at("/braceletEfficiency/real/reasonCode").asString())
+        .isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(unreadCard.at("/braceletEfficiency/real/percent").isNull()).isTrue();
+
+    var none = "원문형태팔찌없음";
+    serve(
+        none,
+        raw -> {
+          var equipment = (tools.jackson.databind.node.ArrayNode) raw.path("ArmoryEquipment");
+          for (int i = equipment.size() - 1; i >= 0; i--)
+            if ("팔찌".equals(equipment.get(i).path("Type").asString(""))) equipment.remove(i);
+        });
+    var noneCard = ok(get("/api/v1/characters/search?characterName=" + encode(none)));
+    // 팔찌가 없어도 팔찌 칸은 있다(PM 총괄 12-02, 계산 검증 web #2251): 전투력 기여 쪽은 숫자·줄 없이 UNSUPPORTED·UNAVAILABLE이고,
+    // 실 효율은
+    // '팔찌 없음'(UNAVAILABLE, 역할 있음)이다. 예전에는 칸이 null이라 실 효율의 '팔찌 없음'이 응답에 닿지 않았다.
+    var noneSection = noneCard.path("braceletEfficiency");
+    assertThat(noneSection.isObject()).as(noneSection.toString()).isTrue();
+    assertThat(noneSection.path("status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(noneSection.path("reasonCode").asString()).isEqualTo("UNAVAILABLE");
+    assertThat(noneSection.path("percent").isNull()).isTrue();
+    assertThat(noneSection.path("lines").isArray()).isTrue();
+    assertThat(noneSection.path("lines").size()).isZero();
+    assertThat(noneSection.at("/real/status").asString()).isEqualTo("UNSUPPORTED");
+    assertThat(noneSection.at("/real/reasonCode").asString()).isEqualTo("UNAVAILABLE");
+    assertThat(noneSection.at("/real/percent").isNull()).isTrue();
+    assertThat(noneSection.at("/real/role").asString()).isIn("DEALER", "SUPPORT");
+
+    var normal = "원문형태팔찌그대로";
+    serve(normal, raw -> {});
+    var normalCard = ok(get("/api/v1/characters/search?characterName=" + encode(normal)));
+    assertThat(normalCard.at("/braceletEfficiency/real/status").asString()).isEqualTo("OK");
+    assertThat(normalCard.at("/braceletEfficiency/real/percent").isNumber()).isTrue();
+    // 팔찌가 있으면 예전 그대로 전투력 기여 쪽 줄이 있다.
+    assertThat(normalCard.at("/braceletEfficiency/lines").size()).isPositive();
+  }
+
   @Test
   void 아크_패시브가_빈_문자열이면_검색은_200이고_모든_전투력_화면이_막히며_저장_효율은_비어_있다() throws Exception {
     when(auctions.cachedGems()).thenReturn(List.of());

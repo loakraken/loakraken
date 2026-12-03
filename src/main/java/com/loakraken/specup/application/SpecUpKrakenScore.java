@@ -220,7 +220,16 @@ public class SpecUpKrakenScore {
               + "|"
               + outcome.addDamage()
               + "|"
-              + outcome.bossDamage();
+              + outcome.bossDamage()
+              // 서포터 끝(계산 검증 12-04): 서포터 젬 효과 셋도 열쇠에 넣는다. 딜러 열쇠는 예전과 같다.
+              + (outcome.support()
+                  ? "|s|"
+                      + outcome.allyAttack()
+                      + "|"
+                      + outcome.allyDamage()
+                      + "|"
+                      + outcome.brand()
+                  : "");
       double delta =
           cache.computeIfAbsent(
               key,
@@ -248,6 +257,13 @@ public class SpecUpKrakenScore {
         grid.get("gemEffects") instanceof ArrayNode existing
             ? existing
             : grid.putArray("gemEffects");
+    if (outcome.support()) {
+      // 서포터 끝(계산 검증 12-04): 서포터 점수식이 읽는 젬 효과 셋.
+      setGemEffect(effects, "아군 공격 강화", outcome.allyAttack());
+      setGemEffect(effects, "아군 피해 강화", outcome.allyDamage());
+      setGemEffect(effects, "낙인력", outcome.brand());
+      return true;
+    }
     setGemEffect(effects, "공격력", outcome.attack());
     setGemEffect(effects, "추가 피해", outcome.addDamage());
     setGemEffect(effects, "보스 피해", outcome.bossDamage());

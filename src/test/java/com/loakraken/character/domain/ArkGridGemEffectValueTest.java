@@ -29,7 +29,9 @@ class ArkGridGemEffectValueTest {
 
   @org.junit.jupiter.api.Test
   void 모르는_이름이나_음수_레벨은_값이_없다() {
-    assertThat(ArkGridGemEffectValue.value("낙인력", 10)).isNull();
+    // 낙인력은 서포터 젬 효과로 값이 생겼다(서포터 코어 젬 교체 12-04). 모르는 이름은 다른 이름으로 본다.
+    assertThat(ArkGridGemEffectValue.value("치명타 피해", 10)).isNull();
+    assertThat(ArkGridGemEffectValue.value("낙인력", 10)).isEqualTo(1.66);
     assertThat(ArkGridGemEffectValue.value(null, 10)).isNull();
     assertThat(ArkGridGemEffectValue.value("공격력", -1)).isNull();
   }

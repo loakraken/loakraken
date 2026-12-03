@@ -27,12 +27,53 @@ public interface CorePointPricing {
        */
       Map<Outcome, Double> outcomes) {}
 
-  /** 교체 끝 하나가 크라켄 점수 입력에 주는 값: 바꾼 뒤 실제 코어 포인트(구간으로 내리지 않음)와 세 젬 효과의 레벨 합. */
-  record Outcome(int point, int attack, int addDamage, int bossDamage) {}
+  /**
+   * 교체 끝 하나가 크라켄 점수 입력에 주는 값: 바꾼 뒤 실제 코어 포인트(구간으로 내리지 않음)와 세 젬 효과의 레벨 합. 딜러는 공격력·추가 피해·보스 피해,
+   * 서포터(support)는 아군 공격 강화·아군 피해 강화·낙인력(서포터 점수식이 읽는 젬 효과, 계산 검증 12-04).
+   */
+  record Outcome(
+      int point,
+      int attack,
+      int addDamage,
+      int bossDamage,
+      int allyAttack,
+      int allyDamage,
+      int brand,
+      boolean support) {
+    /** 딜러 끝. */
+    public Outcome(int point, int attack, int addDamage, int bossDamage) {
+      this(point, attack, addDamage, bossDamage, 0, 0, 0, false);
+    }
+
+    /** 서포터 끝. */
+    static Outcome support(int point, int allyAttack, int allyDamage, int brand) {
+      return new Outcome(point, 0, 0, 0, allyAttack, allyDamage, brand, true);
+    }
+  }
+
+  /**
+   * 서포터 교체의 값(PM 총괄·계산 검증 12-04): 성공한 끝 분포의 기대 Δ서포터 점수(반올림 전). 잴 수 없으면 null. 서포터는 시뮬레이터 전투력이 없어 이
+   * 값으로 교체를 고른다.
+   */
+  @FunctionalInterface
+  interface SupportValuer {
+    Double expectedDelta(Map<Outcome, Double> outcomes);
+  }
 
   /** 코어 하나의 목표 포인트마다 교체 가정. 값을 매길 수 있는 목표만 들어 있고(없으면 그 줄은 비용 미확정 그대로), 캐시만 읽고 공식 호출은 없다. */
   Map<Integer, Swap> swaps(
       CharacterResult snapshot, CharacterLoadout.GridSlot core, List<Integer> targetPoints);
+
+  /**
+   * swaps와 같고, 서포터면 supportValuer로 교체 값을 잰다(없으면 서포터는 빈 값). 딜러는 supportValuer를 쓰지 않는다(값이 예전과 같음).
+   */
+  default Map<Integer, Swap> swaps(
+      CharacterResult snapshot,
+      CharacterLoadout.GridSlot core,
+      List<Integer> targetPoints,
+      SupportValuer supportValuer) {
+    return swaps(snapshot, core, targetPoints);
+  }
 
   /** 목록 캐시 지문 꼬리: 비용에 쓰는 시세가 바뀌면 달라진다. 쓸 시세가 없으면 빈 글(지문이 예전과 같음). */
   String signature();

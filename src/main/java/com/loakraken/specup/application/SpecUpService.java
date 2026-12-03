@@ -1009,7 +1009,7 @@ public class SpecUpService {
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
     var coreSwapScores = new HashMap<String, Double>();
-    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps);
+    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = removedKinds();
     if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
@@ -1034,7 +1034,8 @@ public class SpecUpService {
         continue;
       // 코어 젬 교체 줄(PM 총괄 12-01 계획 (a) 1단계): 전투력은 그 교체의 기대 변화(바꾸는 젬의 옵션이 빠지는 것까지)라 효율 순위에 든다.
       // Δ크라켄 점수는 단계 2라 비우고 이유를 준다.
-      var swap = roleReason == null ? coreSwaps.get(plan.id()) : null;
+      // 서포터 코어 줄도 교체 가정이 있으면 그 기대 Δ점수·비용을 쓴다(전투력은 역할 이유로 UNSUPPORTED 그대로, PM 총괄·계산 검증 12-04).
+      var swap = coreSwaps.get(plan.id());
       var candidate =
           roleReason != null
               ? plan.candidate(
@@ -2512,7 +2513,8 @@ public class SpecUpService {
       SpecUpKrakenScore.Context context,
       Instant[] pricesAt,
       MarketAuctionService.PolishFill fill,
-      Map<String, CorePointPricing.Swap> coreSwaps) {
+      Map<String, CorePointPricing.Swap> coreSwaps,
+      Map<String, Double> coreSwapScores) {
     var loadout = snapshot.details().loadout();
     boolean bracelet =
         loadout.equipment().stream()
@@ -2544,7 +2546,7 @@ public class SpecUpService {
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      arkGridCores(snapshot, planned, coreSwaps);
+      arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -2567,8 +2569,13 @@ public class SpecUpService {
   private void arkGridCores(
       CharacterResult snapshot,
       List<Planned> planned,
-      Map<String, CorePointPricing.Swap> coreSwaps) {
+      Map<String, CorePointPricing.Swap> coreSwaps,
+      SpecUpKrakenScore.Context context,
+      Map<String, Double> coreSwapScores) {
     var loadout = snapshot.details().loadout();
+    // 서포터 코어 젬 교체(PM 총괄·계산 검증 12-04): 서포터 점수를 낼 수 있으면 교체 값을 성공한 끝의 기대 Δ서포터 점수로 잰다(끝마다 한 번만, 목록과 같은
+    // 기억). 딜러·점수를 낼 수 없는 캐릭터는 쓰지 않는다(예전과 같음).
+    boolean supportScored = context != null && context.available() && context.support();
     boolean unsupported = false;
     int before = planned.size();
     for (var slot : loadout.arkGrid().slots()) {
@@ -2585,7 +2592,20 @@ public class SpecUpService {
       var swaps =
           corePointPricing == null || targets.isEmpty()
               ? java.util.Map.<Integer, CorePointPricing.Swap>of()
-              : corePointPricing.swaps(snapshot, slot, targets);
+              : corePointPricing.swaps(
+                  snapshot,
+                  slot,
+                  targets,
+                  supportScored
+                      ? outcomes ->
+                          kraken.coreSwapDelta(
+                              context,
+                              loadout,
+                              slot.index(),
+                              slot.grade(),
+                              outcomes,
+                              coreSwapScores)
+                      : null);
       for (var point : targets) {
         var id = "ARK_GRID_CORE:" + slot.index() + ":" + point;
         var swap = swaps.get(point);

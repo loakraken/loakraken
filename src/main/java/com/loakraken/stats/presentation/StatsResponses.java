@@ -495,6 +495,33 @@ public final class StatsResponses {
     }
   }
 
+  @Schema(
+      description =
+          "캐릭터 순위 기록. points는 날짜순이고 만든 날만 있다(빠진 날은 그리지 않음). 모르는 캐릭터·처리정지 캐릭터·기록 없는 캐릭터는 모두 points가 빈 같은 답이다(이름·서버를 되돌려 주지 않음)")
+  public record StatsRankHistoryResponse(
+      @Schema(description = "순위 지표: COMBAT_POWER 또는 ITEM_LEVEL", example = "COMBAT_POWER")
+          String metric,
+      @Schema(description = "기간(일, 오늘 포함) = 순위 보관 기간", example = "35") int days,
+      List<StatsRankHistoryPointResponse> points) {
+    static StatsRankHistoryResponse from(StatsQueryService.RankHistoryResult result) {
+      return new StatsRankHistoryResponse(
+          result.metric().name(),
+          result.days(),
+          result.points().stream()
+              .map(
+                  point ->
+                      new StatsRankHistoryPointResponse(
+                          point.date(), point.rankAll(), point.rankServer(), point.rankClass()))
+              .toList());
+    }
+  }
+
+  public record StatsRankHistoryPointResponse(
+      @Schema(description = "스냅숏 날짜(KST)") java.time.LocalDate date,
+      @Schema(description = "전체 순위(/rankings 필터 없음과 같은 RANK, 동률 같은 순위)") long rankAll,
+      @Schema(description = "같은 서버 안 순위(/rankings server만)") long rankServer,
+      @Schema(description = "같은 직업 안 순위(전체 서버, /rankings className 하나만)") long rankClass) {}
+
   public record StatsClassShareDayResponse(
       @Schema(description = "스냅숏 날짜(KST)") java.time.LocalDate date,
       @Schema(description = "그날 분모: 보이는 직업 칸(characters가 있는 칸)의 합") long population,

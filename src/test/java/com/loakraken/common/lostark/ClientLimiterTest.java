@@ -269,11 +269,17 @@ class ClientLimiterTest {
           "/api/v1/rankings/collectibles/standing",
           "/api/v1/rankings/class-engravings",
           "/api/v1/stats/summary",
-          "/api/v1/characters/rank"
+          "/api/v1/characters/rank",
+          // 캐릭터 순위 기록(보안 12-03 조건 3): 일반 칸(240/분)이 아니라 통계 칸으로.
+          "/api/v1/characters/rank-history"
         }) assertThat(ClientLimitFilter.stats(path)).as(path).isTrue();
     for (var path :
-        new String[] {"/api/v1/rankingsx", "/api/v1/characters/search", "/api/v1/markets/board"})
-      assertThat(ClientLimitFilter.stats(path)).as(path).isFalse();
+        new String[] {
+          "/api/v1/rankingsx",
+          "/api/v1/characters/search",
+          "/api/v1/markets/board",
+          "/api/v1/characters/rank-history/x"
+        }) assertThat(ClientLimitFilter.stats(path)).as(path).isFalse();
   }
 
   @Test

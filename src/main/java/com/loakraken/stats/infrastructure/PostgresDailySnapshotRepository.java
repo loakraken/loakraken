@@ -212,6 +212,35 @@ class PostgresDailySnapshotRepository implements DailySnapshotPort {
   }
 
   @Override
+  @Transactional(readOnly = true, timeout = 5)
+  public List<RankPoint> rankHistory(
+      String characterName, String serverName, String metric, LocalDate from) {
+    // 처리정지 목록은 같은 질의에서 바로 본다(NOT_EXCLUDED, 보안 12-03 조건 1). 날짜는 RANK가 지금 목록 값으로 있는 날만.
+    return jdbc.sql(
+            "SELECT d.snapshot_date, d.rank_all, d.rank_server, d.rank_class"
+                + " FROM characters c JOIN ranking_daily d ON d.character_id = c.character_id"
+                + " JOIN stats_daily_run r ON r.snapshot_date = d.snapshot_date AND r.kind = 'RANK'"
+                + " AND r.exclusion_revision = "
+                + CURRENT
+                + " WHERE c.character_name = :name AND c.server_name = :server"
+                + " AND d.metric = :metric AND d.snapshot_date >= :from AND "
+                + PostgresStatsRepository.NOT_EXCLUDED
+                + " ORDER BY d.snapshot_date")
+        .param("name", characterName)
+        .param("server", serverName)
+        .param("metric", metric)
+        .param("from", from)
+        .query(
+            (row, i) ->
+                new RankPoint(
+                    row.getObject(1, LocalDate.class),
+                    row.getLong(2),
+                    row.getLong(3),
+                    row.getLong(4)))
+        .list();
+  }
+
+  @Override
   @Transactional(readOnly = true, timeout = 10)
   public List<ShareDay> shares(LocalDate from) {
     var days = new java.util.LinkedHashMap<LocalDate, ShareDay>();

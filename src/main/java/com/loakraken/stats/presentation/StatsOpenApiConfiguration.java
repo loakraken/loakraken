@@ -25,7 +25,8 @@ class StatsOpenApiConfiguration {
               StatsResponses.StatsClassShareTrendResponse.class,
               StatsResponses.StatsRankingResponse.class,
               StatsResponses.StatsEfficiencyRankingResponse.class,
-              StatsResponses.StatsCharacterRankResponse.class))
+              StatsResponses.StatsCharacterRankResponse.class,
+              StatsResponses.StatsRankHistoryResponse.class))
         ResponseContracts.apply(type, schemas);
     };
   }

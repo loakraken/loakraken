@@ -471,10 +471,12 @@ public final class StatsResponses {
   @Schema(description = "직업 비율 추이(전체 서버만). dates는 날짜순이고, 만든 날만 있다(빠진 날은 그리지 않음)")
   public record StatsClassShareTrendResponse(
       @Schema(description = "요청한 기간(일, 오늘 포함)", example = "30") int days,
+      @Schema(description = "이 응답의 데이터 시기(요청한 시기, 1 개편 전, 2 2부부터)", example = "1") int era,
       List<StatsClassShareDayResponse> dates) {
     static StatsClassShareTrendResponse from(StatsQueryService.ClassShareTrendResult result) {
       return new StatsClassShareTrendResponse(
           result.days(),
+          result.era(),
           result.dates().stream()
               .map(
                   day ->
@@ -502,11 +504,13 @@ public final class StatsResponses {
       @Schema(description = "순위 지표: COMBAT_POWER 또는 ITEM_LEVEL", example = "COMBAT_POWER")
           String metric,
       @Schema(description = "기간(일, 오늘 포함) = 순위 보관 기간", example = "35") int days,
+      @Schema(description = "이 응답의 데이터 시기(요청한 시기, 1 개편 전, 2 2부부터)", example = "1") int era,
       List<StatsRankHistoryPointResponse> points) {
     static StatsRankHistoryResponse from(StatsQueryService.RankHistoryResult result) {
       return new StatsRankHistoryResponse(
           result.metric().name(),
           result.days(),
+          result.era(),
           result.points().stream()
               .map(
                   point ->

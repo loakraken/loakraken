@@ -59,7 +59,7 @@ class CharacterHistoryServiceTest {
     var service = new CharacterHistoryService(port, new CharacterHistoryPolicy(false), metrics);
     service.record(profile, now);
     verifyNoInteractions(port);
-    assertThatThrownBy(() -> service.latest(new CharacterHistoryQuery("모험가", "루페온", 10)))
+    assertThatThrownBy(() -> service.latest(new CharacterHistoryQuery("모험가", "루페온", 10, 1)))
         .isInstanceOfSatisfying(
             CharacterException.class,
             exception ->
@@ -69,10 +69,10 @@ class CharacterHistoryServiceTest {
 
   @Test
   void 조회_저장소_장애는_503으로_변환한다() {
-    when(port.latest(anyString(), anyString(), anyInt()))
+    when(port.latest(anyString(), anyString(), anyInt(), anyInt()))
         .thenThrow(new DataAccessResourceFailureException("internal-secret"));
     var service = new CharacterHistoryService(port, new CharacterHistoryPolicy(true), metrics);
-    assertThatThrownBy(() -> service.latest(new CharacterHistoryQuery(" 모험가 ", "루페온", 10)))
+    assertThatThrownBy(() -> service.latest(new CharacterHistoryQuery(" 모험가 ", "루페온", 10, 1)))
         .isInstanceOfSatisfying(
             CharacterException.class,
             exception ->

@@ -11,8 +11,9 @@ import java.util.UUID;
 @Schema(description = "저장된 관측 기록. 실시간 조회나 전체 성장 이력이 아니며 기록이 없으면 items는 빈 배열입니다.")
 public record CharacterSnapshotHistoryResponse(
     List<SnapshotSummaryResponse> items,
-    @NullableResponse @Schema(description = "다음 페이지의 cursor. 마지막 페이지이면 null입니다.") UUID nextCursor) {
-  static CharacterSnapshotHistoryResponse from(CharacterSnapshotPage page) {
+    @NullableResponse @Schema(description = "다음 페이지의 cursor. 마지막 페이지이면 null입니다.") UUID nextCursor,
+    @Schema(description = "이 응답의 데이터 시기(지금 시기, 1 개편 전, 2 2부부터). 지금 시기의 기록만 담습니다.") int era) {
+  static CharacterSnapshotHistoryResponse from(CharacterSnapshotPage page, int era) {
     return new CharacterSnapshotHistoryResponse(
         page.items().stream()
             .map(
@@ -24,7 +25,8 @@ public record CharacterSnapshotHistoryResponse(
                         item.itemLevel(),
                         item.combatPower()))
             .toList(),
-        page.nextCursor());
+        page.nextCursor(),
+        era);
   }
 
   public record SnapshotSummaryResponse(

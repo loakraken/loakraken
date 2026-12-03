@@ -84,7 +84,8 @@ public class RosterCombatPowerService {
       BigDecimal itemLevel,
       BigDecimal combatPower,
       Instant combatPowerObservedAt,
-      BigDecimal bestCombatPower) {}
+      BigDecimal bestCombatPower,
+      boolean previousEra) {}
 
   public record View(List<Item> items, int missingCount, Instant refreshAvailableAt) {}
 
@@ -217,7 +218,10 @@ public class RosterCombatPowerService {
    * @param strict true면 임시 값 읽기 실패를 그대로 던진다(불러오기). false면 없는 값으로 둔다(조회: 5분 뒤와 같은 모양, 판정 ① 수용 범위).
    */
   private List<Item> items(Roster roster, boolean strict) {
-    var known = known(roster);
+    var all = records(roster);
+    var known = current(all);
+    var previous = new java.util.HashSet<>(all.keySet());
+    previous.removeAll(known.keySet());
     // 기록이 없는 캐릭터만 임시 값을 본다(처리정지 목록을 불러온 지 5분 안). 모양은 기록을 처음 남긴 캐릭터와 같다(최고 = 지금 값).
     var missing = new java.util.HashSet<>(roster.members().keySet());
     missing.removeAll(known.keySet());
@@ -242,7 +246,8 @@ public class RosterCombatPowerService {
                 member.itemLevel(),
                 power(value.combatPower()),
                 value.combatPower() == null ? null : observedAt(value.observedAt()),
-                power(value.combatPower())));
+                power(value.combatPower()),
+                false));
         continue;
       }
       items.add(
@@ -253,7 +258,8 @@ public class RosterCombatPowerService {
               member.itemLevel(),
               record == null ? null : power(record.combatPower()),
               record == null ? null : observedAt(record.observedAt()),
-              record == null ? null : power(record.bestCombatPower())));
+              record == null ? null : power(record.bestCombatPower()),
+              record == null && previous.contains(member.characterName())));
     }
     return List.copyOf(items);
   }
@@ -275,11 +281,37 @@ public class RosterCombatPowerService {
   }
 
   private Map<String, RosterCombatPowerPort.Observed> known(Roster roster) {
+    return current(records(roster));
+  }
+
+  /**
+   * 지금 데이터 시기의 기록만(2부 대비, 계산 검증 12-04). 지난 시기의 기록은 기록 없는 것과 같다: 값을 주지 않아 화면의 총합에 섞이지 않고, 불러오기 대상이
+   * 된다. 응답에는 previousEra로 표시한다.
+   */
+  private Map<String, RosterCombatPowerPort.Observed> current(
+      Map<String, RosterCombatPowerPort.Observed> all) {
+    var result = new LinkedHashMap<String, RosterCombatPowerPort.Observed>();
+    all.forEach(
+        (name, record) -> {
+          if (record.era() == gameEra.current()) result.put(name, record);
+        });
+    return result;
+  }
+
+  private Map<String, RosterCombatPowerPort.Observed> records(Roster roster) {
     try {
       return records.find(roster.serverName(), roster.members().keySet());
     } catch (DataAccessException | TransactionException exception) {
       throw new CharacterException(CharacterErrorCode.CHARACTER_STORAGE_UNAVAILABLE);
     }
+  }
+
+  private com.loakraken.common.gamedata.GameEra gameEra =
+      com.loakraken.common.gamedata.GameEra.FIRST;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gameEra(com.loakraken.common.gamedata.GameEra gameEra) {
+    this.gameEra = gameEra;
   }
 
   private record Roster(String serverName, Map<String, CharacterSibling> members, String key) {}

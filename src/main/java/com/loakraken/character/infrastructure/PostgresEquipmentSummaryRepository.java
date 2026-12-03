@@ -3,6 +3,7 @@ package com.loakraken.character.infrastructure;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.loakraken.character.application.EquipmentSummaryPort;
 import com.loakraken.character.domain.EquipmentSummary;
+import com.loakraken.common.gamedata.GameEra;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -30,9 +31,11 @@ class PostgresEquipmentSummaryRepository implements EquipmentSummaryPort {
           .addMixIn(EquipmentSummary.Weapon.class, WeaponMixIn.class)
           .build();
   private final JdbcClient jdbc;
+  private final GameEra era;
 
-  PostgresEquipmentSummaryRepository(JdbcClient jdbc) {
+  PostgresEquipmentSummaryRepository(JdbcClient jdbc, GameEra era) {
     this.jdbc = jdbc;
+    this.era = era;
   }
 
   @Override
@@ -57,13 +60,17 @@ class PostgresEquipmentSummaryRepository implements EquipmentSummaryPort {
         .param("id", characterId.get())
         .query(Integer.class)
         .single();
+    // 같은 시기의 마지막 요약과만 비교한다: 시기가 바뀌면 같은 장비여도 새 행을 만든다(시기를 이어 붙이지 않음).
+    var now = era.current();
     var latest =
         jdbc.sql(
                 """
             SELECT summary_id, features_hash FROM character_equipment_summary
-            WHERE character_id = :id ORDER BY observed_at DESC, summary_id DESC LIMIT 1
+            WHERE character_id = :id AND game_era = :era
+            ORDER BY observed_at DESC, summary_id DESC LIMIT 1
             """)
             .param("id", characterId.get())
+            .param("era", now)
             .query((row, index) -> new Latest(row.getLong(1), row.getString(2)))
             .optional();
     if (latest.isPresent() && latest.get().hash().equals(hash)) {
@@ -82,10 +89,11 @@ class PostgresEquipmentSummaryRepository implements EquipmentSummaryPort {
             """
         INSERT INTO character_equipment_summary
           (character_id, observed_at, last_confirmed_at, schema_version, combat_power, item_level,
-           character_level, class_name, ark_passive_title, features, features_hash)
+           character_level, class_name, ark_passive_title, features, features_hash, game_era)
         VALUES (:id, :at, :at, :schema, :cp, :itemLevel, :level, :className, :title,
-                CAST(:features AS JSONB), :hash)
+                CAST(:features AS JSONB), :hash, :era)
         """)
+        .param("era", now)
         .param("id", characterId.get())
         .param("at", at)
         .param("schema", EquipmentSummary.SCHEMA_VERSION)

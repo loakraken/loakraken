@@ -13,6 +13,7 @@ import java.util.List;
 public record CharacterHistoryResponse(
     String characterName,
     String serverName,
+    @Schema(description = "이 응답의 데이터 시기(요청한 시기, 1 개편 전, 2 2부부터). 시기가 다른 관측은 섞지 않습니다.") int era,
     @Schema(description = "값이 바뀐 관측만 한 점이 됩니다. 같은 값의 재수집은 lastConfirmedAt만 갱신합니다.")
         List<PointResponse> points,
     @Schema(
@@ -26,6 +27,7 @@ public record CharacterHistoryResponse(
     return new CharacterHistoryResponse(
         query.characterName(),
         query.serverName(),
+        query.era(),
         points.stream()
             .map(
                 point ->

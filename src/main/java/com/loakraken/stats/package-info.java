@@ -3,5 +3,5 @@
  * 칸(M26 2단계)은 캐릭터 모듈의 캐시·저장 요약(공식 호출 없음)을 읽는다.
  */
 @org.springframework.modulith.ApplicationModule(
-    allowedDependencies = {"common::api", "character::application"})
+    allowedDependencies = {"common::api", "common::gamedata", "character::application"})
 package com.loakraken.stats;

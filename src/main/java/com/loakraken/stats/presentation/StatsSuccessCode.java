@@ -24,7 +24,8 @@ enum StatsSuccessCode implements SuccessCode {
   STATS_GEM_LEVELS_SUCCESS,
   STATS_LEVEL_COMBAT_POWER_SUCCESS,
   STATS_POPULATION_SUCCESS,
-  STATS_CLASS_SHARE_TREND_SUCCESS;
+  STATS_CLASS_SHARE_TREND_SUCCESS,
+  CHARACTER_RANK_HISTORY_SUCCESS;
 
   public HttpStatus httpStatus() {
     return HttpStatus.OK;
@@ -52,6 +53,7 @@ enum StatsSuccessCode implements SuccessCode {
       case STATS_LEVEL_COMBAT_POWER_SUCCESS -> "레벨별 전투력 조회에 성공했습니다.";
       case STATS_POPULATION_SUCCESS -> "전체 인구 조회에 성공했습니다.";
       case STATS_CLASS_SHARE_TREND_SUCCESS -> "직업 비율 추이 조회에 성공했습니다.";
+      case CHARACTER_RANK_HISTORY_SUCCESS -> "캐릭터 순위 기록 조회에 성공했습니다.";
       default -> "통계 조회에 성공했습니다.";
     };
   }

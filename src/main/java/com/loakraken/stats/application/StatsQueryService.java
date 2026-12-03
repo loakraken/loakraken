@@ -82,6 +82,14 @@ public class StatsQueryService {
     this.dailySnapshots = dailySnapshots;
   }
 
+  private io.micrometer.core.instrument.MeterRegistry meters;
+
+  /** 지표(캐릭터 순위 기록 결과 수). 없으면(단위 시험) 세지 않는다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void meters(io.micrometer.core.instrument.MeterRegistry meters) {
+    this.meters = meters;
+  }
+
   /** 2부 대비 막기(계약 2026-11-28). 없으면(단위 시험) 거르지 않는다. */
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void guard(com.loakraken.character.application.CombatPowerGuard guard) {
@@ -749,6 +757,37 @@ public class StatsQueryService {
       java.time.LocalDate date, long population, List<ClassShare> classes) {}
 
   public record ClassShareTrendResult(int days, List<ClassShareDay> dates) {}
+
+  /** 캐릭터 순위 기록의 기간(일, 오늘 포함) = 순위 보관 기간. */
+  public static final int RANK_HISTORY_DAYS = DailySnapshotService.KEEP_RANK_DAYS;
+
+  /**
+   * 캐릭터 순위 기록(v0.3.20, 보안 12-03): 이름·서버가 같은 캐릭터의 일별 스냅숏 순위(오늘 포함 RANK_HISTORY_DAYS일 안, 날짜순). 처리정지
+   * 목록은 요청마다 질의에서 바로 보고, 날짜는 지금 목록 값으로 만든 날만이다. 모르는 캐릭터·처리정지 캐릭터·기록 없는 캐릭터는 모두 같은 빈 목록이다(있는지 없는지를
+   * 드러내지 않음). 캐시하지 않는다(색인 한 번 읽기). 로그에 이름을 남기지 않고 결과(points·empty)만 센다.
+   */
+  public RankHistoryResult characterRankHistory(
+      String characterName, String serverName, Metric metric) {
+    var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
+    var points =
+        dailySnapshots == null
+            ? List.<DailySnapshotPort.RankPoint>of()
+            : guard(
+                () ->
+                    dailySnapshots.rankHistory(
+                        characterName,
+                        serverName,
+                        metric.name(),
+                        today.minusDays(RANK_HISTORY_DAYS - 1)));
+    if (meters != null)
+      meters
+          .counter("loakraken.stats.rank_history", "outcome", points.isEmpty() ? "empty" : "points")
+          .increment();
+    return new RankHistoryResult(metric, RANK_HISTORY_DAYS, List.copyOf(points));
+  }
+
+  public record RankHistoryResult(
+      Metric metric, int days, List<DailySnapshotPort.RankPoint> points) {}
 
   /**
    * 수집품(내실) 랭킹(#295). 조건 중 server·activeDays만 쓴다. 모집단은 원정대(또는 캐릭터 행) 수이고, 30 미만이면

@@ -346,6 +346,42 @@ public class StatsController {
             stats.characterRank(characterName.strip(), filter.toConditions())));
   }
 
+  @GetMapping(
+      value = "/api/v1/characters/rank-history",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "캐릭터 순위 기록",
+      description =
+          "일별 스냅숏(매일 03:10 KST, 랭킹 기본 조건)에 남은 이 캐릭터의 날짜별 전체·서버·직업 순위입니다(오늘 포함 "
+              + StatsQueryService.RANK_HISTORY_DAYS
+              + "일, 날짜순, 만든 날만). 처리정지 목록이 바뀌면 그 전에 만든 날은 반영될 때까지 빠집니다. 모르는 캐릭터·처리정지 캐릭터·기록이 없는 캐릭터는 모두 같은 빈 목록(200)입니다. "
+              + "400 INVALID_REQUEST(이름·서버 빠짐·형식, metric 값), "
+              + ERRORS)
+  @StandardErrors
+  public ApiResponse<StatsResponses.StatsRankHistoryResponse> characterRankHistory(
+      @Parameter(description = "캐릭터명", required = true)
+          @RequestParam
+          @NotBlank
+          @Size(max = 64)
+          @Pattern(regexp = "[\\p{L}\\p{N}]+")
+          String characterName,
+      @Parameter(description = "서버명", required = true)
+          @RequestParam
+          @NotBlank
+          @Size(max = 64)
+          @Pattern(regexp = "[\\p{L}\\p{N}]+")
+          String serverName,
+      @Parameter(description = "COMBAT_POWER(기본) 또는 ITEM_LEVEL") @RequestParam(required = false)
+          Metric metric) {
+    return ApiResponse.of(
+        StatsSuccessCode.CHARACTER_RANK_HISTORY_SUCCESS,
+        StatsResponses.StatsRankHistoryResponse.from(
+            stats.characterRankHistory(
+                characterName.strip(),
+                serverName.strip(),
+                metric == null ? Metric.COMBAT_POWER : metric)));
+  }
+
   @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
   @java.lang.annotation.Target(java.lang.annotation.ElementType.METHOD)
   @ApiResponses({

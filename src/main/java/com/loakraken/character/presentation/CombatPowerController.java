@@ -202,8 +202,8 @@ public class CombatPowerController {
           String option,
       @Schema(
               description =
-                  "LOW·MID·HIGH(POLISH·BRACELET_EFFECT, POLISH option NONE이면 없음), 코어 등급(ARK_GRID_CORE)")
-          @Size(max = 8)
+                  "LOW·MID·HIGH(POLISH·BRACELET_EFFECT, POLISH option NONE이면 없음), 코어 등급(ARK_GRID_CORE), 아바타 등급(AVATAR_GRADE: LEGENDARY·HERO·NONE, NONE은 아바타 벗기 0%. options의 avatarTargetGrades가 받는 값)")
+          @Size(max = 10)
           String grade,
       @Schema(description = "팔찌 효과·각인·스톤 각인 이름") @Size(max = 32) String name,
       @Schema(description = "아크 패시브 트리(진화·깨달음·도약)") @Size(max = 8) String tree,
@@ -229,7 +229,12 @@ public class CombatPowerController {
           Integer willEfficiency,
       @Schema(description = "새 젬 옵션 두 줄(ARK_GRID_GEM): 그 종류의 옵션 4종 중 서로 다른 둘, 레벨 1~5")
           @Size(max = 2)
-          List<@Valid GemOptionRequest> effects) {
+          List<@Valid GemOptionRequest> effects,
+      @Schema(
+              description =
+                  "아바타 부위(AVATAR_GRADE에만, 필수): WEAPON·HEAD·TOP·BOTTOM·ALL(네 부위 모두). 지금 %는 적용 중인 아바타의 공식 툴팁 주스탯 %(덧입기 아바타는 0)이고, 한벌 아바타를 입었으면 TOP·BOTTOM은 상의·하의를 함께 바꾼다. 같은 part 두 번, ALL과 다른 부위를 함께 쓰면 400. 전설 한벌 목표·읽지 못한 %·스위치 꺼짐은 UNSUPPORTED")
+          @Size(max = 8)
+          String part) {
     CombatPowerSimulationService.Change toChange() {
       return new CombatPowerSimulationService.Change(
           kind,
@@ -262,7 +267,8 @@ public class CombatPowerController {
                                           effect.name(), effect.level()))
                           .toList())
               : null,
-          karmaRank);
+          karmaRank,
+          part);
     }
   }
 
@@ -364,7 +370,17 @@ public class CombatPowerController {
               description =
                   "팔찌 효과 교체에 쓰는 옵션 계열. name을 BRACELET_EFFECT의 name으로, grades는 LOW·MID·HIGH별 공식 문구. 줄을 빼려면 name \"없음\"")
           List<BraceletOptionResponse> braceletOptions,
-      List<String> notes) {
+      List<String> notes,
+      @Schema(
+              description =
+                  "AVATAR_GRADE의 part로 쓰는 아바타 부위(WEAPON·HEAD·TOP·BOTTOM·ALL). 아바타 등급 편집이 꺼져 있으면 빈 목록. 배포 순서 때문에 계약에서는 선택 필드")
+          @com.loakraken.common.api.OptionalResponse
+          List<String> avatarParts,
+      @Schema(
+              description =
+                  "AVATAR_GRADE의 grade로 계산하는 목표 등급(지금 LEGENDARY·HERO·NONE, 값이 늘 수 있음). 꺼져 있으면 빈 목록. 배포 순서 때문에 계약에서는 선택 필드")
+          @com.loakraken.common.api.OptionalResponse
+          List<String> avatarTargetGrades) {
     static CombatPowerOptionsResponse from(CombatPowerSimulationService.Options value) {
       return new CombatPowerOptionsResponse(
           value.ruleVersion(),
@@ -398,7 +414,9 @@ public class CombatPowerController {
           value.braceletOptions().stream()
               .map(option -> new BraceletOptionResponse(option.name(), option.grades()))
               .toList(),
-          value.notes());
+          value.notes(),
+          value.avatarParts(),
+          value.avatarTargetGrades());
     }
   }
 

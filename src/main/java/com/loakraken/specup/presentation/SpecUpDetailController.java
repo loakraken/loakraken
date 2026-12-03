@@ -69,7 +69,8 @@ public class SpecUpDetailController {
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "429",
-        description = "CLIENT_RATE_LIMITED: 요청이 많음(Retry-After 초)",
+        description =
+            "CLIENT_RATE_LIMITED: 요청이 많음(Retry-After 초) · SPEC_UP_LIST_BUSY: 줄 상세를 만들 계산 자리가 없음(이 클라이언트가 이미 계산 중이거나 인스턴스 자리가 잠깐 기다려도 비지 않음, Retry-After 초 뒤 다시)",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "503",
@@ -91,10 +92,19 @@ public class SpecUpDetailController {
               description =
                   "목록과 같은 작열(쿨) 보석 포함 여부. false면 작열 후보는 404(목록 cooldownGemsIncluded가 false였다면 false로). 주지 않으면 모든 후보에서 찾음")
           @RequestParam(required = false)
-          Boolean includeCooldownGems) {
+          Boolean includeCooldownGems,
+      @Parameter(description = "목록과 같은 값을 준다. " + SpecUpController.FREE_CURRENCIES_DESCRIPTION)
+          @RequestParam(required = false)
+          @Pattern(regexp = SpecUpController.FREE_CURRENCIES_PATTERN)
+          String freeCurrencies) {
     return ApiResponse.of(
         SpecUpDetailSuccessCode.SPEC_UP_DETAIL_SUCCESS,
-        SpecUpDetailResponse.from(details.detail(characterName, candidateId, includeCooldownGems)));
+        SpecUpDetailResponse.from(
+            details.detail(
+                characterName,
+                candidateId,
+                includeCooldownGems,
+                SpecUpController.freeCurrencies(freeCurrencies))));
   }
 
   enum SpecUpDetailSuccessCode implements SuccessCode {

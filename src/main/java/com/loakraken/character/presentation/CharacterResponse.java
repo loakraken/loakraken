@@ -60,10 +60,15 @@ public record CharacterResponse(
             description =
                 "캐시 만료 예정 UTC 시각. 이 시각 이전 요청은 캐시를 반환해 fetchedAt이 바뀌지 않습니다. 캐시 적중에서도 유지되며 실제 만료는 1초 미만 늦을 수 있습니다. 알 수 없으면 null입니다.")
         @NullableResponse
-        Instant refreshAvailableAt) {
+        Instant refreshAvailableAt,
+    @Schema(
+            description =
+                "전투력 시뮬레이터 아바타 등급 편집의 지금 상태: 무기·머리·상의·하의 네 줄. grade는 적용 중인 아바타 툴팁의 주스탯 %에서 읽은 값(LEGENDARY 2%·HERO 1%·RARE 0.5%·NONE 아바타 없음이나 덧입기만·UNKNOWN 읽지 못함, 열린 문자열이라 값이 늘 수 있음)이고 아바타 이름·등급 글자는 보지 않습니다. 한벌 아바타는 상의·하의 모두 그 등급에 onePiece=true. 아바타 등급 편집이 꺼져 있으면 빈 목록. 배포 순서 때문에 계약에서는 선택 필드")
+        @OptionalResponse
+        List<AvatarGradeResponse> avatarGrades) {
   /** 효율·점수 없이(직렬화 테스트용). 점수는 DISABLED 모양. */
   public static CharacterResponse from(CharacterResult result) {
-    return from(result, null, null, null, KrakenScoreResponse.DISABLED_WITHOUT_VERSION);
+    return from(result, null, null, null, KrakenScoreResponse.DISABLED_WITHOUT_VERSION, List.of());
   }
 
   public static CharacterResponse from(
@@ -72,7 +77,8 @@ public record CharacterResponse(
           efficiency,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
       com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore) {
-    return from(result, efficiency, null, arkGrid, KrakenScoreResponse.from(krakenScore));
+    return from(
+        result, efficiency, null, arkGrid, KrakenScoreResponse.from(krakenScore), List.of());
   }
 
   public static CharacterResponse from(
@@ -82,7 +88,30 @@ public record CharacterResponse(
       com.loakraken.character.application.BraceletRealEfficiency braceletReal,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
       com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore) {
-    return from(result, efficiency, braceletReal, arkGrid, KrakenScoreResponse.from(krakenScore));
+    return from(result, efficiency, braceletReal, arkGrid, krakenScore, List.of());
+  }
+
+  /** 검색 응답: 아바타 등급 편집의 지금 상태(avatarGrades)까지. */
+  public static CharacterResponse from(
+      CharacterResult result,
+      com.loakraken.character.application.CombatPowerSimulationService.BraceletEfficiency
+          efficiency,
+      com.loakraken.character.application.BraceletRealEfficiency braceletReal,
+      com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
+      com.loakraken.character.application.KrakenScoreService.KrakenScore krakenScore,
+      List<com.loakraken.character.application.CombatPowerSimulationService.AvatarGrade>
+          avatarGrades) {
+    return from(
+        result,
+        efficiency,
+        braceletReal,
+        arkGrid,
+        KrakenScoreResponse.from(krakenScore),
+        avatarGrades.stream()
+            .map(
+                row ->
+                    new AvatarGradeResponse(row.part(), row.grade(), row.overlay(), row.onePiece()))
+            .toList());
   }
 
   private static CharacterResponse from(
@@ -91,7 +120,8 @@ public record CharacterResponse(
           efficiency,
       com.loakraken.character.application.BraceletRealEfficiency braceletReal,
       com.loakraken.character.application.ArkGridEfficiencyService.ArkGridEfficiency arkGrid,
-      KrakenScoreResponse krakenScore) {
+      KrakenScoreResponse krakenScore,
+      List<AvatarGradeResponse> avatarGrades) {
     var profile = result.details().profile();
     var inner = profile.inner();
     return new CharacterResponse(
@@ -162,7 +192,8 @@ public record CharacterResponse(
         ArkGridEfficiencyResponse.from(arkGrid, result.arkGridReal()),
         krakenScore,
         result.fetchedAt(),
-        result.refreshAvailableAt());
+        result.refreshAvailableAt(),
+        avatarGrades);
   }
 
   @Schema(
@@ -292,8 +323,7 @@ public record CharacterResponse(
       @Schema(description = "아바타 기본 효과 줄(예: 민첩 +2.00%)") List<String> effects,
       @Schema(
               description =
-                  "이 아바타가 주는 성향 점수(공식 툴팁 순서). 성향 줄이 없는 아바타(이동 효과 등)는 빈 목록. 캐릭터 성향 합계는 tendencies. 배포 순서 때문에 계약에서는 아직 선택 필드")
-          @OptionalResponse
+                  "이 아바타가 주는 성향 점수(공식 툴팁 순서). 성향 줄이 없는 아바타(이동 효과 등)는 빈 목록. 캐릭터 성향 합계는 tendencies")
           List<AvatarTendencyResponse> tendencies,
       @Schema(
               description =
@@ -301,6 +331,14 @@ public record CharacterResponse(
           @NullableResponse
           @OptionalResponse
           Boolean overlay) {}
+
+  @Schema(description = "아바타 부위 한 칸의 지금 등급(시뮬레이터 아바타 등급 편집용, % 값은 주지 않음)")
+  public record AvatarGradeResponse(
+      @Schema(description = "WEAPON·HEAD·TOP·BOTTOM", example = "TOP") String part,
+      @Schema(description = "LEGENDARY·HERO·RARE·NONE·UNKNOWN(열린 문자열)", example = "LEGENDARY")
+          String grade,
+      @Schema(description = "이 부위에 덧입기 아바타(효과 없음)만 있어 0%면 true(grade NONE)") boolean overlay,
+      @Schema(description = "한벌 아바타가 상의·하의를 함께 채우면 true(두 줄 모두)") boolean onePiece) {}
 
   public record AvatarTendencyResponse(
       @Schema(example = "지성") String type, @Schema(example = "5") Integer point) {}

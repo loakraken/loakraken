@@ -175,10 +175,10 @@ class OpenApiIntegrationTest {
         .contains("skills", "avatars", "collectibles");
     assertThat(document.at("/components/schemas/CharacterResponse/required").toString())
         .contains("tendencies", "decorations", "honorPoint", "townName", "avatars", "collectibles");
-    // 아바타별 성향(다음 릴리스): 응답은 늘 보내지만(없으면 빈 목록) api 배포 전까지 계약에서는 선택 필드다(배포 순서 규칙).
+    // 아바타별 성향(#833, v0.3.7부터 운영): 배포된 뒤의 릴리스라 필수 필드로 돌린다(#835). 덧입기 표시(overlay)는 아직 선택 필드.
     assertThat(document.at("/components/schemas/AvatarResponse/required").toString())
-        .contains("effects")
-        .doesNotContain("tendencies", "overlay");
+        .contains("effects", "tendencies")
+        .doesNotContain("overlay");
     // 덧입기 표시(다음 릴리스): true/false/null(모름). api 배포 전까지 선택 필드, enum 아님.
     var overlay = document.at("/components/schemas/AvatarResponse/properties/overlay");
     assertThat(overlay.at("/anyOf").valueStream().map(n -> n.at("/type").asText()).toList())
@@ -189,6 +189,27 @@ class OpenApiIntegrationTest {
         .isEqualTo("array");
     assertThat(document.at("/components/schemas/AvatarTendencyResponse/required").toString())
         .contains("type", "point");
+    // 아바타 등급 편집(AVATAR_GRADE, 계약 초안 2026-11-29): 요청 kind에만 새 값, 응답의 kind·grade는 문자열(enum 아님). 새 응답
+    // 필드는
+    // 배포 순서 때문에 선택 필드.
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/kind/enum").toString())
+        .contains("AVATAR_GRADE");
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/part/type").asText())
+        .isEqualTo("string");
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/grade/maxLength").asInt())
+        .isEqualTo(10);
+    assertThat(document.at("/components/schemas/ContributionResponse/properties/kind").toString())
+        .doesNotContain("\"enum\"");
+    assertThat(document.at("/components/schemas/CharacterResponse/required").toString())
+        .doesNotContain("avatarGrades");
+    assertThat(document.at("/components/schemas/AvatarGradeResponse/required").toString())
+        .contains("part", "grade", "overlay", "onePiece");
+    assertThat(document.at("/components/schemas/AvatarGradeResponse/properties/grade").toString())
+        .doesNotContain("\"enum\"");
+    assertThat(document.at("/components/schemas/CombatPowerOptionsResponse/required").toString())
+        .contains("braceletOptions")
+        .doesNotContain("avatarParts")
+        .doesNotContain("avatarTargetGrades");
     // 자동완성(#372): 필수 필드와 nullable 초상(프론트 10-12 05:32 계약 검증).
     assertThat(document.at("/components/schemas/CharacterSuggestResponse/required").toString())
         .contains("items");

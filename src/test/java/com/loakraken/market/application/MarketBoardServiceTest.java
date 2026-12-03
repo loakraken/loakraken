@@ -398,6 +398,38 @@ class MarketBoardServiceTest {
         current == null ? null : new BigDecimal(current));
   }
 
+  /**
+   * 젬 순위 예열(#1119 코덱스 P2): 탭 스캔을 새로 받을 때 쪽마다 시세 캐시를 건너뛴다. 시세 캐시 TTL이 예열 주기보다 길어도 옛 관측을 다시 저장하지 않는다.
+   * 보드 화면 스캔은 그대로 시세 캐시를 쓴다(아래 다른 시험들).
+   */
+  @Test
+  void 예열_스캔은_쪽마다_시세_캐시를_건너뛰고_보드_스캔은_캐시를_쓴다() {
+    // 시세 캐시를 거치는 검색도 답한다 — 고치기 전 코드는 이쪽을 불러 스캔을 만든다(그래서 아래 never() 단언에서 실패한다).
+    stubPages(MarketTab.ARK_GRID, MarketTab.ARK_GRID.defaultTier(), 15);
+    when(markets.refreshSearch(eq(MarketSource.ACTIVE_LISTING), any()))
+        .thenAnswer(
+            invocation -> {
+              MarketSearch search = invocation.getArgument(1);
+              int from = (search.pageNo() - 1) * 10 + 1;
+              var items =
+                  IntStream.rangeClosed(from, Math.min(15, from + 9))
+                      .mapToObj(MarketBoardServiceTest::item)
+                      .toList();
+              return new MarketResult(
+                  MarketSource.ACTIVE_LISTING,
+                  OBSERVED,
+                  search,
+                  new MarketPage(search.pageNo(), 10, 15, items));
+            });
+
+    var scan = service.refreshScan(MarketTab.ARK_GRID);
+
+    assertThat(scan.items()).hasSize(15);
+    verify(markets, times(2)).refreshSearch(eq(MarketSource.ACTIVE_LISTING), any());
+    verify(markets, never()).search(any(), any());
+    verify(cache).saveBoardScan(scan);
+  }
+
   /** totalCount개 품목을 10개씩 페이지로 나눠 돌려준다. 품목 i는 전일 100, 현재 100+i. */
   private void stubPages(MarketTab tab, Integer tier, int totalCount) {
     when(markets.search(

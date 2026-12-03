@@ -166,12 +166,115 @@ class GemRankingIntegrationTest {
                 "[{\"kind\":\"ARK_GRID_GEM\",\"slotIndex\":5,\"index\":1,\"point\":5,\"gemType\":\"침식\",\"willEfficiency\":4,\"effects\":[{\"name\":\"추가 피해\",\"level\":3},{\"name\":\"공격력\",\"level\":2}]}]"));
     var row = simulated.path("contributions").get(0);
     assertThat(row.path("status").asString()).as(simulated.toString()).isEqualTo("OK");
-    double expected = (evaluator.ratio(5, "추가 피해", 3, "공격력", 2) - 1) * 100;
+    double expected = (evaluator.ratio(4, 5, "추가 피해", 3, "공격력", 2) - 1) * 100;
     assertThat(expected).isCloseTo(0.4091, within(0.0005));
     assertThat(simulated.path("deltaPercent").asDouble()).isCloseTo(expected, within(0.001));
     // 남는 의지력 4(공급 17 − 다른 활성 젬 13): 침식(기본 8)은 효율 4부터 맞는다.
     assertThat(evaluator.willFits(4)).isTrue();
     assertThat(evaluator.willFits(3)).isFalse();
+  }
+
+  /**
+   * 코드 리뷰 재실행 #1109 P2(계산 검증 실제 원본 재현): 젬 1을 효율 5로 바꾸면 의지력이 남아 뒤 슬롯의 꺼진 젬 3이 켜진다(시뮬레이터는 그 젬의 옵션·코어
+   * 포인트를 더함). 순위도 그 몫을 넣어야 한다. 젬 3을 켤 수 없는 같은 그리드(필요 9)보다 젬 1 줄의 기대 Δ%가 커야 한다 — 고치기 전에는 활성화를 보지 않아
+   * 같았다.
+   */
+  @Test
+  void 교체로_꺼진_젬이_켜지면_순위의_기대_Δ퍼센트에도_그_몫이_든다() throws Exception {
+    search("l01", "블레이드", "4052.77", sleepingGrid(8));
+    double woken = bestGain(data(rank(gemOneRequest())), 5, 1);
+    정리();
+    search("l01", "블레이드", "4052.77", sleepingGrid(9));
+    double stays = bestGain(data(rank(gemOneRequest())), 5, 1);
+    assertThat(woken).as("젬 3이 켜질 수 있는 그리드 vs 켤 수 없는 그리드").isGreaterThan(stays + 0.01);
+  }
+
+  /** 값 표는 효율마다 시뮬레이터와 같다: 효율 5(젬 3이 켜짐)·4(켜지지 않음) 모두 시뮬레이터 Δ%와 같다. */
+  @Test
+  void 값_표는_꺼진_젬이_켜지는_효율에서도_시뮬레이터와_같다() throws Exception {
+    search("l01", "블레이드", "4052.77", sleepingGrid(8));
+    var result = simulator.snapshot(DEALER);
+    var evaluator = simulator.gemSwapEvaluator(result, 5, 1, "침식");
+    assertThat(evaluator.reason()).isNull();
+    for (int will : new int[] {5, 4}) {
+      var simulated =
+          data(
+              simulate(
+                  "[{\"kind\":\"ARK_GRID_GEM\",\"slotIndex\":5,\"index\":1,\"point\":5,\"gemType\":\"침식\",\"willEfficiency\":"
+                      + will
+                      + ",\"effects\":[{\"name\":\"추가 피해\",\"level\":3},{\"name\":\"공격력\",\"level\":2}]}]"));
+      assertThat(simulated.path("contributions").get(0).path("status").asString())
+          .as(simulated.toString())
+          .isEqualTo("OK");
+      double table = (evaluator.ratio(will, 5, "추가 피해", 3, "공격력", 2) - 1) * 100;
+      assertThat(simulated.path("deltaPercent").asDouble())
+          .as("효율 " + will)
+          .isCloseTo(table, within(0.001));
+    }
+  }
+
+  private static String gemOneRequest() {
+    return "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"limit\":200}";
+  }
+
+  /** 칸·젬의 줄 가운데 가장 큰 기대 Δ%. 줄이 없으면 실패. */
+  private static double bestGain(JsonNode data, int slotIndex, int gemIndex) {
+    double best = Double.NEGATIVE_INFINITY;
+    for (var row : data.path("rows"))
+      if (row.path("slotIndex").asInt() == slotIndex && row.path("gemIndex").asInt() == gemIndex)
+        best = Math.max(best, row.path("expectedGainPct").asDouble());
+    assertThat(best).as("젬 " + gemIndex + " 줄 " + data).isFinite();
+    return best;
+  }
+
+  /**
+   * 공급 17, 젬 0·1·2 필요 3·4·3(켜짐), 젬 3 필요 gem3Need(꺼짐, 보스 피해 4·공격력 3·코어 포인트 5). 옵션 합·코어 포인트는 켜진 젬만.
+   * gem3Need 8이면 젬 1을 효율 5(필요 3)로 바꿀 때 8이 남아 젬 3이 켜지고, 9면 켜지지 않는다.
+   */
+  private static com.loakraken.character.domain.CharacterLoadout.ArkGrid sleepingGrid(
+      int gem3Need) {
+    var gems =
+        List.of(
+            gridGem(0, 4, 3, 8, 5, "혼돈의 젬 : 침식", "추가 피해", 3, "낙인력", 1),
+            gridGem(1, 4, 4, 8, 4, "혼돈의 젬 : 침식", "아군 피해 강화", 2, "낙인력", 5),
+            gridGem(2, 4, 3, 8, 5, "혼돈의 젬 : 침식", "아군 피해 강화", 3, "낙인력", 2),
+            new com.loakraken.character.domain.CharacterLoadout.GridGem(
+                3,
+                null,
+                false,
+                "전설",
+                new com.loakraken.character.domain.CharacterLoadout.GemDetail(
+                    "혼돈의 젬 : 왜곡",
+                    "혼돈",
+                    16,
+                    gem3Need,
+                    9,
+                    9 - gem3Need,
+                    5,
+                    List.of(
+                        new com.loakraken.character.domain.CharacterLoadout.GemOption(
+                            "보스 피해", 4, null, null),
+                        new com.loakraken.character.domain.CharacterLoadout.GemOption(
+                            "공격력", 3, null, null)))));
+    var core =
+        new com.loakraken.character.domain.CharacterLoadout.GridSlot(
+            5,
+            null,
+            "혼돈의 해 코어 : 현란한 공격",
+            12,
+            "고대",
+            gems,
+            new com.loakraken.character.domain.CharacterLoadout.CoreDetail(
+                "혼돈", 17, List.of(), List.of()),
+            null);
+    return new com.loakraken.character.domain.CharacterLoadout.ArkGrid(
+        List.of(core),
+        List.of(
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("추가 피해", 49, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("낙인력", 39, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect(
+                "아군 피해 강화", 24, null, null),
+            new com.loakraken.character.domain.CharacterLoadout.GridEffect("공격력", 31, null, null)));
   }
 
   @Autowired io.micrometer.core.instrument.MeterRegistry meters;
@@ -225,6 +328,8 @@ class GemRankingIntegrationTest {
         List.of(
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"UNCOMMON\"}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"policies\":[\"A\",\"A\"]}",
+            // 코드 리뷰 재실행 #1095 P2: 빈 정책은 500이 아니라 400.
+            "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"policies\":[null]}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"limit\":0}",
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"limit\":201}",
             "{\"characterName\":\""
@@ -233,6 +338,31 @@ class GemRankingIntegrationTest {
             "{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\",\"reset\":[true,true]}",
             "{\"characterName\":\"" + DEALER + "\"}"))
       assertThat(rank(body).statusCode()).as(body).isEqualTo(400);
+  }
+
+  /**
+   * 코드 리뷰 재실행 #1095 P2: 캐시한 아크 그리드의 옵션 합(Effects) 하나가 레벨이 비어 있으면 그 칸은 읽지 못한 것으로 빠지고 순위는 500이 아니라
+   * 200이다(다른 칸이 없으면 줄 없음). 전투력 계수가 0인 옵션(아군 피해 강화 — 모델이 건너뜀)이어야 옵션 배수가 먼저 막지 않고 합을 다시 더하는 데까지 간다(코드
+   * 리뷰 #1161: 딜러 옵션이면 모델이 먼저 막아 고치기 전에도 200이었다).
+   */
+  @Test
+  void 옵션_합_레벨이_빈_그리드는_500이_아니라_그_칸을_빼고_답한다() throws Exception {
+    var grid = gemSwapGrid();
+    var effects = new ArrayList<com.loakraken.character.domain.CharacterLoadout.GridEffect>();
+    for (var effect : grid.effects())
+      effects.add(
+          "아군 피해 강화".equals(effect.name())
+              ? new com.loakraken.character.domain.CharacterLoadout.GridEffect(
+                  "아군 피해 강화", null, null, null)
+              : effect);
+    search(
+        "l01",
+        "블레이드",
+        "4052.77",
+        new com.loakraken.character.domain.CharacterLoadout.ArkGrid(grid.slots(), effects));
+    var response = rank("{\"characterName\":\"" + DEALER + "\",\"grade\":\"HERO\"}");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(data(response).path("rows").size()).isZero();
   }
 
   @Test
@@ -276,6 +406,15 @@ class GemRankingIntegrationTest {
   }
 
   private void search(String fixture, String className, String combatPower) throws Exception {
+    search(fixture, className, combatPower, gemSwapGrid());
+  }
+
+  private void search(
+      String fixture,
+      String className,
+      String combatPower,
+      com.loakraken.character.domain.CharacterLoadout.ArkGrid grid)
+      throws Exception {
     when(auctions.cachedGems()).thenReturn(List.of());
     var raw =
         mapper
@@ -305,7 +444,7 @@ class GemRankingIntegrationTest {
             old.gems(),
             old.cards(),
             old.arkPassive(),
-            gemSwapGrid(),
+            grid,
             old.skills());
     var details = CharacterTestFixture.details(profile, loadout, List.of());
     when(detailsPort.fetch(anyString()))

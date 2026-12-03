@@ -207,7 +207,8 @@ public class CharacterController {
             braceletEfficiency(result, null),
             braceletReal(result),
             arkGridEfficiency(result, null),
-            krakenScore(result)));
+            krakenScore(result),
+            simulator.avatarGrades(result)));
   }
 
   @GetMapping("/popular")

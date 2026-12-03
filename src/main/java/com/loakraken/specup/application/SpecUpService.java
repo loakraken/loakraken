@@ -559,6 +559,35 @@ public class SpecUpService {
       String krakenSortUnavailableReason,
       boolean supportOrderAvailable,
       String krakenScoreRole) {
+    /**
+     * limit으로 자른 목록(캐시한 전체 목록에서). candidates는 순위에 든 후보(total개, 정렬 순) 뒤에 순위 밖 후보가 붙어 있으므로 앞 total개만
+     * limit으로 자르고 뒤는 그대로 둔다 — limit을 바꿔 만든 목록과 같다.
+     */
+    Guide withLimit(int limit) {
+      int ranked = Math.min(limit, total);
+      var sliced = new ArrayList<Candidate>(candidates.subList(0, ranked));
+      sliced.addAll(candidates.subList(total, candidates.size()));
+      return new Guide(
+          characterName,
+          serverName,
+          className,
+          combatPower,
+          ruleVersion,
+          simulatorRuleVersion,
+          fetchedAt,
+          pricesAt,
+          sort,
+          limit,
+          total,
+          List.copyOf(sliced),
+          krakenScore,
+          krakenRuleVersion,
+          cooldownGemsIncluded,
+          krakenSortUnavailableReason,
+          supportOrderAvailable,
+          krakenScoreRole);
+    }
+
     /** supportOrderAvailable 없이(시험 등). */
     public Guide(
         String characterName,
@@ -640,8 +669,45 @@ public class SpecUpService {
 
   /** includeCooldownGems가 null이면 KRAKEN은 작열(쿨) 보석 후보를 빼고, 그 밖 정렬은 넣는다(비교 기준 B 기본 조건, 기존 동작 유지). */
   public Guide guide(String characterName, Sort sort, int limit, Boolean includeCooldownGems) {
+    return guide(characterName, sort, limit, includeCooldownGems, Set.of());
+  }
+
+  /** free: 0골드로 셀 재련 재료 묶음(#1157). 비면 지금과 같다. */
+  public Guide guide(
+      String characterName,
+      Sort sort,
+      int limit,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     if (!enabled) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
-    return guide(simulator.snapshot(characterName), sort, limit, includeCooldownGems);
+    countFree(meters, "list", free);
+    return guide(simulator.snapshot(characterName), sort, limit, includeCooldownGems, false, free);
+  }
+
+  /**
+   * freeCurrencies를 쓴 요청 수(#1157). 태그는 endpoint 하나(list·detail·path·goal, 고정 4개) — 묶음 조합은 태그로 두지
+   * 않는다(최대 256가지). 목록 캐시가 조합으로 나뉘는지는 loakraken.spec_up.guide{outcome}의 cache_hit 비율로 본다.
+   */
+  static void countFree(
+      io.micrometer.core.instrument.MeterRegistry meters,
+      String endpoint,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    if (meters == null || free == null || free.isEmpty()) return;
+    meters.counter("loakraken.spec_up.free_currencies", "endpoint", endpoint).increment();
+  }
+
+  /**
+   * 재료 1개 값 표에서 free 묶음을 0으로 덮는다(#1157). 비었거나 시세 캐시가 없으면 그대로(파라미터가 없으면 지금과 같은 값). 재련·상급 재련·팔 보호구
+   * 비용이 모두 이 표를 쓴다.
+   */
+  public static java.util.Optional<RefiningMaterialPriceService.Prices> withFree(
+      java.util.Optional<RefiningMaterialPriceService.Prices> prices,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    if (free == null || free.isEmpty() || prices.isEmpty()) return prices;
+    var p = prices.get();
+    return java.util.Optional.of(
+        new RefiningMaterialPriceService.Prices(
+            p.observedAt(), com.loakraken.specup.domain.FreeCurrency.apply(p.unitPrices(), free)));
   }
 
   /** 이미 읽은 캐릭터 캐시로 목록을 만든다(줄 상세 #544가 같은 세팅으로 후보를 다시 찾을 때). */
@@ -663,6 +729,16 @@ public class SpecUpService {
       int limit,
       Boolean includeCooldownGems,
       boolean allRefineStages) {
+    return guide(snapshot, requested, limit, includeCooldownGems, allRefineStages, Set.of());
+  }
+
+  Guide guide(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     // 2부 대비 막기(계약 2026-11-28, 계산 검증 P2·PM 총괄 02:58): 후보를 만들기 전에 본다. 막으면 후보 0개(오늘 표에서 나온 보석·재련 목표·%도
@@ -672,6 +748,113 @@ public class SpecUpService {
         && guard.blocks(
             snapshot, com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP))
       return blockedGuide(snapshot, requested, limit, includeCooldownGems);
+    // 보안 v0.3.16 리드(목록 만들기가 요청 스레드에서 자리·캐시 없이 돔): 목록은 같은 입력이면 60초 캐시(limit과 무관하게 전체를 두고 자름),
+    // 새로 만들 때는 계산 자리(인스턴스 처리기 수의 절반, 주소당 하나). 줄 상세는 가격 일치 확인 때문에 캐시하지 않고 자리만 쓴다.
+    long deadline = System.nanoTime() + GUIDE_SEAT_WAIT.toNanos();
+    if (allRefineStages)
+      return seated(
+          deadline,
+          () ->
+              build(
+                  snapshot,
+                  requested,
+                  limit,
+                  includeCooldownGems,
+                  true,
+                  new MarketAuctionService.PolishFill(false),
+                  free));
+    // 캐시 키 = 만들기 전 입력 지문(SHA-256). 연마 칸은 만들 때 무엇을 읽을지 미리 모르므로, 캐시에 읽은 칸을 같이 두고 꺼낼 때 그 칸이
+    // 그대로인지 다시 본다(코드 리뷰 #1146 P1-1).
+    var before = guideSignature(snapshot, requested, includeCooldownGems, free);
+    var key = sha256(before);
+    var cached = guideCache.find(key, this::polishUnchanged);
+    if (cached != null) {
+      guideOutcome("cache_hit");
+      return cached.withLimit(limit);
+    }
+    var full =
+        guideFlight(
+            key,
+            deadline,
+            () -> {
+              var hit = guideCache.find(key, this::polishUnchanged);
+              if (hit != null) return hit;
+              var fill = new MarketAuctionService.PolishFill(polishPriceFill);
+              var built =
+                  seated(
+                      deadline,
+                      () ->
+                          build(
+                              snapshot,
+                              requested,
+                              Integer.MAX_VALUE,
+                              includeCooldownGems,
+                              false,
+                              fill,
+                              free));
+              guideOutcome("computed");
+              // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
+              // 채운 연마 칸은 읽은 기록에 있어 다음 요청이 그대로 쓴다.
+              // 시세를 아직 받지 못한 줄(비용 PENDING — 보석·재련 재료·각인서·연마, 어디서 왔든)이 있는 목록도 두지 않는다. 캐시에서 꺼내면
+              // 채우기가 다시 돌지 않고, 만드는 동안 한 번 비었던 재료 칸이 멀쩡한 키에 60초 남을 수 있어서다(계산 검증·코드 리뷰 #1146, PM 총괄
+              // 22:40). 다음 요청이 새로 만든다.
+              if (!pricePending(built)
+                  && before.equals(guideSignature(snapshot, requested, includeCooldownGems, free)))
+                guideCache.save(key, built, fill.reads());
+              else guideOutcome("not_cached");
+              return built;
+            });
+    return full.withLimit(limit);
+  }
+
+  /** 비용이 PENDING(시세를 아직 받지 못함)인 줄이 하나라도 있는가. */
+  static boolean pricePending(Guide guide) {
+    for (var candidate : guide.candidates())
+      if (candidate.cost() != null && "PENDING".equals(candidate.cost().status())) return true;
+    return false;
+  }
+
+  /** 캐시한 목록이 읽었던 연마 칸이 지금도 같은가(캐시만 봄, 채우지 않음, 공식 호출 없음). */
+  private boolean polishUnchanged(List<MarketAuctionService.PolishRead> reads) {
+    for (var read : reads)
+      if (!samePolish(auctions.cachedPolishPrice(read.part(), read.lines()), read.price()))
+        return false;
+    return true;
+  }
+
+  /** 상태·최저가·관측 시각(ms)이 같은가. 저장소를 거친 시각은 ms 아래가 달라질 수 있어 ms로 맞춘다. */
+  static boolean samePolish(
+      MarketAuctionService.PolishPrice now, MarketAuctionService.PolishPrice then) {
+    if (now == null || then == null) return now == then;
+    return now.status() == then.status()
+        && java.util.Objects.equals(now.minBuyPrice(), then.minBuyPrice())
+        && java.util.Objects.equals(
+            now.observedAt() == null ? null : now.observedAt().toEpochMilli(),
+            then.observedAt() == null ? null : then.observedAt().toEpochMilli());
+  }
+
+  static String sha256(String text) {
+    try {
+      return java.util.HexFormat.of()
+          .formatHex(
+              java.security.MessageDigest.getInstance("SHA-256")
+                  .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException exception) {
+      throw new IllegalStateException(exception);
+    }
+  }
+
+  /** 목록 만들기(캐시·자리 밖). limit은 순위에 든 후보를 자르는 수(캐시용은 전체). fill은 연마 시세 몫이자 읽은 칸 기록. */
+  private Guide build(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      MarketAuctionService.PolishFill fill,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    var profile = snapshot.details().profile();
+    var loadout = snapshot.details().loadout();
     var prices = new HashMap<String, MarketAuctionService.GemCell>();
     for (var cell : auctions.cachedGems()) prices.put(cell.kind() + ":" + cell.level(), cell);
     var pricesAt = new Instant[1];
@@ -679,11 +862,12 @@ public class SpecUpService {
     gems(loadout, gemCoefficients, prices, pricesAt, planned);
     quality(loadout, planned);
     engravings(loadout, books::price, books::icon, pricesAt, planned);
-    refines(loadout, materials.cached(), pricesAt, planned);
-    if (armGuardEnabled()) armGuard(loadout, materials.cached(), pricesAt, planned);
+    var refinePrices = withFree(materials.cached(), free);
+    refines(loadout, refinePrices, pricesAt, planned);
+    if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
-    others(loadout, planned, krakenContext, pricesAt, polishPriceFill && !allRefineStages);
+    others(loadout, planned, krakenContext, pricesAt, fill);
 
     // 점수를 낼 수 없으면 KRAKEN도 효율 순으로 되돌리고 그 이유를 응답에 둔다.
     var sort = requested == Sort.KRAKEN && !krakenContext.available() ? Sort.EFFICIENCY : requested;
@@ -760,6 +944,236 @@ public class SpecUpService {
    * 막은 목록: 후보 0개, total 0, 점수 null, krakenSortUnavailableReason = GAME_UPDATE_UNSUPPORTED(정렬과 상관없이
    * 맨 위 이유). sort는 KRAKEN을 요청해도 EFFICIENCY(쓸 수 있을 때만 KRAKEN을 돌려주는 규칙). 공식 전투력은 공식 값이라 그대로 둔다.
    */
+  /** 목록 캐시 수명. 시세 칸이 요청 중에 채워질 수 있어(연마 시세 채우기) 짧게 둔다 — 같은 요청을 되풀이해도 계산은 60초에 한 번. */
+  static final java.time.Duration GUIDE_CACHE_TTL = java.time.Duration.ofSeconds(60);
+
+  static final int GUIDE_CACHE_MAX = 256;
+
+  /** 새로 만드는 목록·줄 상세 동시 수(인스턴스) 기본: 처리기 수의 절반, 최소 1(운영 2개 → 1, 나머지 하나는 다른 요청 몫). */
+  static int defaultGuideConcurrency() {
+    return Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+  }
+
+  /** 자리를 기다리는 최대 시간(주소 자리와 인스턴스 자리 합). 공유 주소(PC방·통신사)는 같은 주소의 다른 사람이 흔해 바로 거절하지 않는다. */
+  static final java.time.Duration GUIDE_SEAT_WAIT = java.time.Duration.ofMillis(800);
+
+  static final java.time.Duration GUIDE_RETRY_AFTER = java.time.Duration.ofSeconds(1);
+
+  private java.util.concurrent.Semaphore guideSeats =
+      new java.util.concurrent.Semaphore(defaultGuideConcurrency());
+
+  /** spec-up.list.max-concurrent(SPEC_UP_LIST_MAX_CONCURRENT): 0이면 처리기 수의 절반(최소 1). */
+  @org.springframework.beans.factory.annotation.Autowired
+  void guideConcurrency(
+      @org.springframework.beans.factory.annotation.Value("${spec-up.list.max-concurrent:0}")
+          int configured) {
+    if (configured < 0) throw new IllegalArgumentException("spec-up.list.max-concurrent는 0 이상");
+    guideSeats =
+        new java.util.concurrent.Semaphore(
+            configured == 0 ? defaultGuideConcurrency() : configured);
+  }
+
+  int guideConcurrency() {
+    return guideSeats.availablePermits();
+  }
+
+  private final java.util.Set<String> guideSeatHolders =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final java.util.concurrent.ConcurrentHashMap<
+          String, java.util.concurrent.CompletableFuture<Guide>>
+      guideFlights = new java.util.concurrent.ConcurrentHashMap<>();
+  private final GuideCache guideCache = new GuideCache(GUIDE_CACHE_MAX, GUIDE_CACHE_TTL);
+
+  /** 최근 목록(전체, limit 전). 크기·수명 상한이 있는 접근 순서 LRU. */
+  static final class GuideCache {
+    private record Entry(
+        Guide guide, List<MarketAuctionService.PolishRead> reads, long expiresAtNanos) {}
+
+    private final int max;
+    private final long ttlNanos;
+    private final java.util.LinkedHashMap<String, Entry> entries;
+
+    GuideCache(int max, java.time.Duration ttl) {
+      this.max = max;
+      this.ttlNanos = ttl.toNanos();
+      this.entries = new java.util.LinkedHashMap<>(16, 0.75f, true);
+    }
+
+    /** 수명이 남았고 읽었던 연마 칸이 그대로면 목록, 아니면 지우고 null. 연마 칸 확인은 잠금 밖에서(캐시 읽기라도 Valkey일 수 있다). */
+    Guide find(
+        String key, java.util.function.Predicate<List<MarketAuctionService.PolishRead>> fresh) {
+      Entry entry;
+      synchronized (this) {
+        entry = entries.get(key);
+        if (entry == null) return null;
+        if (System.nanoTime() - entry.expiresAtNanos() > 0) {
+          entries.remove(key, entry);
+          return null;
+        }
+      }
+      if (fresh.test(entry.reads())) return entry.guide();
+      synchronized (this) {
+        entries.remove(key, entry);
+      }
+      return null;
+    }
+
+    synchronized void save(String key, Guide guide, List<MarketAuctionService.PolishRead> reads) {
+      entries.put(key, new Entry(guide, List.copyOf(reads), System.nanoTime() + ttlNanos));
+      while (entries.size() > max) entries.remove(entries.keySet().iterator().next());
+    }
+
+    synchronized int size() {
+      return entries.size();
+    }
+  }
+
+  /**
+   * 목록 입력 지문(캐시 키는 이 글의 SHA-256): 캐릭터 캐시(수집 시각) · 정렬 · 쿨 보석 포함 · 시세 칸(보석 칸 전체 — 관측 시각·최저가, 재련
+   * 재료·각인서 관측 시각) · 스위치 · 규칙 버전. limit은 넣지 않는다(전체를 두고 자름). 연마 칸은 여기 없고 캐시 항목의 읽은 기록으로 따로 확인한다.
+   */
+  String guideSignature(CharacterResult snapshot, Sort requested, Boolean includeCooldownGems) {
+    return guideSignature(snapshot, requested, includeCooldownGems, Set.of());
+  }
+
+  /** free(0골드 재료 묶음, #1157)는 있을 때만 끝에 붙는다 — 없으면 지금과 같은 지문. 묶음 8개라 캐릭터당 최대 256가지(목록 캐시 LRU가 묶음). */
+  String guideSignature(
+      CharacterResult snapshot,
+      Sort requested,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    var profile = snapshot.details().profile();
+    var gems = new StringBuilder();
+    for (var cell : auctions.cachedGems())
+      gems.append(cell.kind())
+          .append(cell.level())
+          .append('@')
+          .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().observedAt()))
+          // 최저가도 넣는다 — 같은 관측 시각에 값만 바뀌는 경우(PM 총괄 22:40, 싸다).
+          .append('=')
+          .append(cell.cell() == null ? "-" : String.valueOf(cell.cell().minBuyPrice()))
+          .append(cell.stale() ? 's' : '-')
+          .append(';');
+    return String.join(
+            ":",
+            profile.serverName(),
+            profile.characterName(),
+            String.valueOf(snapshot.fetchedAt() == null ? 0 : snapshot.fetchedAt().toEpochMilli()),
+            requested.name(),
+            String.valueOf(includeCooldownGems),
+            gems.toString(),
+            String.valueOf(materials.cached().map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
+            String.valueOf(books.observedAt().map(Instant::toEpochMilli).orElse(0L)),
+            RULE_VERSION,
+            simulator.ruleVersion(),
+            costRuleVersions(),
+            SpecUpKrakenScore.RULE_VERSION,
+            (armGuardEnabled() ? "ag" : "-")
+                + (polishCpEnabled() ? "pc" : "-")
+                + (stoneCpEnabled() ? "sc" : "-")
+                + (karmaCpEnabled() ? "kc" : "-")
+                + (polishPathEnabled() ? "pp" : "-")
+                + (supportOrderEnabled() ? "so" : "-")
+                + (simulator.armorGateEnabled() ? "acg" : "-")
+                + (polishPriceFill ? "pf" : "-"))
+        + (free == null || free.isEmpty()
+            ? ""
+            : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free));
+  }
+
+  /**
+   * 같은 키를 이미 만드는 중이면 그 결과를 같은 기한(deadline)까지만 기다린다. 넘기거나 끊기면 busy로 429 — 따라온 요청이 만든 요청보다 오래 붙잡히지
+   * 않게(코드 리뷰 #1146 P2).
+   */
+  private Guide guideFlight(String key, long deadline, java.util.function.Supplier<Guide> loader) {
+    var future = new java.util.concurrent.CompletableFuture<Guide>();
+    var existing = guideFlights.putIfAbsent(key, future);
+    if (existing != null) {
+      try {
+        return existing.get(
+            Math.max(0, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS);
+      } catch (java.util.concurrent.ExecutionException exception) {
+        if (exception.getCause() instanceof RuntimeException cause) throw cause;
+        if (exception.getCause() instanceof Error cause) throw cause;
+        throw new IllegalStateException(exception.getCause());
+      } catch (java.util.concurrent.TimeoutException | InterruptedException exception) {
+        if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
+        guideOutcome("busy");
+        throw new com.loakraken.common.api.BusinessException(
+            SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+      }
+    }
+    try {
+      var result = loader.get();
+      future.complete(result);
+      return result;
+    } catch (RuntimeException | Error exception) {
+      future.completeExceptionally(exception);
+      throw exception;
+    } finally {
+      guideFlights.remove(key, future);
+    }
+  }
+
+  /**
+   * 계산 자리 안에서 만든다. 주소마다 하나, 인스턴스는 spec-up.list.max-concurrent개. 둘을 합쳐 최대 0.8초 기다리고(공유 주소), 그래도 없으면
+   * 429 SPEC_UP_LIST_BUSY(Retry-After 1초) — 같은 주소면 client_busy, 인스턴스가 차면 busy. 주소 키가 없으면(내부 호출·같은
+   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간 loakraken.spec_up.guide_build.
+   */
+  private Guide seated(long deadline, java.util.function.Supplier<Guide> build) {
+    var holder = com.loakraken.common.lostark.ClientLimiter.currentClient();
+    var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
+    if (seat != null)
+      while (!guideSeatHolders.add(seat)) {
+        if (System.nanoTime() - deadline >= 0 || !pause()) {
+          guideOutcome("client_busy");
+          throw new com.loakraken.common.api.BusinessException(
+              SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+        }
+      }
+    boolean acquired = false;
+    try {
+      long remaining = Math.max(0, deadline - System.nanoTime());
+      acquired = guideSeats.tryAcquire(remaining, java.util.concurrent.TimeUnit.NANOSECONDS);
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+    }
+    if (!acquired) {
+      if (seat != null) guideSeatHolders.remove(seat);
+      guideOutcome("busy");
+      throw new com.loakraken.common.api.BusinessException(
+          SpecUpErrorCode.SPEC_UP_LIST_BUSY, GUIDE_RETRY_AFTER);
+    }
+    long started = System.nanoTime();
+    try {
+      return build.get();
+    } finally {
+      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포).
+      io.micrometer.core.instrument.Timer.builder("loakraken.spec_up.guide_build")
+          .description("스펙업 목록·줄 상세를 새로 만든 시간(캐시 밖, 자리 안)")
+          .publishPercentileHistogram()
+          .register(meters)
+          .record(java.time.Duration.ofNanos(System.nanoTime() - started));
+      guideSeats.release();
+      if (seat != null) guideSeatHolders.remove(seat);
+    }
+  }
+
+  /** 같은 주소 자리를 다시 볼 때까지 잠깐 쉰다(20 ms). 끊기면 false. */
+  private static boolean pause() {
+    try {
+      Thread.sleep(20);
+      return true;
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private void guideOutcome(String outcome) {
+    meters.counter("loakraken.spec_up.guide", "outcome", outcome).increment();
+  }
+
   private Guide blockedGuide(
       CharacterResult snapshot, Sort requested, int limit, Boolean includeCooldownGems) {
     var profile = snapshot.details().profile();
@@ -1418,7 +1832,7 @@ public class SpecUpService {
       if (stagePrices == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
       var optimal =
-          optimalCache
+          stageCache(stagePrices)
               .get(
                   vambraceKey(rule, stagePrices),
                   () -> com.loakraken.refining.domain.RefiningOptimal.calculate(rule, stagePrices))
@@ -1473,6 +1887,47 @@ public class SpecUpService {
         breath,
         unitPrices,
         SpecUpCost.armGuardExpected(total.setScale(0, RoundingMode.CEILING).longValue()));
+  }
+
+  /** 0골드 재료 묶음(#1157)으로 만든 단계 풀이를 따로 두는 수. 공유 단계 캐시(영수증과 함께 쓰는 512개)를 밀어내지 않게. */
+  static final int FREE_STAGE_CACHE_MAX = 128;
+
+  private final java.util.Map<
+          String, java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+      freeStageEntries =
+          new java.util.LinkedHashMap<>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                java.util.Map.Entry<
+                        String,
+                        java.util.Optional<com.loakraken.refining.domain.RefiningOptimal.Result>>
+                    eldest) {
+              return size() > FREE_STAGE_CACHE_MAX;
+            }
+          };
+
+  private final com.loakraken.refining.domain.OptimalStageCache freeStageCache =
+      (key, compute) -> {
+        synchronized (freeStageEntries) {
+          var cached = freeStageEntries.get(key);
+          if (cached != null) return cached;
+        }
+        var result = java.util.Optional.ofNullable(compute.get());
+        synchronized (freeStageEntries) {
+          freeStageEntries.put(key, result);
+        }
+        return result;
+      };
+
+  /**
+   * 단계 풀이 캐시 고르기. 시장 시세는 0이 아니므로 1개 값이 0인 재료가 있으면 freeCurrencies로 덮은 값이다 — 그런 풀이는 따로 둔 작은 캐시를 쓴다(공유
+   * 캐시를 묶음 조합으로 밀어내지 않게, #1099 사용자 가격 풀이와 같은 생각). 파라미터가 없으면 지금처럼 공유 캐시.
+   */
+  private com.loakraken.refining.domain.OptimalStageCache stageCache(
+      java.util.Map<String, BigDecimal> stagePrices) {
+    for (var price : stagePrices.values())
+      if (price != null && price.signum() == 0) return freeStageCache;
+    return optimalCache;
   }
 
   /** 팔 보호구 단계 재료·파편·숨결 두 가지 1개 값. 하나라도 없으면 null(PENDING). */
@@ -1658,7 +2113,7 @@ public class SpecUpService {
       var stagePrices = stagePrices(rule, unitPrices);
       if (stagePrices == null) return pending(grade, type, refine, target, unitPrices);
       var optimal =
-          optimalCache
+          stageCache(stagePrices)
               .get(
                   optimalKey(grade, type, rule, goldRate, stagePrices),
                   () ->
@@ -1805,7 +2260,7 @@ public class SpecUpService {
       List<Planned> planned,
       SpecUpKrakenScore.Context context,
       Instant[] pricesAt,
-      boolean fillPolishPrices) {
+      MarketAuctionService.PolishFill fill) {
     boolean bracelet =
         loadout.equipment().stream()
             .anyMatch(
@@ -1831,7 +2286,6 @@ public class SpecUpService {
                 ? SpecUpSupportPolish.rows(kraken, context, loadout, polishValues)
                 : SpecUpScoreCandidates.polish(context.input(), loadout, polishValues);
     if (polishRows != null) {
-      var fill = new MarketAuctionService.PolishFill(fillPolishPrices);
       for (var row : polishRows)
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));

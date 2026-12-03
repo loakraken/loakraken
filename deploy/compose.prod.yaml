@@ -19,7 +19,7 @@ x-logging: &default-logging
 
 services:
   edge:
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -226,6 +226,8 @@ services:
       SPEC_UP_ARM_GUARD_ENABLED: ${SPEC_UP_ARM_GUARD_ENABLED:-true}
       # 스펙업 상급 재련 기대 비용(#1081). 기본 끔(끄면 상급 재련 비용 미확정, 풀이 없음). 계산 검증 판정·요청 시간 측정 뒤 켠다.
       SPEC_UP_ADVANCED_REFINE_COST_ENABLED: ${SPEC_UP_ADVANCED_REFINE_COST_ENABLED:-false}
+      # 스펙업 목록·줄 상세를 새로 만드는 동시 수. 0이면 처리기 수의 절반(최소 1, 운영 2코어 → 1).
+      SPEC_UP_LIST_MAX_CONCURRENT: ${SPEC_UP_LIST_MAX_CONCURRENT:-0}
       # 스펙업 연마 교체 줄 Δ전투력. 기본 끔, 계산 검증 판정 뒤 켠다.
       SPEC_UP_POLISH_CP_ENABLED: ${SPEC_UP_POLISH_CP_ENABLED:-false}
       # 스펙업 어빌리티 스톤 줄 Δ전투력. 기본 끔, 계산 검증 판정 뒤 켠다.
@@ -235,6 +237,8 @@ services:
       # 아크 그리드 젬 가공 순위 API(/combat-power/gem-ranking, #1095). 기본 끔(꺼져 있으면 경로 없음 = 404). web GEM_RANKING보다 먼저 켠다.
       # 젬 시세 예열(#1119)도 이 스위치를 따른다: MARKET_WARMUP_ENABLED가 켜진 인스턴스에서 켜야 예열이 돈다(켜진 동안 하루 약 290 공식 호출).
       GEM_RANKING_ENABLED: ${GEM_RANKING_ENABLED:-false}
+      # 시뮬레이터 아바타 등급 편집(AVATAR_GRADE). 기본 끔(옵션·검색 응답 avatarGrades 빈 목록, 줄은 UNSUPPORTED). 웹 계약 동기화 뒤 켠다. 공식 호출 없음.
+      COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:-false}
       # 2부 대비(#1125 · #1127): 원본 형태 검사 결과로 전투력 화면을 막기. 기본 끔(세기만). 검사 실패 수가 사흘 0인 뒤, web이 422 문구를 받은 판에서 켠다.
       RAW_SHAPE_GUARD_ENFORCE: ${RAW_SHAPE_GUARD_ENFORCE:-false}
       # 2부 날 화면별 끄기(켜면 그 화면의 전투력 숫자 대신 '게임 업데이트로 바뀐 장비 정보' 문장). 기본 끔. 요청마다 읽지만 env를 바꾸면 컨테이너를 다시 만든다.
@@ -378,7 +382,7 @@ services:
       - ALL
 
   postgres:
-    image: postgres:18.6
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -416,7 +420,7 @@ services:
       - SETUID
 
   valkey:
-    image: valkey/valkey:9.1.2
+    image: valkey/valkey:9.1.4@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e
     restart: unless-stopped
     logging: *default-logging
     # 암호를 프로세스 인자에 넣지 않는다. 컨테이너 안 설정 파일(valkey 그룹만 읽기)에 쓰고,
@@ -468,7 +472,7 @@ services:
   # stack.env에 COMPOSE_PROFILES=monitor를 넣은 서버에서만 뜬다. 공개 포트 없음(grafana만 호스트 127.0.0.1에 묶는다).
   # 설정 디렉터리(./monitor/…)는 배포 번들과 함께 바뀌므로 pull-deploy가 배포 뒤 prometheus·grafana를 다시 만든다.
   prometheus:
-    image: prom/prometheus:v3.13.4
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
     profiles: [monitor]
     restart: unless-stopped
     logging: *default-logging
@@ -525,7 +529,7 @@ services:
       - ALL
 
   grafana:
-    image: grafana/grafana:13.2.4
+    image: grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
     profiles: [monitor]
     restart: unless-stopped
     logging: *default-logging

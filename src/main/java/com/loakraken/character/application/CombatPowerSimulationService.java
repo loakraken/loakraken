@@ -139,7 +139,8 @@ public class CombatPowerSimulationService {
     ARK_PASSIVE_POINT,
     ARK_GRID_CORE,
     ARM_GUARD,
-    ARK_GRID_GEM
+    ARK_GRID_GEM,
+    AVATAR_GRADE
   }
 
   /** 아크 그리드 젬 교체의 새 젬(M49 G1): 젬 종류(안정·견고·불변·침식·왜곡·붕괴), 의지력 효율, 옵션 두 줄. 포인트는 Change.point. */
@@ -166,7 +167,48 @@ public class CombatPowerSimulationService {
       Integer point,
       Integer karmaLevel,
       GemSwap gem,
-      Integer karmaRank) {
+      Integer karmaRank,
+      String part) {
+    /** 아바타 부위(part)가 없는 변경(AVATAR_GRADE가 아닌 모든 종류). */
+    public Change(
+        Kind kind,
+        Integer slot,
+        Integer index,
+        Integer line,
+        Integer level,
+        Integer refine,
+        Integer quality,
+        String option,
+        String grade,
+        String name,
+        String tree,
+        Integer points,
+        Integer slotIndex,
+        Integer point,
+        Integer karmaLevel,
+        GemSwap gem,
+        Integer karmaRank) {
+      this(
+          kind,
+          slot,
+          index,
+          line,
+          level,
+          refine,
+          quality,
+          option,
+          grade,
+          name,
+          tree,
+          points,
+          slotIndex,
+          point,
+          karmaLevel,
+          gem,
+          karmaRank,
+          null);
+    }
+
     /** 카르마 랭크가 없는 변경(젬 교체 포함). */
     public Change(
         Kind kind,
@@ -684,6 +726,7 @@ public class CombatPowerSimulationService {
     var merged = new LinkedHashMap<String, Planned>();
     // 카르마 랭크는 같은 요청의 앞 변경 뒤 포인트·랭크에 더한다(계약 초안 2026-11-22 a).
     var run = new PassiveRun();
+    checkAvatarChanges(changes, loadout);
     for (var change : changes)
       merged.put(
           key(change),
@@ -830,21 +873,73 @@ public class CombatPowerSimulationService {
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
       String forcedReason) {
-    var loadout = result.details().loadout();
     var official = result.details().profile().combatPower();
     // 반올림은 서버에서 끝낸다(PM-프론트 18:31 (g)): 전투력 소수 둘째 자리, deltaPercent 소수 셋째 자리.
     var before = official == null ? null : official.setScale(2, RoundingMode.HALF_UP);
+    var roleReason = forcedReason != null ? forcedReason : roleReason(result);
+    // 코어의 젬 교체는 함께 계산하거나 함께 빼거나 둘 중 하나다. 미리 본 의지력·함께 계산은 그 코어의 교체 전부를 전제로 하므로, 차례로 계산하다 한 교체가
+    // 빠지면(계산할 수 없음) 나머지만 남아 의지력이 모자란 상태가 OK로 나올 수 있다(코드 리뷰 재실행 #1083·#1109 P2). 빠진 교체가 있는 코어를 막고
+    // 처음부터 다시 계산한다 — 코어 수만큼만 돈다.
+    var gemBlocked = new LinkedHashMap<>(arkGemBlocked(merged));
+    while (true) {
+      var pass =
+          pass(
+              result, gemModel, refineModel, braceletModel, merged, before, roleReason, gemBlocked);
+      if (pass.failedGemCores().isEmpty()) {
+        var running = pass.running();
+        var delta = before == null ? null : running.subtract(before);
+        // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음).
+        // before는 공식 값이라 그대로.
+        boolean blocked = forcedReason != null;
+        return new Result(
+            result.details().profile().characterName(),
+            result.fetchedAt(),
+            before,
+            null,
+            blocked ? null : running,
+            blocked ? null : delta,
+            blocked || before == null || before.signum() == 0
+                ? null
+                : delta.multiply(BigDecimal.valueOf(100)).divide(before, 3, RoundingMode.HALF_UP),
+            pass.unsupported() > 0,
+            List.copyOf(pass.contributions()),
+            pass.unsupported(),
+            ASSUMPTIONS);
+      }
+      for (var core : pass.failedGemCores()) gemBlocked.put(core, ARK_GRID_GEM_CORE_PARTIAL);
+    }
+  }
+
+  private static final String ARK_GRID_GEM_CORE_PARTIAL =
+      "같은 코어의 젬 교체 가운데 계산할 수 없는 것이 있어 그 코어의 교체는 모두 계산하지 않았습니다(의지력은 코어의 교체 전부를 함께 봅니다).";
+
+  /** 차례로 한 번 계산한 결과. failedGemCores: 막히지 않았는데 계산 중 빠진 젬 교체가 있는 코어(index). */
+  private record Pass(
+      BigDecimal running,
+      List<Contribution> contributions,
+      int unsupported,
+      java.util.Set<Integer> failedGemCores) {}
+
+  private Pass pass(
+      CharacterResult result,
+      CombatPowerGemModel.Model gemModel,
+      CombatPowerRefineModel.Model refineModel,
+      CombatPowerBraceletModel.Model braceletModel,
+      java.util.Collection<Planned> merged,
+      BigDecimal before,
+      String roleReason,
+      Map<Integer, String> gemBlocked) {
+    var loadout = result.details().loadout();
     var engravings = currentEngravings(loadout);
     var weaponAddDamage = CombatPowerEquipmentModel.currentWeaponAddDamage(weaponDetail(loadout));
     var state =
         new State(
             Map.of(), null, Map.of(), Map.of(), Map.of(), null, Map.of(), Map.of(), Map.of(), null,
-            Map.of());
+            Map.of(), Map.of());
     var running = before;
     var contributions = new ArrayList<Contribution>();
     int unsupported = 0;
-    var roleReason = forcedReason != null ? forcedReason : roleReason(result);
-    var gemBlocked = arkGemBlocked(merged);
+    var failedGemCores = new java.util.LinkedHashSet<Integer>();
     for (var planned : merged) {
       String reason = roleReason != null ? roleReason : planned.reason();
       if (reason == null && planned.effect() instanceof ArkGridGemEffect gem)
@@ -870,6 +965,11 @@ public class CombatPowerSimulationService {
               reason == null
                   ? ratio(gemModel, refineModel, braceletModel, engravings, weaponAddDamage, next)
                   : null;
+          // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
+          if (reason == null
+              && ratio == null
+              && planned.effect() instanceof AvatarGradeEffect
+              && refineModel.unsupportedReason() != null) reason = refineModel.unsupportedReason();
           if (reason == null && ratio == null) reason = LEVEL_UNCONFIRMED_BASIS;
           if (reason == null) {
             state = next;
@@ -878,29 +978,15 @@ public class CombatPowerSimulationService {
             running = value;
             continue;
           }
+          // 막히지 않은 젬 교체가 계산 중에 빠졌다 — 그 코어를 막고 다시 계산한다(compute).
+          if (planned.effect() instanceof ArkGridGemEffect gem)
+            failedGemCores.add(gem.core().index());
         }
       }
       unsupported++;
       contributions.add(planned.unsupported(reason == null ? UNSUPPORTED_BASIS : reason));
     }
-    var delta = before == null ? null : running.subtract(before);
-    // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음). before는
-    // 공식 값이라 그대로.
-    boolean blocked = forcedReason != null;
-    return new Result(
-        result.details().profile().characterName(),
-        result.fetchedAt(),
-        before,
-        null,
-        blocked ? null : running,
-        blocked ? null : delta,
-        blocked || before == null || before.signum() == 0
-            ? null
-            : delta.multiply(BigDecimal.valueOf(100)).divide(before, 3, RoundingMode.HALF_UP),
-        unsupported > 0,
-        List.copyOf(contributions),
-        unsupported,
-        ASSUMPTIONS);
+    return new Pass(running, contributions, unsupported, failedGemCores);
   }
 
   /** 계산할 수 있는 변경의 효과. 보석(칸 → 레벨), 무기 품질(새 추가 피해 %), 방어구 품질(배수 1), 각인(각인서·스톤 레벨, null은 그대로). */
@@ -921,6 +1007,12 @@ public class CombatPowerSimulationService {
 
   /** 팔 보호구 단계·등급(#341). */
   private record ArmGuardEffect(CombatPowerRefineModel.ArmGuard target) implements Effect {}
+
+  /** 아바타 부위 하나의 지금·바꾼 뒤 주스탯 %(비율). */
+  private record AvatarPct(BigDecimal current, BigDecimal next) {}
+
+  /** 아바타 등급(AVATAR_GRADE): 부위(공식 아바타 Type) → 지금·새 주스탯 %. mS가 Σ(새 − 지금)만큼 바뀐다. */
+  private record AvatarGradeEffect(Map<String, AvatarPct> parts) implements Effect {}
 
   /** 장신구 연마 줄 교체(#325 모델): 장비 순번:줄 → 지금 줄과 바꾼 줄의 몫. */
   private record PolishEffect(
@@ -997,7 +1089,8 @@ public class CombatPowerSimulationService {
       Map<Integer, ArkGridCoreEffect> cores,
       Map<String, PassiveEffect> passives,
       KarmaState karma,
-      Map<String, ArkGridGemEffect> arkGems) {
+      Map<String, ArkGridGemEffect> arkGems,
+      Map<String, AvatarPct> avatars) {
     State apply(Effect effect, Map<String, CharacterLoadout.PassiveEngraving> currents) {
       return switch (effect) {
         case ArkGridGemEffect gem -> {
@@ -1014,7 +1107,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              Map.copyOf(next));
+              Map.copyOf(next),
+              avatars);
         }
         case GemEffect gem -> {
           var next = new HashMap<>(gems);
@@ -1030,7 +1124,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case WeaponQualityEffect quality ->
             new State(
@@ -1044,7 +1139,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 karma,
-                arkGems);
+                arkGems,
+                avatars);
         case RefineEffect refine -> {
           var next = new HashMap<>(refines);
           var base = refines.getOrDefault(refine.index(), refine.current());
@@ -1064,7 +1160,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case BraceletEffect line -> {
           var next = new HashMap<>(bracelet);
@@ -1080,7 +1177,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case ArmGuardEffect guard ->
             new State(
@@ -1094,8 +1192,26 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 karma,
-                arkGems);
+                arkGems,
+                avatars);
         case NeutralEffect neutral -> this;
+        case AvatarGradeEffect avatar -> {
+          var next = new HashMap<>(avatars);
+          next.putAll(avatar.parts());
+          yield new State(
+              gems,
+              weaponAddDamage,
+              engravings,
+              refines,
+              bracelet,
+              armGuard,
+              polish,
+              cores,
+              passives,
+              karma,
+              arkGems,
+              Map.copyOf(next));
+        }
         case KarmaEffect next ->
             new State(
                 gems,
@@ -1108,7 +1224,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 (karma == null ? KarmaState.NONE : karma).with(next),
-                arkGems);
+                arkGems,
+                avatars);
         case KarmaFactorEffect next ->
             new State(
                 gems,
@@ -1121,7 +1238,8 @@ public class CombatPowerSimulationService {
                 cores,
                 passives,
                 (karma == null ? KarmaState.NONE : karma).with(next),
-                arkGems);
+                arkGems,
+                avatars);
         case ArkGridCoreEffect core -> {
           var next = new HashMap<>(cores);
           next.put(core.slot(), core);
@@ -1136,7 +1254,8 @@ public class CombatPowerSimulationService {
               Map.copyOf(next),
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case PolishEffect line -> {
           var next = new HashMap<>(polish);
@@ -1152,7 +1271,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case PassiveEffect next -> {
           var map = new HashMap<>(passives);
@@ -1168,7 +1288,8 @@ public class CombatPowerSimulationService {
               cores,
               Map.copyOf(map),
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
         case EngravingEffect engraving -> {
           var next = new HashMap<>(engravings);
@@ -1196,7 +1317,8 @@ public class CombatPowerSimulationService {
               cores,
               passives,
               karma,
-              arkGems);
+              arkGems,
+              avatars);
         }
       };
     }
@@ -1295,15 +1417,39 @@ public class CombatPowerSimulationService {
                   karmaFactor(factor.factor(), factor.next())
                       .divide(karmaFactor(factor.factor(), factor.current()), MATH),
                   MATH);
+    // 아바타 등급(AVATAR_GRADE): mS' = mS + Σ(새 % − 지금 %). 아바타만 바꾸면 명세 §2의 R = B/(1 + q) − F로 비를 내고(S·W와
+    // 카르마를 쓰지 않음), 같은 요청에 S·W 단계(재련·팔 보호구·팔찌·연마 무기 공격력·카르마)가 있으면 재련 모델이 새 mS로 S 항을 다시 쌓는다(PM 총괄
+    // 20:54).
+    BigDecimal nextStatMultiplier = null;
+    if (!state.avatars().isEmpty()) {
+      var avatar = refineModel.avatar();
+      if (avatar == null || avatar.reason() != null) return null;
+      nextStatMultiplier = avatar.statMultiplier();
+      for (var part : state.avatars().values())
+        nextStatMultiplier =
+            nextStatMultiplier.add(part.next().subtract(part.current(), MATH), MATH);
+    }
+    boolean statWeaponSteps =
+        !state.refines().isEmpty()
+            || weaponFlatDelta.signum() != 0
+            || weaponPctDelta.signum() != 0
+            || mainStatDelta.signum() != 0
+            || state.armGuard() != null;
+    if (nextStatMultiplier != null && !statWeaponSteps) {
+      var avatarRatio = refineModel.avatar().ratio(nextStatMultiplier);
+      if (avatarRatio == null) return null;
+      ratio = ratio.multiply(avatarRatio, MATH);
+    }
     // 재련 단계와 팔찌·연마·카르마의 무기 공격력은 같은 W 항을 쓴다.
-    if (!state.refines().isEmpty()
-        || weaponFlatDelta.signum() != 0
-        || weaponPctDelta.signum() != 0
-        || mainStatDelta.signum() != 0
-        || state.armGuard() != null) {
+    if (statWeaponSteps) {
       var refine =
           refineModel.ratioFull(
-              state.refines(), weaponFlatDelta, weaponPctDelta, mainStatDelta, state.armGuard());
+              state.refines(),
+              weaponFlatDelta,
+              weaponPctDelta,
+              mainStatDelta,
+              state.armGuard(),
+              nextStatMultiplier);
       if (refine == null) return null;
       ratio = ratio.multiply(refine, MATH);
     }
@@ -1525,6 +1671,7 @@ public class CombatPowerSimulationService {
       case ARK_GRID_CORE -> "ARK_GRID:" + change.slotIndex();
       case ARM_GUARD -> "ARM_GUARD";
       case ARK_GRID_GEM -> "ARK_GRID_GEM:" + change.slotIndex() + ":" + change.index();
+      case AVATAR_GRADE -> "AVATAR:" + change.part();
     };
   }
 
@@ -1540,6 +1687,8 @@ public class CombatPowerSimulationService {
       throw invalid("karmaLevel은 ARK_PASSIVE_POINT(tree 깨달음·도약)에만 쓸 수 있습니다.");
     if (change.karmaRank() != null && change.kind() != Kind.ARK_PASSIVE_POINT)
       throw invalid("karmaRank는 ARK_PASSIVE_POINT에만 쓸 수 있습니다.");
+    if (change.part() != null && change.kind() != Kind.AVATAR_GRADE)
+      throw invalid("part는 AVATAR_GRADE에만 쓸 수 있습니다.");
     return switch (change.kind()) {
       case GEM_LEVEL_ALL -> {
         range("level", change.level(), 0, 10);
@@ -1877,6 +2026,7 @@ public class CombatPowerSimulationService {
             reason);
       }
       case ARK_GRID_GEM -> arkGridGem(loadout, change);
+      case AVATAR_GRADE -> avatarGrade(loadout, refineModel, change);
     };
   }
 
@@ -2053,7 +2203,8 @@ public class CombatPowerSimulationService {
               Map.of(),
               Map.of(),
               null,
-              Map.copyOf(only));
+              Map.copyOf(only),
+              Map.of());
       if (arkGemRatio(trial) == null) {
         var reason = CombatPowerArkGridModel.core(arkGridCoefficients, core).reason();
         blocked.put(entry.getKey(), reason != null ? reason : ARK_GRID_GEM_UNCOMPUTABLE);
@@ -2080,7 +2231,8 @@ public class CombatPowerSimulationService {
               Map.of(),
               Map.of(),
               null,
-              Map.copyOf(remaining));
+              Map.copyOf(remaining),
+              Map.of());
       if (arkGemRatio(together) == null)
         for (var index : swaps.keySet())
           if (!blocked.containsKey(index)) blocked.put(index, ARK_GRID_GEM_CROSS_CORE_UNCOMPUTABLE);
@@ -2095,9 +2247,15 @@ public class CombatPowerSimulationService {
    */
   private static java.util.Set<Integer> activeAfter(
       CharacterLoadout.GridSlot core, List<ArkGridGemEffect> swaps) {
+    var required = new java.util.HashMap<Integer, Integer>();
+    for (var swap : swaps) required.put(swap.old().index(), swap.required());
+    return activeAfter(core, required);
+  }
+
+  /** 젬 Index → 바꾼 뒤 필요 의지력(바꾸는 젬만)으로 본 활성 젬. 젬 순위 값 표도 시뮬레이터와 같은 규칙을 쓴다. */
+  private static java.util.Set<Integer> activeAfter(
+      CharacterLoadout.GridSlot core, Map<Integer, Integer> requiredByIndex) {
     if (core.core() == null || core.core().supplyWillpower() == null) return null;
-    var byIndex = new java.util.HashMap<Integer, ArkGridGemEffect>();
-    for (var swap : swaps) byIndex.put(swap.old().index(), swap);
     var now = new java.util.HashMap<Integer, Integer>();
     var next = new java.util.HashMap<Integer, Integer>();
     var official = new java.util.TreeSet<Integer>();
@@ -2109,8 +2267,8 @@ public class CombatPowerSimulationService {
           || gem.detail().requiredWillpower() == null) return null;
       now.put(gem.index(), gem.detail().requiredWillpower());
       if (gem.active()) official.add(gem.index());
-      var swap = byIndex.get(gem.index());
-      next.put(gem.index(), swap == null ? gem.detail().requiredWillpower() : swap.required());
+      next.put(
+          gem.index(), requiredByIndex.getOrDefault(gem.index(), gem.detail().requiredWillpower()));
     }
     int supply = core.core().supplyWillpower();
     if (!com.loakraken.character.domain.ArkGridActivation.active(supply, now).equals(official))
@@ -2132,21 +2290,39 @@ public class CombatPowerSimulationService {
       String type,
       List<String> options,
       int minWillEfficiency,
-      double[] coreRatio,
-      Map<String, double[][]> gemsRatio,
+      int[] stateOfWill,
+      List<double[]> coreRatios,
+      List<Map<String, double[][]>> gemsRatios,
       String reason) {
     /** 의지력 효율 w(1~5)에서 그 코어의 필요 의지력 합이 공급 안에 드는지. */
     public boolean willFits(int willEfficiency) {
       return willEfficiency >= minWillEfficiency;
     }
 
-    /** 바꾼 뒤 전투력 비율(point 1~5, 두 옵션 이름·레벨 1~5). 계산할 수 없으면 NaN. */
-    public double ratio(int point, String first, int firstLevel, String second, int secondLevel) {
-      var table = gemsRatio.get(pairKey(first, second));
-      if (table == null || reason != null) return Double.NaN;
+    /**
+     * 바꾼 뒤 전투력 비율(의지력 효율 1~5, point 1~5, 두 옵션 이름·레벨 1~5). 효율에 따라 뒤 슬롯의 꺼진 젬이 켜지면 그 젬의 옵션·코어 포인트도
+     * 들어간다(시뮬레이터와 같은 활성화 규칙, 코드 리뷰 재실행 #1109 P2). 계산할 수 없으면 NaN.
+     */
+    public double ratio(
+        int willEfficiency,
+        int point,
+        String first,
+        int firstLevel,
+        String second,
+        int secondLevel) {
+      if (reason != null) return Double.NaN;
+      int state = stateOfWill[willEfficiency];
+      var table = gemsRatios.get(state).get(pairKey(first, second));
+      if (table == null) return Double.NaN;
       boolean ordered = first.compareTo(second) <= 0;
       double gems = ordered ? table[firstLevel][secondLevel] : table[secondLevel][firstLevel];
-      return gems * coreRatio[point];
+      return gems * coreRatios.get(state)[point];
+    }
+
+    static GemSwapEvaluator blocked(
+        int slotIndex, int gemIndex, String type, List<String> options, String reason) {
+      return new GemSwapEvaluator(
+          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), reason);
     }
 
     static String pairKey(String a, String b) {
@@ -2176,8 +2352,7 @@ public class CombatPowerSimulationService {
     if (options == null) return null;
     var unreadable = gemUnreadable(slot, old, grid);
     if (unreadable != null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), unreadable);
+      return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, unreadable);
     boolean active = Boolean.TRUE.equals(old.active());
     // 의지력: 바꾸지 않은 활성 젬 + 새 젬(종류 기본값 − 효율) ≤ 공급.
     int others = 0;
@@ -2190,70 +2365,135 @@ public class CombatPowerSimulationService {
     // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트.
     var before = CombatPowerArkGridModel.core(arkGridCoefficients, slot);
     if (before.reason() != null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), before.reason());
-    var coreRatio = new double[6];
-    int base = slot.point() - (active ? old.detail().corePoint() : 0);
-    for (int point = 1; point <= 5; point++) {
-      var moved =
-          new CharacterLoadout.GridSlot(
-              slot.index(),
-              slot.icon(),
-              slot.name(),
-              base + point,
-              slot.grade(),
-              slot.gems(),
-              slot.core(),
-              slot.lines());
-      var target = CombatPowerArkGridModel.core(arkGridCoefficients, moved);
-      if (target.reason() != null)
-        return new GemSwapEvaluator(
-            slotIndex, gemIndex, type, options, 6, null, Map.of(), target.reason());
-      coreRatio[point] =
-          CombatPowerArkGridModel.factor(target.pct())
-              .divide(CombatPowerArkGridModel.factor(before.pct()), MATH)
-              .doubleValue();
-    }
-    // 젬 옵션 배수: 공식 옵션 합 − 옛 젬 옵션(활성) + 새 두 옵션.
+      return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, before.reason());
     var official = grid.effects();
-    var levels = new LinkedHashMap<String, Integer>();
-    for (var effect : official) levels.merge(effect.name().strip(), effect.level(), Integer::sum);
-    if (active)
-      for (var option : old.detail().options())
-        levels.merge(option.name().strip(), -option.level(), Integer::sum);
     var now = CombatPowerArkGridModel.gems(arkGridCoefficients, official);
     if (now.ratio() == null)
-      return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, null, Map.of(), ARK_GRID_GEM_UNCOMPUTABLE);
-    var gemsRatio = new LinkedHashMap<String, double[][]>();
-    for (int i = 0; i < options.size(); i++)
-      for (int j = i + 1; j < options.size(); j++) {
-        var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
-        var b = a.equals(options.get(i)) ? options.get(j) : options.get(i);
-        var table = new double[6][6];
-        for (int la = 1; la <= 5; la++)
-          for (int lb = 1; lb <= 5; lb++) {
-            var after = new LinkedHashMap<>(levels);
-            after.merge(a, la, Integer::sum);
-            after.merge(b, lb, Integer::sum);
-            var effects = new ArrayList<CharacterLoadout.GridEffect>();
-            boolean negative = false;
-            for (var entry : after.entrySet()) {
-              if (entry.getValue() < 0) negative = true;
-              if (entry.getValue() > 0)
-                effects.add(
-                    new CharacterLoadout.GridEffect(entry.getKey(), entry.getValue(), null, null));
-            }
-            var next = negative ? null : CombatPowerArkGridModel.gems(arkGridCoefficients, effects);
-            table[la][lb] =
-                next == null || next.ratio() == null
-                    ? Double.NaN
-                    : next.ratio().divide(now.ratio(), MATH).doubleValue();
-          }
-        gemsRatio.put(GemSwapEvaluator.pairKey(a, b), table);
+      return GemSwapEvaluator.blocked(
+          slotIndex, gemIndex, type, options, ARK_GRID_GEM_UNCOMPUTABLE);
+    // 의지력 효율마다 새로 켜지는 뒤 슬롯의 꺼진 젬(시뮬레이터 arkGemRatio와 같은 규칙 — 지금 IsActive를 재현할 때만). 켜지는 젬이 같은 효율끼리
+    // 표를 함께 쓴다(대개 한두 가지).
+    var states = new ArrayList<java.util.Set<Integer>>();
+    var stateOfWill = new int[6];
+    for (int will = 1; will <= 5; will++) {
+      var after = activeAfter(slot, Map.of(gemIndex, GEM_TYPE_BASE_WILL.get(type) - will));
+      var woken = new java.util.TreeSet<Integer>();
+      if (after != null)
+        for (var gem : slot.gems())
+          if (gem != null
+              && gem.index() != null
+              && gem.index() != gemIndex
+              && !Boolean.TRUE.equals(gem.active())
+              && after.contains(gem.index())) woken.add(gem.index());
+      int state = states.indexOf(woken);
+      if (state < 0) {
+        state = states.size();
+        states.add(woken);
       }
+      stateOfWill[will] = state;
+    }
+    var coreRatios = new ArrayList<double[]>();
+    var gemsRatios = new ArrayList<Map<String, double[][]>>();
+    for (var woken : states) {
+      // 켜지는 젬의 코어 포인트·옵션. 읽지 못하면 그 상태는 계산하지 않는다(NaN — 시뮬레이터는 UNSUPPORTED).
+      int extraPoints = 0;
+      var extraLevels = new LinkedHashMap<String, Integer>();
+      boolean wokenUnreadable = false;
+      for (var gem : slot.gems()) {
+        if (gem == null || gem.index() == null || !woken.contains(gem.index())) continue;
+        var detail = gem.detail();
+        if (detail == null || detail.corePoint() == null || detail.options() == null) {
+          wokenUnreadable = true;
+          break;
+        }
+        extraPoints += detail.corePoint();
+        for (var option : detail.options()) {
+          if (option == null || option.name() == null || option.level() == null) {
+            wokenUnreadable = true;
+            break;
+          }
+          extraLevels.merge(option.name().strip(), option.level(), Integer::sum);
+        }
+      }
+      var coreRatio = new double[6];
+      java.util.Arrays.fill(coreRatio, Double.NaN);
+      var gemsRatio = new LinkedHashMap<String, double[][]>();
+      if (!wokenUnreadable) {
+        // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트 + 켜지는 젬 포인트.
+        int base = slot.point() - (active ? old.detail().corePoint() : 0) + extraPoints;
+        for (int point = 1; point <= 5; point++) {
+          var moved =
+              new CharacterLoadout.GridSlot(
+                  slot.index(),
+                  slot.icon(),
+                  slot.name(),
+                  base + point,
+                  slot.grade(),
+                  slot.gems(),
+                  slot.core(),
+                  slot.lines());
+          var target = CombatPowerArkGridModel.core(arkGridCoefficients, moved);
+          if (target.reason() != null) {
+            // 켜지는 젬이 없는 상태에서 못 구하면 전처럼 그 칸 전체를 그 이유로 막는다.
+            if (woken.isEmpty())
+              return GemSwapEvaluator.blocked(slotIndex, gemIndex, type, options, target.reason());
+            continue;
+          }
+          coreRatio[point] =
+              CombatPowerArkGridModel.factor(target.pct())
+                  .divide(CombatPowerArkGridModel.factor(before.pct()), MATH)
+                  .doubleValue();
+        }
+        // 젬 옵션 배수: 공식 옵션 합 − 옛 젬 옵션(활성) + 켜지는 젬 옵션 + 새 두 옵션.
+        var levels = new LinkedHashMap<String, Integer>();
+        for (var effect : official)
+          levels.merge(effect.name().strip(), effect.level(), Integer::sum);
+        if (active)
+          for (var option : old.detail().options())
+            levels.merge(option.name().strip(), -option.level(), Integer::sum);
+        extraLevels.forEach((name, level) -> levels.merge(name, level, Integer::sum));
+        for (int i = 0; i < options.size(); i++)
+          for (int j = i + 1; j < options.size(); j++) {
+            var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
+            var b = a.equals(options.get(i)) ? options.get(j) : options.get(i);
+            var table = new double[6][6];
+            for (int la = 1; la <= 5; la++)
+              for (int lb = 1; lb <= 5; lb++) {
+                var after = new LinkedHashMap<>(levels);
+                after.merge(a, la, Integer::sum);
+                after.merge(b, lb, Integer::sum);
+                var effects = new ArrayList<CharacterLoadout.GridEffect>();
+                boolean negative = false;
+                for (var entry : after.entrySet()) {
+                  if (entry.getValue() < 0) negative = true;
+                  if (entry.getValue() > 0)
+                    effects.add(
+                        new CharacterLoadout.GridEffect(
+                            entry.getKey(), entry.getValue(), null, null));
+                }
+                var next =
+                    negative ? null : CombatPowerArkGridModel.gems(arkGridCoefficients, effects);
+                table[la][lb] =
+                    next == null || next.ratio() == null
+                        ? Double.NaN
+                        : next.ratio().divide(now.ratio(), MATH).doubleValue();
+              }
+            gemsRatio.put(GemSwapEvaluator.pairKey(a, b), table);
+          }
+      }
+      coreRatios.add(coreRatio);
+      gemsRatios.add(Map.copyOf(gemsRatio));
+    }
     return new GemSwapEvaluator(
-        slotIndex, gemIndex, type, options, minWill, coreRatio, Map.copyOf(gemsRatio), null);
+        slotIndex,
+        gemIndex,
+        type,
+        options,
+        minWill,
+        stateOfWill,
+        List.copyOf(coreRatios),
+        List.copyOf(gemsRatios),
+        null);
   }
 
   private static final String ARK_GRID_GEM_UNCOMPUTABLE =
@@ -2265,6 +2505,9 @@ public class CombatPowerSimulationService {
     if (slot.point() == null || slot.core() == null || slot.core().supplyWillpower() == null)
       return GEM_UNREADABLE;
     if (grid.effects() == null || grid.effects().isEmpty()) return GEM_UNREADABLE;
+    // 옵션 합의 이름·레벨도 읽혀야 다시 더할 수 있다 — 레벨이 빈 효과 하나로 순위 전체가 500이었다(코드 리뷰 재실행 #1095 P2).
+    for (var effect : grid.effects())
+      if (effect == null || effect.name() == null || effect.level() == null) return GEM_UNREADABLE;
     for (var gem : slot.gems()) {
       if (gem == null || gem.active() == null) return GEM_UNREADABLE;
       if (!Boolean.TRUE.equals(gem.active())) continue;
@@ -2393,6 +2636,166 @@ public class CombatPowerSimulationService {
         new ArmGuardEffect(new CombatPowerRefineModel.ArmGuard(change.level(), change.grade())),
         ARM_GUARD_BASIS,
         refineModel.cannotSetArmGuard(change.level(), change.grade()));
+  }
+
+  /** 아바타 부위 요청 값 → 공식 아바타 Type(ALL은 네 부위 모두). */
+  static final Map<String, String> AVATAR_PART_TYPES =
+      Map.of(
+          "WEAPON", "무기 아바타",
+          "HEAD", "머리 아바타",
+          "TOP", "상의 아바타",
+          "BOTTOM", "하의 아바타");
+
+  static final String AVATAR_ALL = "ALL";
+
+  /** 옵션 avatarParts 순서. */
+  static final List<String> AVATAR_PARTS = List.of("WEAPON", "HEAD", "TOP", "BOTTOM", AVATAR_ALL);
+
+  /**
+   * 바꿀 수 있는 아바타 등급(계산 검증 명세 §4a: 비교 기준이 주는 없음·영웅·전설). 희귀(RARE)는 아직 받지 않는다(그 밖의 값과 같은 400, 나중에 더하면
+   * 추가 변경).
+   */
+  static final List<String> AVATAR_TARGET_GRADES = List.of("LEGENDARY", "HERO", "NONE");
+
+  private static final Map<String, String> AVATAR_GRADE_NAMES =
+      Map.of("LEGENDARY", "전설", "HERO", "영웅", "NONE", "없음");
+
+  private static final String AVATAR_BASIS =
+      "아바타 주스탯 %(공식 툴팁, 덧입기 아바타는 0)를 바꾼 주스탯 배수 mS(1 + 펫 1% 가정 + 아바타 % 합)로 기본 공격력을 다시 계산한 비율을 공식 전투력에 곱했습니다(전설 2%·영웅 1%, 부위마다).";
+  static final String AVATAR_GRADE_OFF = "아바타 등급 전투력 계산은 아직 켜지 않아 계산하지 않았습니다.";
+  static final String AVATAR_UNREADABLE = "이 부위 아바타의 힘·민첩·지능 %를 읽지 못해 계산하지 않았습니다.";
+  static final String AVATAR_LEGENDARY_ONE_PIECE = "전설 한벌 아바타의 효과는 아직 확인하지 않아 계산하지 않았습니다.";
+  static final String AVATAR_BOTH_BOTTOMS = "한벌 아바타와 하의 아바타를 함께 입어 하의 몫을 알 수 없어 계산하지 않았습니다.";
+
+  /** 아바타 등급 편집(combat-power-sim.avatar-grade.enabled, 기본 꺼짐). 손으로 만든 시험 객체는 꺼져 있다. */
+  private boolean avatarGradeEnabled;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void avatarGradeEnabled(
+      @org.springframework.beans.factory.annotation.Value(
+              "${combat-power-sim.avatar-grade.enabled:false}")
+          boolean enabled) {
+    this.avatarGradeEnabled = enabled;
+  }
+
+  /**
+   * 같은 요청의 AVATAR_GRADE 검사(계약 초안 2026-11-29 §1): 같은 part 두 번, ALL과 한 부위를 함께 쓰면 400. 한벌 아바타를 입었으면
+   * TOP·BOTTOM이 같은 두 칸을 바꾸므로 함께 쓰면 400(순서에 따라 값이 달라지지 않게, 코드 리뷰 #1169 P2). 값 검사는 스위치와 상관없다.
+   */
+  private void checkAvatarChanges(List<Change> changes, CharacterLoadout loadout) {
+    var seen = new java.util.HashSet<String>();
+    for (var change : changes) {
+      if (change == null || change.kind() != Kind.AVATAR_GRADE) continue;
+      if (change.part() == null) continue; // 필수 값 없음은 avatarGrade에서 400.
+      // 400 메시지는 보낸 값을 되돌리지 않는다(#1162 규칙, 보안 #1169).
+      if (!seen.add(change.part())) throw invalid("AVATAR_GRADE의 같은 part가 두 번 있습니다.");
+    }
+    if (seen.contains(AVATAR_ALL) && seen.size() > 1)
+      throw invalid("AVATAR_GRADE의 part ALL은 다른 부위와 함께 쓸 수 없습니다.");
+    if (seen.contains("TOP")
+        && seen.contains("BOTTOM")
+        && CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars()).onePiece())
+      throw invalid("한벌 아바타는 TOP·BOTTOM 가운데 하나로만 바꿀 수 있습니다(상의·하의를 함께 바꿉니다).");
+  }
+
+  private Planned avatarGrade(
+      CharacterLoadout loadout, CombatPowerRefineModel.Model refineModel, Change change) {
+    if (change.part() == null
+        || !(AVATAR_PART_TYPES.containsKey(change.part()) || AVATAR_ALL.equals(change.part())))
+      throw invalid("part는 " + String.join("·", AVATAR_PARTS) + " 중 하나여야 합니다.");
+    if (change.grade() == null || !AVATAR_TARGET_GRADES.contains(change.grade()))
+      throw invalid(
+          "AVATAR_GRADE의 grade는 " + String.join("·", AVATAR_TARGET_GRADES) + " 중 하나여야 합니다.");
+    var parts = CombatPowerRefineModel.avatarParts(refineCoefficients, loadout.avatars());
+    boolean all = AVATAR_ALL.equals(change.part());
+    var type = all ? null : AVATAR_PART_TYPES.get(change.part());
+    var targetPct = avatarTargetPct(change.grade());
+    var gradeName = AVATAR_GRADE_NAMES.get(change.grade());
+    boolean pair =
+        parts.onePiece()
+            && (all
+                || CombatPowerRefineModel.AVATAR_PARTS.get(2).equals(type)
+                || CombatPowerRefineModel.AVATAR_PARTS.get(3).equals(type));
+    var types =
+        all || pair
+            ? (all
+                ? CombatPowerRefineModel.AVATAR_PARTS
+                : List.of(
+                    CombatPowerRefineModel.AVATAR_PARTS.get(2),
+                    CombatPowerRefineModel.AVATAR_PARTS.get(3)))
+            : List.of(type);
+    var effect = new LinkedHashMap<String, AvatarPct>();
+    var current = BigDecimal.ZERO;
+    boolean unreadable = false;
+    for (var partType : types) {
+      var part = parts.part(partType);
+      if (part.pct() == null) {
+        unreadable = true;
+        continue;
+      }
+      current = current.add(part.pct());
+      effect.put(partType, new AvatarPct(part.pct(), targetPct));
+    }
+    var target = all ? "아바타 전체" : pair ? "한벌 아바타(상의·하의)" : type;
+    var from = unreadable ? null : (all || pair ? "합계 " : "") + pctText(current);
+    var to =
+        gradeName
+            + (change.grade().equals("NONE")
+                ? ""
+                : " " + pctText(targetPct.multiply(BigDecimal.valueOf(types.size()))));
+    String reason = null;
+    if (!avatarGradeEnabled) reason = AVATAR_GRADE_OFF;
+    else if (refineModel.avatar() == null) reason = UNSUPPORTED_BASIS;
+    else if (refineModel.avatar().reason() != null) reason = refineModel.avatar().reason();
+    else if (unreadable) reason = AVATAR_UNREADABLE;
+    else if (parts.bothBottoms() && (all || pair)) reason = AVATAR_BOTH_BOTTOMS;
+    else if (pair && "LEGENDARY".equals(change.grade())) reason = AVATAR_LEGENDARY_ONE_PIECE;
+    return new Planned(
+        change, target, from, to, new AvatarGradeEffect(Map.copyOf(effect)), AVATAR_BASIS, reason);
+  }
+
+  /** 등급의 부위당 주스탯 %(비율): 전설·영웅은 재련 계수의 아바타 표(전설 2%·영웅 1%), 없음은 0. */
+  private BigDecimal avatarTargetPct(String grade) {
+    return switch (grade) {
+      case "LEGENDARY" -> refineCoefficients.avatarStatPctByGrade().get("전설");
+      case "HERO" -> refineCoefficients.avatarStatPctByGrade().get("영웅");
+      default -> BigDecimal.ZERO;
+    };
+  }
+
+  /** 비율(0.02) → "2%"(소수 끝 0 없음). */
+  private static String pctText(BigDecimal ratio) {
+    return ratio.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%";
+  }
+
+  /** 지금 아바타 부위 한 칸(검색 응답 avatarGrades): part, 등급(%에서 읽음), 덧입기만 있는 칸, 한벌. */
+  public record AvatarGrade(String part, String grade, boolean overlay, boolean onePiece) {}
+
+  /**
+   * 지금 아바타 네 부위(계약 초안 §4, PM 총괄 07:1x): 등급은 적용 중인 아바타 툴팁의 주스탯 %에서 읽는다(2% LEGENDARY, 1% HERO, 0.5%
+   * RARE, 아바타 없음·덧입기만 NONE, 읽지 못함·그 밖의 값 UNKNOWN). 이름·등급 글자는 보지 않는다. 한벌은 상의·하의 모두 그 등급(툴팁 % 반)에
+   * onePiece=true. 스위치가 꺼져 있으면 빈 목록.
+   */
+  public List<AvatarGrade> avatarGrades(CharacterResult result) {
+    if (!avatarGradeEnabled) return List.of();
+    var parts =
+        CombatPowerRefineModel.avatarParts(
+            refineCoefficients, result.details().loadout().avatars());
+    var rows = new ArrayList<AvatarGrade>();
+    for (var code : List.of("WEAPON", "HEAD", "TOP", "BOTTOM")) {
+      var part = parts.part(AVATAR_PART_TYPES.get(code));
+      rows.add(new AvatarGrade(code, gradeOf(part.pct()), part.overlay(), part.onePiece()));
+    }
+    return List.copyOf(rows);
+  }
+
+  private static String gradeOf(BigDecimal pct) {
+    if (pct == null) return "UNKNOWN";
+    if (pct.signum() == 0) return "NONE";
+    if (pct.compareTo(new BigDecimal("0.02")) == 0) return "LEGENDARY";
+    if (pct.compareTo(new BigDecimal("0.01")) == 0) return "HERO";
+    if (pct.compareTo(new BigDecimal("0.005")) == 0) return "RARE";
+    return "UNKNOWN";
   }
 
   private static CharacterLoadout.Equipment equipment(CharacterLoadout loadout, Integer index) {
@@ -2787,7 +3190,9 @@ public class CombatPowerSimulationService {
       List<String> polishGrades,
       CombatPowerPolishValues polishValues,
       List<BraceletOption> braceletOptions,
-      List<String> notes) {}
+      List<String> notes,
+      List<String> avatarParts,
+      List<String> avatarTargetGrades) {}
 
   /** 팔찌 옵션 하나(#327): BRACELET_EFFECT의 name으로 쓰는 계열 이름과 등급별 공식 문구. 빼기는 name "없음". */
   public record BraceletOption(String name, Map<String, String> grades) {}
@@ -2821,6 +3226,8 @@ public class CombatPowerSimulationService {
         List.of(
             "숫자 범위는 B단계에서 공식 근거로 확정합니다(verified=false).",
             "연마 수치(polishValues)는 공식 장비 툴팁 표본으로 확인한 고대 장신구 값이고, 확인하지 못한 칸은 null입니다.",
-            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"입니다. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않습니다."));
+            "팔찌 효과(BRACELET_EFFECT)의 name은 braceletOptions의 계열 이름이고, 그 줄을 빼려면 \"없음\"입니다. 전투 특성(치명·특화·신속) 줄 교체는 아직 계산하지 않습니다."),
+        avatarGradeEnabled ? AVATAR_PARTS : List.of(),
+        avatarGradeEnabled ? AVATAR_TARGET_GRADES : List.of());
   }
 }

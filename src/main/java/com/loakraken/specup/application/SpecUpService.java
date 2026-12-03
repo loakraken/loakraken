@@ -511,6 +511,15 @@ public class SpecUpService {
 
     static final String CORE_GEM_SWAP_KRAKEN_TEXT = "젬 교체의 크라켄 점수 변화는 셀 수 없어 매기지 않았어요.";
 
+    /**
+     * 아바타 등급 줄(PM 총괄·계산 검증 12-04): 점수 입력의 아바타 % 합이 시뮬레이터가 읽은 네 부위 합과 달라(덧입기만 있는 부위 등) 지금 값에서 Δ를 잴 수
+     * 없음.
+     */
+    static final String AVATAR_KRAKEN = "KRAKEN_SCORE_AVATAR_MISMATCH";
+
+    static final String AVATAR_KRAKEN_TEXT =
+        "이 캐릭터의 아바타 주스탯 %를 읽지 못했거나 점수와 전투력이 다르게 읽어 크라켄 점수를 매기지 않았어요.";
+
     Candidate withKrakenReason(String code, String text) {
       return new Candidate(
           id,
@@ -1061,6 +1070,10 @@ public class SpecUpService {
               candidate.withKrakenReason(
                   Candidate.CORE_GEM_SWAP_KRAKEN, Candidate.CORE_GEM_SWAP_KRAKEN_TEXT);
       }
+      // 아바타 줄의 Δ크라켄 점수를 잴 수 없으면(두 읽기가 다름) 이유를 준다(PM 총괄·계산 검증 12-04).
+      if (raw == null && krakenContext.available() && Kind.AVATAR_GRADE.name().equals(plan.kind()))
+        candidate =
+            candidate.withKrakenReason(Candidate.AVATAR_KRAKEN, Candidate.AVATAR_KRAKEN_TEXT);
       // 점수를 낼 수 있는 캐릭터의 빈 보석 칸 줄은 점수를 매기지 않은 이유를 준다(PM 총괄 11-21 (a)).
       if (raw == null && krakenContext.available() && Boolean.TRUE.equals(plan.emptySlot()))
         candidate =
@@ -2644,7 +2657,18 @@ public class SpecUpService {
    */
   private void avatarGrades(CharacterResult snapshot, List<Planned> planned) {
     var className = snapshot.details().profile().className();
-    for (var part : simulator.avatarGrades(snapshot)) {
+    var parts = simulator.avatarGrades(snapshot);
+    // Δ크라켄 점수(PM 총괄·계산 검증 12-04): 시뮬레이터가 읽은 네 부위 % 합. 읽지 못한 부위가 있으면 null(점수를 재지 않음).
+    Double simulatorSum = 0.0;
+    for (var part : parts) {
+      var pct = AVATAR_GRADE_PCT.get(part.grade());
+      if (pct == null) {
+        simulatorSum = null;
+        break;
+      }
+      simulatorSum += pct;
+    }
+    for (var part : parts) {
       if (part.onePiece()) continue;
       var target = AVATAR_TARGETS.get(part.part());
       if (target == null) continue;
@@ -2682,9 +2706,18 @@ public class SpecUpService {
                 null,
                 null,
                 null,
-                null));
+                null,
+                simulatorSum == null
+                    ? null
+                    : new SpecUpKrakenScore.Avatar(
+                        AVATAR_GRADE_PCT.get(grade) - AVATAR_GRADE_PCT.get(part.grade()),
+                        simulatorSum)));
     }
   }
+
+  /** 아바타 등급 → 부위 주스탯 %(시뮬레이터 등급 읽기와 같은 표: 전설 2·영웅 1·희귀 0.5·없음 0). 읽지 못함(UNKNOWN)은 없다. */
+  private static final Map<String, Double> AVATAR_GRADE_PCT =
+      Map.of("LEGENDARY", 2.0, "HERO", 1.0, "RARE", 0.5, "NONE", 0.0);
 
   /**
    * 아바타 줄 비용(PM 총괄·보안·계산 검증 12-04): 예열이 채운 거래소 아바타 칸 시세만 읽는다(공식 호출 0). 6시간 안의 값이면 즉시 구매

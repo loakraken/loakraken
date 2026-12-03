@@ -22,7 +22,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/equipmentCount",
           0,
-          "장비 목록에서 확인된 항목이 없습니다. 미착용 여부는 이 결과만으로 판단할 수 없습니다.");
+          "장비 목록에서 확인된 항목이 없어요. 미착용 여부는 이 결과만으로 판단할 수 없어요.");
     } else if (analysis.equipment().detailUnavailableCount() > 0) {
       add(
           findings,
@@ -30,7 +30,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/equipment/detailUnavailableCount",
           analysis.equipment().detailUnavailableCount(),
-          "상세 정보를 해석할 수 없는 장비가 재련·품질 집계에서 제외되었습니다. 장비 상태는 이 결과만으로 판단할 수 없습니다.");
+          "상세 정보를 해석할 수 없는 장비가 재련·품질 집계에서 제외되었어요. 장비 상태는 이 결과만으로 판단할 수 없어요.");
     }
     var gems = analysis.gems();
     if (gems == null) {
@@ -44,7 +44,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/gems/count",
           0,
-          "보석 목록에서 확인된 항목이 없습니다. 장착 상태를 확인해 주세요.");
+          "보석 목록에서 확인된 항목이 없어요. 장착 상태를 확인해 주세요.");
     } else if (gems.unknownLevelCount() > 0) {
       add(
           findings,
@@ -52,7 +52,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/gems/unknownLevelCount",
           gems.unknownLevelCount(),
-          "레벨을 확인할 수 없는 보석이 평균과 분포 계산에서 제외되었습니다.");
+          "레벨을 확인할 수 없는 보석이 평균과 분포 계산에서 제외되었어요.");
     }
     var cards = analysis.cards();
     if (cards == null) {
@@ -67,7 +67,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/cards/count",
           0,
-          "카드 목록에서 확인된 항목이 없습니다. 장착 상태를 확인해 주세요.");
+          "카드 목록에서 확인된 항목이 없어요. 장착 상태를 확인해 주세요.");
     } else if (cards.unknownAwakeningCount() > 0) {
       add(
           findings,
@@ -75,7 +75,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
           Category.DATA_GAP,
           "/data/analysis/cards/unknownAwakeningCount",
           cards.unknownAwakeningCount(),
-          "각성 수를 확인할 수 없는 카드가 각성 합계에서 제외되었습니다.");
+          "각성 수를 확인할 수 없는 카드가 각성 합계에서 제외되었어요.");
     }
     if (analysis.engravings() == null) {
       unavailable(findings, Code.ENGRAVINGS_UNAVAILABLE, "engravings", "각인");
@@ -91,7 +91,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
             Category.DATA_GAP,
             "/data/analysis/arkPassive/enabled",
             null,
-            "아크패시브 활성 여부를 확인할 수 없습니다.");
+            "아크패시브 활성 여부를 확인할 수 없어요.");
       } else if (!passive.enabled()) {
         add(
             findings,
@@ -99,7 +99,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
             Category.SETTING_CHECK,
             "/data/analysis/arkPassive/enabled",
             null,
-            "아크패시브가 비활성으로 조회되었습니다. 의도한 세팅인지 확인해 주세요.");
+            "아크패시브가 비활성으로 조회되었어요. 의도한 세팅인지 확인해 주세요.");
       }
       for (int index = 0; index < passive.points().size(); index++) {
         if (passive.points().get(index).value() == null) {
@@ -109,7 +109,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
               Category.DATA_GAP,
               "/data/analysis/arkPassive/points/" + index + "/value",
               null,
-              "아크패시브 포인트 값을 확인할 수 없습니다. 포인트 부족 여부는 판단하지 않습니다.");
+              "아크패시브 포인트 값을 확인할 수 없어요. 포인트 부족 여부는 판단하지 않아요.");
         }
       }
     }
@@ -127,7 +127,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
             Category.DATA_GAP,
             "/data/analysis/arkGrid/coreCount",
             0,
-            "아크그리드 코어 목록에서 확인된 항목이 없습니다.");
+            "아크그리드 코어 목록에서 확인된 항목이 없어요.");
       }
       if (grid.inactiveGemCount() > 0) {
         add(
@@ -136,7 +136,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
             Category.SETTING_CHECK,
             "/data/analysis/arkGrid/inactiveGemCount",
             grid.inactiveGemCount(),
-            "비활성으로 조회된 아크그리드 젬이 있습니다. 의도한 세팅인지 확인해 주세요.");
+            "비활성으로 조회된 아크그리드 젬이 있어요. 의도한 세팅인지 확인해 주세요.");
       }
       if (grid.unknownGemCount() > 0) {
         add(
@@ -145,7 +145,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
             Category.DATA_GAP,
             "/data/analysis/arkGrid/unknownGemCount",
             grid.unknownGemCount(),
-            "활성 여부를 확인할 수 없는 아크그리드 젬이 있습니다.");
+            "활성 여부를 확인할 수 없는 아크그리드 젬이 있어요.");
       }
     }
     return new CharacterDiagnostics("observed-v3", findings);
@@ -159,7 +159,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
         Category.DATA_GAP,
         "/data/coverage/" + path,
         null,
-        label + "이 제공되지 않아 항목 수와 장착 여부를 판단할 수 없습니다.");
+        label + "이 제공되지 않아 항목 수와 장착 여부를 판단할 수 없어요.");
   }
 
   private static void unavailable(List<Finding> findings, Code code, String section, String label) {
@@ -169,7 +169,7 @@ public record CharacterDiagnostics(String ruleVersion, List<Finding> findings) {
         Category.DATA_GAP,
         "/data/analysis/" + section,
         null,
-        label + " 정보가 제공되지 않아 상태를 판단할 수 없습니다.");
+        label + " 정보가 제공되지 않아 상태를 판단할 수 없어요.");
   }
 
   private static void add(

@@ -1135,7 +1135,9 @@ public class StatsQueryService {
   /** 랭킹의 '직업 각인을 모르는 수'. 세지 못하면(집계 시간 초과 등) 랭킹 전체를 503으로 만들지 않고 null(#618 코덱스 P2). */
   private Long unknownOrNull(StatsConditions conditions) {
     try {
-      return classEngravingCounts(conditions).unknown();
+      // 랭킹 스냅숏 안에서 불리므로 바깥 트랜잭션에서 빼 따로 읽는다 — 실패가 바깥을 rollback-only로 만들어 랭킹이 503이 되지 않게(코드 리뷰
+      // #1199 P2).
+      return snapshot.isolated(() -> classEngravingCounts(conditions).unknown());
     } catch (BusinessException exception) {
       if (exception.errorCode() != StatsErrorCode.STATS_UNAVAILABLE) throw exception;
       return null;
@@ -1383,9 +1385,21 @@ public class StatsQueryService {
     // 하므로 지울 시점을 알 수 없어, 캐시를 쓸 때마다 한 번 확인한다.
     if (hit.isPresent() && !(hit.get() instanceof ListsCharacters rows && stopListed(rows)))
       return hit.get();
-    var value = guard(loader);
-    cache.save(key, value);
-    return value;
+    // 저장할 열쇠의 목록 값과 집계를 한 스냅숏에서 읽는다(코드 리뷰 보안 #864 P3 후속): 위에서 읽은 값과 집계 사이에 목록이 바뀌면(빼고 다시
+    // 넣기 포함) 새 목록으로 센 값이 옛 목록 열쇠에 10분 남던 창을 닫는다.
+    var fresh =
+        guard(() -> snapshot.read(() -> new Revised<>(stats.exclusionRevision(), loader.get())));
+    cache.save(baseKey + ":x" + fresh.revision(), fresh.value());
+    return fresh.value();
+  }
+
+  private record Revised<T>(String revision, T value) {}
+
+  private StatsSnapshot snapshot = StatsSnapshot.DIRECT;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void snapshot(StatsSnapshot snapshot) {
+    this.snapshot = snapshot;
   }
 
   private boolean stopListed(ListsCharacters rows) {

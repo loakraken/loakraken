@@ -74,7 +74,8 @@ public class GemRankingController {
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "429",
-        description = "GEM_RANKING_BUSY: 순위 계산 자리가 모두 차 있음(기다리지 않음, Retry-After 초 뒤 다시)",
+        description =
+            "GEM_RANKING_BUSY: 순위 계산 자리가 모두 차 있거나 같은 주소의 다른 계산이 자리를 쥐고 있음(주소당 하나, 기다리지 않음, Retry-After 초 뒤 다시)",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse")))
   })
   public ApiResponse<GemRankingResponse> rank(@Valid @RequestBody GemRankingRequest request) {

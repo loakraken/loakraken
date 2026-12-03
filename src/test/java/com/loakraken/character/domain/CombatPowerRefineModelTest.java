@@ -312,7 +312,7 @@ class CombatPowerRefineModelTest {
     assertThat(same).isEqualByComparingTo("1");
     // 전율 상의(순번 2)의 상급 재련은 계산하지 않는다.
     // E21: 전율 장비에는 상급 재련이 없다(공식 가이드·툴팁, 검증 표본 official-jeonyul-refine-stats).
-    assertThat(model.cannotSetAdvanced(2, 10)).isEqualTo("전율 장비에는 상급 재련이 없습니다.");
+    assertThat(model.cannotSetAdvanced(2, 10)).isEqualTo("전율 장비에는 상급 재련이 없어요.");
   }
 
   @Test
@@ -642,6 +642,128 @@ class CombatPowerRefineModelTest {
     return new BigDecimal(combatPower)
         .multiply(model.ratio(levels))
         .setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /**
+   * 숫자 없이 쉼표·점만 있는 툴팁 값(#1172, #1171 코드 리뷰 P3)은 예외(500)가 아니라 읽지 못한 값이다: 재련 모델은 이유 문장으로 계산하지 않고, 연마
+   * 줄·팔찌 스탯은 그 줄을 읽지 않는다. 숫자가 있는 값은 그대로.
+   */
+  @Test
+  void 숫자_없이_쉼표나_점만_있는_값은_예외가_아니라_읽지_못한_값이다() {
+    var base = sampleLoadout();
+    var cases = new java.util.LinkedHashMap<String, List<CharacterLoadout.Equipment>>();
+    var guard = new ArrayList<>(base.equipment());
+    guard.set(
+        6,
+        item(
+            "완갑",
+            "+21 운명의 전율 완갑",
+            21,
+            List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +,", "기본 공격력 +3.00%")));
+    cases.put("완갑 기본 공격력 +,", guard);
+    var helmet = new ArrayList<>(base.equipment());
+    helmet.set(1, item("투구", "+20 운명의 전율 모자", 20, List.of("민첩 +,")));
+    cases.put("투구 민첩 +,", helmet);
+    var weapon = new ArrayList<>(base.equipment());
+    weapon.set(0, item("무기", "+25 운명의 전율 런처", 25, List.of("무기 공격력 +,")));
+    cases.put("무기 공격력 +,", weapon);
+    var polishFlat = new ArrayList<>(base.equipment());
+    polishFlat.set(9, accessory("귀걸이", 12973, List.of("+1.80%", "+,")));
+    cases.put("연마 무기 공격력 +,", polishFlat);
+    var polishPct = new ArrayList<>(base.equipment());
+    polishPct.set(8, accessory("귀걸이", 13660, List.of("+.%")));
+    cases.put("연마 무기 공격력 +.%", polishPct);
+    for (var entry : cases.entrySet()) {
+      var holder = new CombatPowerRefineModel.Model[1];
+      org.assertj.core.api.Assertions.assertThatCode(
+              () ->
+                  holder[0] =
+                      CombatPowerRefineModel.of(
+                          coefficients,
+                          withEquipment(base, entry.getValue()),
+                          stats("211867"),
+                          new BigDecimal("4.50")))
+          .as(entry.getKey())
+          .doesNotThrowAnyException();
+      assertThat(holder[0].unsupportedReason()).as(entry.getKey()).isNotNull();
+    }
+    // 공격력 툴팁의 기본 공격력이 ','뿐이거나 아바타 %가 '.'뿐이어도 예외가 아니다.
+    org.assertj.core.api.Assertions.assertThatCode(
+            () ->
+                assertThat(
+                        CombatPowerRefineModel.of(
+                                coefficients, base, stats(","), new BigDecimal("4.50"))
+                            .unsupportedReason())
+                    .contains("기본 공격력"))
+        .doesNotThrowAnyException();
+    var avatars = new ArrayList<>(base.avatars());
+    avatars.add(
+        new CharacterLoadout.Avatar("무기 아바타", "무기", null, "영웅", false, true, List.of("민첩 +.%")));
+    org.assertj.core.api.Assertions.assertThatCode(
+            () -> CombatPowerRefineModel.avatarStat(coefficients, avatars))
+        .doesNotThrowAnyException();
+    // 연마 줄 몫: '+,'·'+.%'는 읽지 못한 수치(null), 숫자가 있으면 그대로.
+    org.assertj.core.api.Assertions.assertThatCode(
+            () -> {
+              assertThat(CombatPowerPolishModel.line("공격력", "+,")).isNull();
+              assertThat(CombatPowerPolishModel.line("공격력", "+.%")).isNull();
+            })
+        .doesNotThrowAnyException();
+    assertThat(CombatPowerPolishModel.line("공격력", "+390")).isNotNull();
+    // int 범위를 넘는 숫자: 카르마 레벨은 읽지 못함(null), 아바타 '+1.2.3%'도 읽지 못한 칸.
+    org.assertj.core.api.Assertions.assertThatCode(
+            () -> assertThat(CombatPowerRefineModel.karmaLevel("6랭크 99999999999레벨")).isNull())
+        .doesNotThrowAnyException();
+    var odd = new ArrayList<>(base.avatars());
+    odd.removeIf(item -> "상의 아바타".equals(item.type()));
+    odd.add(
+        new CharacterLoadout.Avatar(
+            "상의 아바타", "상의", null, "전설", false, true, List.of("민첩 +1.2.3%")));
+    org.assertj.core.api.Assertions.assertThatCode(
+            () ->
+                assertThat(
+                        CombatPowerRefineModel.avatarParts(coefficients, odd).part("상의 아바타").pct())
+                    .isNull())
+        .doesNotThrowAnyException();
+    // 딜러 전투력 팔찌 스탯 줄 '치명 +,'는 읽지 않는다(스탯 배수 1).
+    var bangle =
+        new JsonMapper()
+            .readTree("{\"armory\":{\"accessory\":{\"bangle\":{\"option\":[\"치명 +,\"]}}}}");
+    org.assertj.core.api.Assertions.assertThatCode(
+            () -> assertThat(DealerCombatPower.stats(bangle)).isEqualTo(1.0))
+        .doesNotThrowAnyException();
+  }
+
+  /**
+   * 팔 보호구 기본 공격력 +N 읽기의 시험 공백(#1171 코드 리뷰 P3): 맞는 줄과 숫자 없는 줄이 섞이면 계산하지 않고, 천 단위 쉼표 값(+5,980)은
+   * 5980으로 읽는다. 이유 코드는 CHARACTER_DATA_UNREADABLE(캐릭터 정보를 읽지 못함).
+   */
+  @Test
+  void 팔_보호구_기본_공격력은_섞인_줄을_막고_쉼표_값을_읽는다() {
+    var base = sampleLoadout();
+    var mixed = new ArrayList<>(base.equipment());
+    mixed.set(
+        6,
+        item(
+            "완갑",
+            "+21 운명의 전율 완갑",
+            21,
+            List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +5980", "기본 공격력 +", "기본 공격력 +3.00%")));
+    var flat = CombatPowerRefineModel.armGuardFlat(withEquipment(base, mixed));
+    assertThat(flat.reason()).contains("팔 보호구");
+    assertThat(CombatPowerReasons.classify(flat.reason()).code())
+        .isEqualTo("CHARACTER_DATA_UNREADABLE");
+    var comma = new ArrayList<>(base.equipment());
+    comma.set(
+        6,
+        item(
+            "완갑",
+            "+21 운명의 전율 완갑",
+            21,
+            List.of("민첩 +60216", "무기 공격력 +20832", "기본 공격력 +5,980", "기본 공격력 +3.00%")));
+    var read = CombatPowerRefineModel.armGuardFlat(withEquipment(base, comma));
+    assertThat(read.reason()).isNull();
+    assertThat(read.value()).isEqualByComparingTo("5980");
   }
 
   private static List<CharacterProfile.Stat> stats(String baseAttack) {

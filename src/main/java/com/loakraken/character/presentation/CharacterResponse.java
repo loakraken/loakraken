@@ -209,7 +209,7 @@ public record CharacterResponse(
       @Schema(
               description =
                   "UNSUPPORTED 이유 코드(화면은 이 코드로 그림). 그 밖에는 null. 지금 값: INPUT_PENDING(점수 입력이 없는 이전 조회"
-                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때만). 열린"
+                      + " 결과 — 다시 조회하면 계산)·ROLE_UNKNOWN(딜러·서포터 판정 못 함)·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보 — 무기·아크 패시브·팔 보호구 칸 등 — 를 읽지 못함, reason에 읽지 못한 부분)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·CALC_FAILED(켜진 상태에서 계산 중 예상 못 한 오류)·GAME_UPDATE_UNSUPPORTED(게임 업데이트로 바뀐 장비 정보, 2부 대비 막기·끄기 스위치가 켜졌을 때만). 열린"
                       + " 값이라 단계마다 늘 수 있음 — 모르는 코드는 '-'로 그림",
               example = "INPUT_PENDING")
           @NullableResponse
@@ -241,7 +241,7 @@ public record CharacterResponse(
       return new KrakenScoreResponse(
           value.status().name(),
           value.reason() == null ? null : value.reason().name(),
-          value.reason() == null ? null : value.reason().text(),
+          value.reasonSentence(),
           value.role() == null ? null : value.role().name(),
           value.score(),
           tier == null
@@ -369,7 +369,14 @@ public record CharacterResponse(
       String serverName,
       String className,
       @NullableResponse Integer characterLevel,
-      BigDecimal itemLevel) {
+      BigDecimal itemLevel,
+      @Schema(
+              description =
+                  "관측한 역할: DEALER·SUPPORT(전투력 계산·크라켄 점수와 같은 판정을 그 캐릭터를 관측할 때 저장한 값). 관측한 적 없거나 판정하지 못했으면 null. 원정대 조회와 캐릭터 검색 응답의 siblings 모두 응답 때 붙인다(공식 호출 없음, 캐시하지 않아 새 관측이 다음 조회에 보임)",
+              allowableValues = {"DEALER", "SUPPORT"},
+              example = "DEALER")
+          @NullableResponse
+          String position) {
     static List<SiblingResponse> from(List<CharacterSibling> siblings) {
       return siblings.stream()
           .map(
@@ -379,7 +386,8 @@ public record CharacterResponse(
                       sibling.serverName(),
                       sibling.className(),
                       sibling.characterLevel(),
-                      sibling.itemLevel()))
+                      sibling.itemLevel(),
+                      sibling.position()))
           .toList();
     }
   }
@@ -470,7 +478,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.BraceletRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).", null);
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).", null);
       return new BraceletRealResponse(
           real.status().name(),
           real.reasonCode(),
@@ -575,7 +583,7 @@ public record CharacterResponse(
           value != null
               ? value
               : com.loakraken.character.application.ArkGridRealEfficiency.unsupported(
-                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).");
+                  "INPUT_PENDING", "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).");
       return new ArkGridRealResponse(
           real.status().name(),
           real.reasonCode(),

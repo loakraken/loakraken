@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
  * <p>지표(운영에서 물을 것: 사용자 가격 요청이 얼마나 자주 거절되나, 캐시가 듣나, 풀이가 얼마나 걸리나): {@code
  * loakraken.refining.special_stone.user_price.rejected}, {@code
  * ...user_price.cache{result=hit|miss}}, {@code ...user_price.cache.size}, {@code
- * ...user_price.solve}(p50·p95·p99), {@code ...user_price.solving}. 라벨 값은 고정.
+ * ...user_price.solve}(히스토그램 버킷, 서버에서 p50·p95·p99), {@code ...user_price.solving}. 라벨 값은 고정.
  */
 @Component
 public class UserPriceSolvePool {
@@ -61,7 +61,8 @@ public class UserPriceSolvePool {
     solveTime =
         Timer.builder(name + ".solve")
             .description("사용자 가격 특재 가치의 캐시에 없는 단계 풀이 하나에 걸린 시간")
-            .publishPercentiles(0.5, 0.95, 0.99)
+            // 히스토그램 버킷(서버에서 기간 p95·p99를 정확히, PM 총괄 12-01).
+            .publishPercentileHistogram()
             .register(registry);
     Gauge.builder(name + ".cache.size", this, UserPriceSolvePool::size)
         .description("사용자 가격 특재 가치 풀이 캐시에 든 결과 수")

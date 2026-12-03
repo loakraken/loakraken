@@ -82,9 +82,10 @@ final class LostArkArkGridTooltip {
       } else if (part.title().equals("젬 효과")) {
         var willpower = REQUIRED_WILLPOWER.matcher(part.body());
         if (willpower.find()) {
-          required = Integer.parseInt(willpower.group(1));
-          if (willpower.group(2) != null) base = Integer.parseInt(willpower.group(2));
-          if (willpower.group(3) != null) efficiency = Integer.parseInt(willpower.group(3));
+          // int를 넘으면 읽지 못한 값(null → 젬을 읽지 못한 것으로 계산하지 않음, #1179).
+          required = safeInt(willpower.group(1));
+          if (willpower.group(2) != null) base = safeInt(willpower.group(2));
+          if (willpower.group(3) != null) efficiency = safeInt(willpower.group(3));
         }
         corePoint = firstInt(CORE_POINT, part.body());
         options.addAll(gemOptions(part.body()));
@@ -115,7 +116,9 @@ final class LostArkArkGridTooltip {
     while (matcher.find()) {
       if (previousThreshold >= 0)
         result.add(option(previousThreshold, body.substring(previousEnd, matcher.start())));
-      previousThreshold = Integer.parseInt(matcher.group(1));
+      // 구간이 int를 넘으면 그 옵션은 읽지 못한 것(표시용, 전투력 계산은 쓰지 않음, #1179).
+      var threshold = safeInt(matcher.group(1));
+      previousThreshold = threshold == null ? -1 : threshold;
       previousEnd = matcher.end();
     }
     if (previousThreshold >= 0) result.add(option(previousThreshold, body.substring(previousEnd)));
@@ -142,7 +145,7 @@ final class LostArkArkGridTooltip {
       result.add(
           new CharacterLoadout.GemOption(
               header.group(1),
-              readable ? Integer.valueOf(header.group(2)) : null,
+              readable ? safeInt(header.group(2)) : null,
               effect,
               firstDecimal(effect)));
     }
@@ -181,7 +184,17 @@ final class LostArkArkGridTooltip {
   private static Integer firstInt(Pattern pattern, String text) {
     if (text == null) return null;
     var matcher = pattern.matcher(text);
-    return matcher.find() ? Integer.parseInt(matcher.group(1)) : null;
+    return matcher.find() ? safeInt(matcher.group(1)) : null;
+  }
+
+  /** 공식 글의 정수. int를 넘으면 읽지 못한 값(null, 500이 아님, #1179). */
+  private static Integer safeInt(String digits) {
+    if (digits == null) return null;
+    try {
+      return Integer.valueOf(digits);
+    } catch (NumberFormatException exception) {
+      return null;
+    }
   }
 
   private static BigDecimal firstDecimal(String text) {

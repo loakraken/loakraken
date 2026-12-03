@@ -113,6 +113,11 @@ public class SpecUpService {
     return environment.getProperty("spec-up.arm-guard.enabled", Boolean.class, true);
   }
 
+  /** 보석 계수표(목록 후보의 기본 공격력 %와 같은 표, 추천 순서 단계 상세가 쓴다). */
+  CombatPowerGemModel.Coefficients gemCoefficients() {
+    return gemCoefficients;
+  }
+
   /**
    * 상급 재련 기대 비용(#1081, spec-up.advanced-refine-cost.enabled, 기본 끔, 요청마다 읽음). 꺼져 있으면 상급 재련 줄·단계의 비용은
    * #1081 전과 같이 REFINE_COST_UNCONFIRMED이고 기대 비용 계산(풀이)을 하지 않는다. 계산 검증 판정과 요청 시간 측정 뒤 켠다(코덱스 #1081
@@ -200,7 +205,24 @@ public class SpecUpService {
     return kraken.chainedScore(context, loadout, slots, edits);
   }
 
-  /** 작열(쿨) 보석 칸의 추천 순서 칸 이름(GEM_LEVEL:slot). 목록 KRAKEN 기본과 같이 KRAKEN 순서에서 뺀다(PM 총괄 11-15 (d) C). */
+  /** chainedKrakenScore와 같고, 빈 보석 칸 채우기에 점수가 가정한 스킬도 준다. */
+  SpecUpKrakenScore.Scored chainedKrakenScored(
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, SpecUpKrakenScore.Edit> edits,
+      Map<String, List<SpecUpKrakenScore.Fill>> fillMemo) {
+    return kraken.chainedScored(context, loadout, slots, edits, fillMemo);
+  }
+
+  /**
+   * 추천 순서 KRAKEN에서 빼는 보석 칸: 작열(쿨) 칸(목록 KRAKEN 기본과 같이, PM 총괄 11-15 (d) C). 빈 칸은 점수가 넣을 스킬을 골라 셈하므로
+   * 빼지 않는다(계산 검증 범위 기록 12-01, 점수를 낼 수 없으면 그 단계만 빠짐).
+   */
+  static java.util.Set<String> krakenExcludedGemSlots(CharacterLoadout loadout) {
+    return cooldownGemSlots(loadout);
+  }
+
   static java.util.Set<String> cooldownGemSlots(CharacterLoadout loadout) {
     var result = new java.util.HashSet<String>();
     if (loadout.gems() == null) return result;
@@ -754,6 +776,7 @@ public class SpecUpService {
     if (allRefineStages)
       return seated(
           deadline,
+          GUIDE_VIEW_ROW,
           () ->
               build(
                   snapshot,
@@ -783,6 +806,7 @@ public class SpecUpService {
               var built =
                   seated(
                       deadline,
+                      GUIDE_VIEW_LIST,
                       () ->
                           build(
                               snapshot,
@@ -948,6 +972,11 @@ public class SpecUpService {
   static final java.time.Duration GUIDE_CACHE_TTL = java.time.Duration.ofSeconds(60);
 
   static final int GUIDE_CACHE_MAX = 256;
+
+  /** loakraken.spec_up.guide_build의 view 태그(고정 값 둘): 목록 만들기와 줄 상세(allRefineStages) 만들기. */
+  static final String GUIDE_VIEW_LIST = "list";
+
+  static final String GUIDE_VIEW_ROW = "row";
 
   /** 새로 만드는 목록·줄 상세 동시 수(인스턴스) 기본: 처리기 수의 절반, 최소 1(운영 2개 → 1, 나머지 하나는 다른 요청 몫). */
   static int defaultGuideConcurrency() {
@@ -1118,9 +1147,10 @@ public class SpecUpService {
   /**
    * 계산 자리 안에서 만든다. 주소마다 하나, 인스턴스는 spec-up.list.max-concurrent개. 둘을 합쳐 최대 0.8초 기다리고(공유 주소), 그래도 없으면
    * 429 SPEC_UP_LIST_BUSY(Retry-After 1초) — 같은 주소면 client_busy, 인스턴스가 차면 busy. 주소 키가 없으면(내부 호출·같은
-   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간 loakraken.spec_up.guide_build.
+   * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간
+   * loakraken.spec_up.guide_build{view}. view는 고정 값 둘(list·row)뿐 — 캐릭터·경로는 태그에 넣지 않는다.
    */
-  private Guide seated(long deadline, java.util.function.Supplier<Guide> build) {
+  private Guide seated(long deadline, String view, java.util.function.Supplier<Guide> build) {
     var holder = com.loakraken.common.lostark.ClientLimiter.currentClient();
     var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
     if (seat != null)
@@ -1148,9 +1178,11 @@ public class SpecUpService {
     try {
       return build.get();
     } finally {
-      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포).
+      // p95·p99를 보고 SPEC_UP_LIST_MAX_CONCURRENT를 조절한다(평균이 아니라 분포). 목록(list)과 줄 상세(row)를 따로 본다(보안
+      // v0.3.17 리드: 줄 상세는 캐시가 없고 두 번 만들 수 있음, PM 총괄 11-30).
       io.micrometer.core.instrument.Timer.builder("loakraken.spec_up.guide_build")
           .description("스펙업 목록·줄 상세를 새로 만든 시간(캐시 밖, 자리 안)")
+          .tag("view", view)
           .publishPercentileHistogram()
           .register(meters)
           .record(java.time.Duration.ofNanos(System.nanoTime() - started));
@@ -1697,7 +1729,10 @@ public class SpecUpService {
       List<Planned> planned) {
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !WEAPON_ARMOR.contains(item.type()) || item.detail() == null) continue;
+      if (item == null
+          || item.type() == null
+          || !WEAPON_ARMOR.contains(item.type())
+          || item.detail() == null) continue;
       var refine = item.detail().refineLevel();
       if (refine != null && refine >= 10 && refine < 25)
         // 다음 단계부터 재련 계획 최대 단계까지 줄마다 따로(누적 Δ·누적 비용, #585). 계획이 다루지 않는 장비는 +1 줄 하나.

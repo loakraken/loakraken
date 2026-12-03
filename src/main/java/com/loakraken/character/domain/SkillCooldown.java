@@ -12,11 +12,11 @@ import java.util.regex.Pattern;
  */
 public record SkillCooldown(
     BigDecimal cooldownSec, BigDecimal gemCooldownReductionPct, BigDecimal cooldownWithGemsSec) {
-  public static final String BASIS = "공식 재사용 대기시간과 장착 보석의 재사용 대기시간 감소만 반영했습니다.";
+  public static final String BASIS = "공식 재사용 대기시간과 장착 보석의 재사용 대기시간 감소만 반영했어요.";
 
   private static final Pattern OFFICIAL =
-      Pattern.compile("^재사용 대기시간\\s*(?:(\\d+)분)?\\s*(?:(\\d+(?:\\.\\d+)?)초)?$");
-  private static final Pattern GEM = Pattern.compile("재사용 대기시간\\s*([0-9.]+)%\\s*감소$");
+      Pattern.compile("^재사용 대기시간\\s*(?:(\\d{1,6})분)?\\s*(?:(\\d+(?:\\.\\d+)?)초)?$");
+  private static final Pattern GEM = Pattern.compile("재사용 대기시간\\s*([0-9]+(?:\\.[0-9]+)?)%\\s*감소$");
 
   /** 제목 줄에 재사용 대기시간이 없으면(이전 캐시 등) null이다. */
   public static SkillCooldown of(CharacterLoadout.Skill skill) {

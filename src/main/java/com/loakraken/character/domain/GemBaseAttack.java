@@ -22,7 +22,8 @@ public final class GemBaseAttack {
           9, new BigDecimal("1.00"),
           10, new BigDecimal("1.20"));
   // 공백 수가 달라도 읽는다(공식 문구의 공백·줄바꿈이 바뀌어도 표 값으로 떨어지지 않게, #555).
-  private static final Pattern OPTION = Pattern.compile("기본\\s*공격력\\s*([\\d.]+)\\s*%\\s*증가");
+  private static final Pattern OPTION =
+      Pattern.compile("기본\\s*공격력\\s*(\\d+(?:\\.\\d+)?)\\s*%\\s*증가");
   private static final Pattern TIER4_KIND = Pattern.compile("(겁화|작열|광휘)의 보석");
 
   /** source는 TOOLTIP(공식 문구) 또는 LEVEL_TABLE(레벨 표). */

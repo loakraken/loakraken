@@ -182,6 +182,121 @@ class CritEffectTableTest {
   }
 
   /**
+   * 각성기·초각성기 줄(G1, 늘 Lv.1)은 스킬별 줄에는 나오지만 주력 스킬 치명타 적중률(가장 흔한 스킬별 값)을 고를 때는 예전처럼 빼, 목표 기준이 바뀌지 않는다.
+   */
+  @Test
+  void 각성기_줄은_주력_스킬_치명타_적중률을_바꾸지_않는다() {
+    var leveled =
+        new CharacterLoadout.Skill(
+            "올린 스킬",
+            null,
+            12,
+            null,
+            null,
+            null,
+            List.of(new CharacterLoadout.Tripod(1, 1, "강화", null, "치명타 적중률이 40.0% 증가한다.")),
+            null,
+            List.of(),
+            CharacterLoadout.AttackType.NONE);
+    var awakenings = new java.util.ArrayList<CharacterLoadout.Skill>();
+    for (int i = 0; i < 3; i++)
+      awakenings.add(
+          new CharacterLoadout.Skill(
+              "각성 " + i,
+              null,
+              1,
+              null,
+              null,
+              null,
+              List.of(),
+              null,
+              List.of(),
+              CharacterLoadout.AttackType.NONE,
+              null,
+              List.of(),
+              List.of(),
+              List.of(),
+              i == 0 ? 1 : 100 + i - 1));
+    var only = calculate("인파이터", List.of(), List.of(leveled), null, Assumptions.NONE);
+    var all = new java.util.ArrayList<CharacterLoadout.Skill>(awakenings);
+    all.add(leveled);
+    var with = calculate("인파이터", List.of(), all, null, Assumptions.NONE);
+    assertThat(with.skills()).hasSize(4);
+    assertThat(with.crit().mainSkillRate()).isEqualByComparingTo(only.crit().mainSkillRate());
+    assertThat(with.crit().mainSkillCount()).isEqualTo(1);
+  }
+
+  /**
+   * 충격파 17P "'운명: 연파' : 연환파신권의 치명타 적중률이 100.0% 증가"는 기본이 아니라 연환파신권 줄에만 더하고 운명 효과를 조건으로 붙인다(PM 총괄
+   * 11-30 G4: 풍신권을 쓰면 얻는 스킬 운용 상태). 다른 스킬과 17P 미달 코어는 그대로.
+   */
+  @Test
+  void 충격파_17P_연파는_연환파신권_줄에만_조건과_함께_더한다() {
+    var option17 =
+        new CharacterLoadout.CoreOption(
+            17,
+            "'운명: 충격파' 효과 보유 중 풍신권을 사용하면 '운명: 연파' 효과를 획득한다. '운명: 연파' : 연환파신권의 치명타 적중률이 100.0% 증가하고, 적에게 주는 피해가 50.0% 증가한다.");
+    var skills =
+        List.of(
+            new CharacterLoadout.Skill(
+                "연환파신권",
+                null,
+                12,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                List.of(),
+                CharacterLoadout.AttackType.NONE),
+            new CharacterLoadout.Skill(
+                "풍신권",
+                null,
+                12,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                List.of(),
+                CharacterLoadout.AttackType.NONE));
+    var reached =
+        calculate(
+            "인파이터",
+            List.of(),
+            skills,
+            new CharacterLoadout.ArkGrid(
+                List.of(core("질서의 해 코어 : 충격파", 17, List.of(option17))), List.of()),
+            Assumptions.NONE);
+    var chain =
+        reached.skills().stream().filter(s -> s.name().equals("연환파신권")).findFirst().orElseThrow();
+    var wind =
+        reached.skills().stream().filter(s -> s.name().equals("풍신권")).findFirst().orElseThrow();
+    assertThat(chain.node()).isEqualByComparingTo("100");
+    assertThat(chain.total().subtract(wind.total())).isEqualByComparingTo("100");
+    assertThat(chain.nodes())
+        .singleElement()
+        .satisfies(
+            node -> {
+              assertThat(node.name()).isEqualTo("질서의 해 코어 : 충격파 17P");
+              assertThat(node.condition()).isEqualTo("'운명: 연파' 효과 중");
+            });
+    assertThat(wind.node()).isZero();
+    // 기본(전체) 치명타 적중률에는 넣지 않는다.
+    assertThat(values(reached, Axis.CRIT, Category.ARK_GRID)).isEmpty();
+
+    var below =
+        calculate(
+            "인파이터",
+            List.of(),
+            skills,
+            new CharacterLoadout.ArkGrid(
+                List.of(core("질서의 해 코어 : 충격파", 16, List.of(option17))), List.of()),
+            Assumptions.NONE);
+    assertThat(below.skills()).allSatisfy(skill -> assertThat(skill.node()).isZero());
+  }
+
+  /**
    * M40 R6(계산 검증 11-22, 소울이터 11-15 표본 원본): 달성한 직업 코어 '망자의 발걸음' 20P의 "'운명: 데스 스텝' : 이동 속도가 5.0%
    * 증가한다."를 다른 '운명' 공이속 상태처럼 기본 켬 가정 토글로 센다(이동 속도만).
    */

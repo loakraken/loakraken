@@ -40,10 +40,9 @@ public class RefiningPlanService {
 
   /**
    * 지표(운영에서 물을 것: OPTIMAL이 얼마나 자주 자리가 없어 거절되나, 캐시에 없는 단계 풀이가 얼마나 걸리나, 자리가 얼마나 찼나). 거절은 {@code
-   * loakraken.refining.optimal.rejected}, 풀이 시간은 {@code
-   * loakraken.refining.optimal.solve}(p50·p95·p99), 지금 풀이 수는 {@code
-   * loakraken.refining.optimal.solving}(최대는 {@code ...solving.max}). 라벨 없음. 거절마다 로그는 남기지 않는다(몰릴 때
-   * 로그가 넘치지 않게, 수는 지표로).
+   * loakraken.refining.optimal.rejected}, 풀이 시간은 {@code loakraken.refining.optimal.solve}(히스토그램 버킷,
+   * 서버에서 p50·p95·p99), 지금 풀이 수는 {@code loakraken.refining.optimal.solving}(최대는 {@code
+   * ...solving.max}). 라벨 없음. 거절마다 로그는 남기지 않는다(몰릴 때 로그가 넘치지 않게, 수는 지표로).
    */
   private final Counter rejected;
 
@@ -93,7 +92,8 @@ public class RefiningPlanService {
     this.solveTime =
         Timer.builder("loakraken.refining.optimal.solve")
             .description("캐시에 없는 OPTIMAL 단계 풀이 하나에 걸린 시간")
-            .publishPercentiles(0.5, 0.95, 0.99)
+            // 히스토그램 버킷(서버에서 기간 p95·p99를 정확히, PM 총괄 12-01).
+            .publishPercentileHistogram()
             .register(registry);
     Gauge.builder("loakraken.refining.optimal.solving", this, RefiningPlanService::solving)
         .description("지금 진행 중인 OPTIMAL 단계 풀이 수")

@@ -407,7 +407,14 @@ public class SpecUpController {
                   "추천 순서 sort=KRAKEN만: 10만 골드당 Δ크라켄 점수(소수 둘째 자리) = Δ점수 × 100,000 ÷ 이 단계에 더 드는 비용. 더 드는 비용이 0 이하이거나 KRAKEN이 아니면 null")
           @NullableResponse
           @OptionalResponse
-          BigDecimal krakenScorePer100kGold) {
+          BigDecimal krakenScorePer100kGold,
+      @Schema(
+              description =
+                  "추천 순서 sort=KRAKEN만: 빈 보석 칸을 채우거나 채운 칸을 올리는 단계면 점수가 그 보석을 어느 스킬에 넣는다고 보고 셈했는지(화면 문장). 그 밖에는 null",
+              example = "크라켄 점수는 이 보석을 포격 스킬에 넣는다고 보고 셈해요.")
+          @NullableResponse
+          @OptionalResponse
+          String krakenScoreNote) {
     static SpecUpGoalStepResponse from(SpecUpGoalService.Step step) {
       return new SpecUpGoalStepResponse(
           step.order(),
@@ -430,7 +437,8 @@ public class SpecUpController {
               .stream().map(ChangeResponse::from).toList(),
           step.deltaKrakenScore(),
           step.krakenScoreAfter(),
-          step.krakenScorePer100kGold());
+          step.krakenScorePer100kGold(),
+          step.krakenScoreNote());
     }
   }
 
@@ -459,7 +467,7 @@ public class SpecUpController {
       @Schema(description = "멈춘 이유(화면 문구)") @NullableResponse String stopReason,
       @Schema(description = "전체 합계(골드) = 마지막 단계의 cumulativeCost. 모르면 null") @NullableResponse
           Long totalCost,
-      @Schema(example = "spec-up-path-v7") String ruleVersion,
+      @Schema(example = "spec-up-path-v8") String ruleVersion,
       @Schema(description = "전투력을 낸 시뮬레이터 규칙") String simulatorRuleVersion,
       @Schema(description = "캐릭터 캐시 수집 시각") @NullableResponse Instant fetchedAt,
       @Schema(description = "비용에 쓴 시세 칸 가운데 가장 오래된 관측 시각") @NullableResponse Instant pricesAt,
@@ -614,7 +622,7 @@ public class SpecUpController {
           boolean cooldownGemsIncluded,
       @Schema(
               description =
-                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·SCORE_UNAVAILABLE·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
+                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보를 읽지 못함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String krakenSortUnavailableReason,

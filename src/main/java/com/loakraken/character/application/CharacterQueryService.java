@@ -93,7 +93,19 @@ public class CharacterQueryService {
       var profile = result.details().profile();
       lookups.requireVisible(profile.characterName(), profile.serverName());
       success = true;
-      return result;
+      // 검색 응답의 원정대에도 관측 역할을 붙인다(웹 원정대 탭이 검색 응답의 원정대를 먼저 쓴다, 프론트 11-30). 캐시한 결과는 그대로 두고 응답용
+      // 복사본에만.
+      var siblings = result.details().siblings();
+      if (siblings == null || siblings.isEmpty() || cards == null) return result;
+      var details = result.details();
+      return new CharacterResult(
+          new com.loakraken.character.domain.CharacterDetails(
+              details.profile(), details.loadout(), withPositions(siblings), details.coverage()),
+          result.fetchedAt(),
+          result.refreshAvailableAt(),
+          result.krakenScoreInput(),
+          result.arkGridReal(),
+          result.shapeVerdict());
     } finally {
       metrics.search(success);
     }
@@ -101,16 +113,28 @@ public class CharacterQueryService {
 
   public CharacterSiblingsResult siblings(SearchCharacterCommand command) {
     var result = loadSiblings(command.characterName());
-    if (lookups.mode() == StopListLookups.Mode.ALLOW) return result;
-    // HIDE: 찾은 캐릭터가 목록에 있으면 없는 캐릭터와 같고, 목록 캐릭터는 원정대에서 뺀다.
-    for (var sibling : result.siblings())
-      if (command.characterName().equalsIgnoreCase(sibling.characterName()))
-        lookups.requireVisible(sibling.characterName(), sibling.serverName());
+    var visible = result.siblings();
+    if (lookups.mode() != StopListLookups.Mode.ALLOW) {
+      // HIDE: 찾은 캐릭터가 목록에 있으면 없는 캐릭터와 같고, 목록 캐릭터는 원정대에서 뺀다.
+      for (var sibling : result.siblings())
+        if (command.characterName().equalsIgnoreCase(sibling.characterName()))
+          lookups.requireVisible(sibling.characterName(), sibling.serverName());
+      visible = lookups.visible(result.siblings());
+    }
+    // 관측한 역할(딜러·서포터)은 캐시하지 않고 응답 때 붙인다(공식 호출 없음, L80·웹 원정대 역할 막대).
     return new CharacterSiblingsResult(
         result.characterName(),
-        lookups.visible(result.siblings()),
+        withPositions(visible),
         result.fetchedAt(),
         result.refreshAvailableAt());
+  }
+
+  private java.util.List<com.loakraken.character.domain.CharacterSibling> withPositions(
+      java.util.List<com.loakraken.character.domain.CharacterSibling> siblings) {
+    if (cards == null || siblings == null) return siblings;
+    // 역할을 붙이는 것은 줄을 바꾸지 않는다 — 결과가 비거나 수가 다르면(예상 못 한 구현) 역할 없이 원래 목록.
+    var enriched = cards.withPositions(siblings);
+    return enriched == null || enriched.size() != siblings.size() ? siblings : enriched;
   }
 
   private CharacterSiblingsResult loadSiblings(String name) {
@@ -222,7 +246,7 @@ public class CharacterQueryService {
     try {
       return arkGridReal.compute(fetched.details(), fetched.krakenScoreInput());
     } catch (RuntimeException exception) {
-      return ArkGridRealEfficiency.unsupported(ArkGridRealService.UNAVAILABLE, "실 효율을 계산하지 못했습니다.");
+      return ArkGridRealEfficiency.unsupported(ArkGridRealService.UNAVAILABLE, "실 효율을 계산하지 못했어요.");
     }
   }
 

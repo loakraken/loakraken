@@ -33,7 +33,7 @@ final class SpecUpScoreCandidates {
   /** 두 옵션이 모두 상일 때 셋째 줄에 넣어 보는 고정값 옵션. */
   static final List<String> FLAT_OPTIONS = List.of("무기 공격력", "공격력");
 
-  private static final Pattern LINE = Pattern.compile("(.+?) \\+([\\d.,]+)(%?)");
+  private static final Pattern LINE = Pattern.compile("(.+?) \\+(\\d[\\d.,]*)(%?)");
   private static final String[] GRADE_LABELS = {"하", "중", "상"};
   private static final String GRADE_CODES = "LMH";
 
@@ -218,7 +218,7 @@ final class SpecUpScoreCandidates {
     int ring = 0;
     for (int index = 0; index < loadout.equipment().size(); index++) {
       var item = loadout.equipment().get(index);
-      if (item == null || !MAIN_OPTIONS.containsKey(item.type())) continue;
+      if (item == null || item.type() == null || !MAIN_OPTIONS.containsKey(item.type())) continue;
       var slot =
           switch (item.type()) {
             case "목걸이" -> "necklace";

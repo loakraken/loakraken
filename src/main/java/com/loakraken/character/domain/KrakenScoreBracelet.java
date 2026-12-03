@@ -263,7 +263,7 @@ public final class KrakenScoreBracelet {
   }
 
   private static final Pattern OPTION_STAT =
-      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+([\\d,]+(?:\\.\\d+)?)");
+      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+(\\d[\\d,]*(?:\\.\\d+)?)");
 
   /** 35724 r: 팔찌 특성 [치명, 특화, 신속]. */
   private static double[] optionStats(JsonNode bangle) {
@@ -790,7 +790,7 @@ public final class KrakenScoreBracelet {
   // ---------------------------------------------------------------- 공통
 
   private static final Pattern STAT_ANY = Pattern.compile("(?:힘|민첩|지능)\\s*\\+[\\d,]+");
-  private static final Pattern PLUS_NUMBER = Pattern.compile("\\+([\\d,]+)");
+  private static final Pattern PLUS_NUMBER = Pattern.compile("\\+(\\d[\\d,]*)");
 
   private static JsonNode bangle(JsonNode e) {
     var b = e.path("armory").path("accessory").path("bangle");

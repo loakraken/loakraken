@@ -619,6 +619,60 @@ class SpecUpIntegrationTest {
       assertThat(candidate.path("id").asText()).doesNotStartWith("GEM_LEVEL:1:");
   }
 
+  /**
+   * 추천 순서도 빈 보석 칸을 채운다(계산 검증 12-01 P1, PM 총괄): 전에는 경로 상태에 빈 칸이 없어 보석 단계 없이 다른 단계만 고르거나 '모두 골랐어요'로
+   * 멈췄다. 칸마다 6레벨부터 넣는 단계가 있고(목록 '보석 장착'과 같은 비용 GEM_BUY), 넣은 보석은 거래할 수 있어 이어 올리는 단계 비용은 차이다.
+   */
+  @Test
+  void 추천_순서는_빈_보석_칸을_6레벨부터_채우고_이어_올리는_비용은_차이다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells(true));
+    search("스펙빈칸순서");
+    var data =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙빈칸순서")).body())
+            .path("data");
+    assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-path-v8");
+    var steps = data.path("steps");
+    var first = steps.get(0);
+    assertThat(first.path("candidateId").asText()).matches("GEM_LEVEL:\\d+:6");
+    assertThat(first.path("from").asText()).isEqualTo("빈 칸");
+    assertThat(first.path("to").asText()).isEqualTo("6레벨 겁화");
+    assertThat(first.at("/cost/code").asText()).isEqualTo("GEM_BUY");
+    assertThat(first.at("/cost/amount").asLong()).isEqualTo(60_000);
+    assertThat(first.path("extraCost").asLong()).isEqualTo(60_000);
+    // 목록 0번 칸 6레벨과 같은 Δ(빈 칸 하나를 채움).
+    assertThat(first.path("deltaCombatPower").decimalValue()).isEqualByComparingTo("148.16");
+    var filled = new java.util.TreeSet<String>();
+    JsonNode upgrade = null;
+    for (var step : steps) {
+      var id = step.path("candidateId").asText();
+      if (id.endsWith(":6") && "빈 칸".equals(step.path("from").asText())) filled.add(id);
+      if (upgrade == null && id.endsWith(":7") && "6레벨".equals(step.path("from").asText()))
+        upgrade = step;
+    }
+    // 칸마다 채우는 단계가 따로 있다(같은 단계가 한 칸만 되풀이하지 않음).
+    assertThat(filled.size()).isGreaterThan(1);
+    assertThat(upgrade).as(steps.toString()).isNotNull();
+    // 빈 칸에 산 6레벨을 7레벨로: 칸 누적 비용 70,000, 단계 비용은 차이 70,000 − 60,000(전부 70,000이 아님).
+    assertThat(upgrade.at("/cost/amount").asLong()).isEqualTo(70_000);
+    assertThat(upgrade.path("extraCost").asLong()).isEqualTo(10_000);
+    assertThat(data.path("stopReasonCode").asText()).isNotEqualTo("NO_CANDIDATE");
+
+    // 목표 경로도 같은 단계 종류(빈 칸을 채워 목표에 닿음).
+    var goal =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/goal?characterName="
+                        + encode("스펙빈칸순서")
+                        + "&targetCombatPower=3100")
+                    .body())
+            .path("data");
+    assertThat(goal.path("ruleVersion").asText()).isEqualTo("spec-up-goal-v6");
+    assertThat(goal.at("/steps/0/candidateId").asText()).matches("GEM_LEVEL:\\d+:6");
+    assertThat(goal.path("reached").asBoolean()).isTrue();
+  }
+
   @Test
   void 기본_공격력_근거가_없는_1에서_5레벨_보석이_있어도_500이_아니다() throws Exception {
     // 코덱스 리뷰 P1: 계수표 1~5레벨 baseAttackPct가 null이라 후보를 만들다 NPE가 났다.
@@ -772,67 +826,67 @@ class SpecUpIntegrationTest {
     assertThat(steps.get(0).path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:9");
     assertThat(steps.get(0).at("/cost/amount").asLong()).isZero();
     assertThat(steps.get(0).path("combatPowerPer10kGold").isNull()).isTrue();
-    assertThat(steps.get(1).path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:10");
-    assertThat(steps.get(1).at("/cost/amount").asLong()).isEqualTo(3_000_000 - 400_000);
-    // 합계 = 지금(8레벨)에서 10레벨까지 직접 비용 2,600,000(0 단계는 더하지 않은 것과 같음).
-    assertThat(data.path("totalCost").asLong()).isEqualTo(2_600_000);
+    // 그다음 빈 보석 칸을 6레벨로 채워 목표에 닿는다(빈 칸 채우기, 계산 검증 12-01).
+    assertThat(steps.get(1).path("candidateId").asText()).matches("GEM_LEVEL:\\d+:6");
+    assertThat(steps.get(1).path("from").asText()).isEqualTo("빈 칸");
+    assertThat(steps.get(1).at("/cost/amount").asLong()).isEqualTo(60_000);
+    // 합계 = 빈 칸 6레벨 60,000(비용 0 단계는 더하지 않은 것과 같음).
+    assertThat(data.path("totalCost").asLong()).isEqualTo(60_000);
     assertThat(data.path("reached").asBoolean()).isTrue();
   }
 
   @Test
   void 목표_경로는_같은_보석_칸을_이어서_올리고_시세_없는_단계부터_누적_비용이_null이다() throws Exception {
-    // L31: 효율 순으로 보석 8→9(600,000), 9→10(증분 2,000,000), 그다음 비용을 모르는 무기 품질 90→100.
+    // L31 + 빈 칸 채우기(계산 검증 12-01): 효율 순으로 빈 보석 칸을 6레벨로 하나씩 채우고(넣을수록 Δ가 커짐), 그다음 채운 칸을 7레벨로
+    // 잇는다. 같은 칸의 둘째 단계 비용은 그 칸 누적(빈 칸 → 7레벨 70,000)이고 경로 합계에는 그 칸의 마지막 누적만 들어간다.
     when(auctions.cachedGems()).thenReturn(gemCells(true));
     search("스펙목표");
     var response =
         get(
             "/api/v1/characters/spec-up/goal?characterName="
                 + encode("스펙목표")
-                + "&targetCombatPower=3100");
+                + "&targetCombatPower=5000");
     assertThat(response.statusCode()).isEqualTo(200);
     ApiContractFixture.write("character-spec-up-goal.json", response.body());
     SiteNames.assertAbsent(response.body());
     var data = mapper.readTree(response.body()).path("data");
-    assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-goal-v5");
+    assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-goal-v6");
     assertThat(data.path("combatPower").decimalValue()).isEqualByComparingTo("3000.00");
-    assertThat(data.path("targetCombatPower").decimalValue()).isEqualByComparingTo("3100.00");
+    assertThat(data.path("targetCombatPower").decimalValue()).isEqualByComparingTo("5000.00");
     assertThat(data.path("stopReasonCode").asText()).isEqualTo("REACHED");
     assertThat(data.path("stopReason").asText()).isEqualTo("목표 전투력에 닿았어요.");
     assertThat(data.path("reached").asBoolean()).isTrue();
     var steps = data.path("steps");
-    assertThat(steps.size()).isEqualTo(3);
+    assertThat(steps.size()).isEqualTo(14);
     var first = steps.get(0);
     assertThat(first.path("order").asInt()).isEqualTo(1);
-    assertThat(first.path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:9");
-    assertThat(first.path("target").asText()).isEqualTo("테스트 스킬 · 8레벨 겁화");
-    assertThat(first.path("deltaCombatPower").decimalValue()).isEqualByComparingTo("24.00");
-    assertThat(first.path("combatPowerAfter").decimalValue()).isEqualByComparingTo("3024.00");
-    assertThat(first.at("/cost/code").asText()).isEqualTo("GEM_UPGRADE");
-    assertThat(first.at("/cost/amount").asLong()).isEqualTo(600_000);
-    assertThat(first.path("cumulativeCost").asLong()).isEqualTo(600_000);
+    assertThat(first.path("candidateId").asText()).isEqualTo("GEM_LEVEL:10:6");
+    assertThat(first.path("target").asText()).isEqualTo("보석 10번 · 빈 칸");
+    assertThat(first.path("from").asText()).isEqualTo("빈 칸");
+    assertThat(first.path("to").asText()).isEqualTo("6레벨 겁화");
+    assertThat(first.path("deltaCombatPower").decimalValue()).isEqualByComparingTo("148.05");
+    assertThat(first.path("combatPowerAfter").decimalValue()).isEqualByComparingTo("3148.05");
+    assertThat(first.at("/cost/code").asText()).isEqualTo("GEM_BUY");
+    assertThat(first.at("/cost/amount").asLong()).isEqualTo(60_000);
+    assertThat(first.path("cumulativeCost").asLong()).isEqualTo(60_000);
     assertThat(first.at("/change/kind").asText()).isEqualTo("GEM_LEVEL");
-    assertThat(first.at("/change/level").asInt()).isEqualTo(9);
-    // 같은 칸 둘째 단계: 지금(8레벨 400,000)에서 10레벨까지 누적 3,000,000 − 400,000 = 2,600,000(목록 GEM_LEVEL:0:10과
-    // 같음).
-    // 경로 합계에는 그 칸의 마지막 누적만 들어간다(600,000 + 2,600,000이 아님).
-    var second = steps.get(1);
-    assertThat(second.path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:10");
-    assertThat(second.path("from").asText()).isEqualTo("9레벨");
-    assertThat(second.at("/cost/code").asText()).isEqualTo("GEM_UPGRADE");
-    assertThat(second.at("/cost/amount").asLong()).isEqualTo(2_600_000);
-    assertThat(second.path("cumulativeCost").asLong()).isEqualTo(3_000_000 - 400_000);
-    // 보석 8→10 한 번에 넣은 시뮬레이터 값(48.07)과 같다.
-    assertThat(second.path("combatPowerAfter").decimalValue()).isEqualByComparingTo("3048.07");
-    var third = steps.get(2);
-    assertThat(third.path("candidateId").asText()).isEqualTo("EQUIPMENT_QUALITY:0:100");
-    assertThat(third.at("/cost/status").asText()).isEqualTo("UNKNOWN");
-    assertThat(third.path("cumulativeCost").isNull()).isTrue();
-    assertThat(third.path("combatPowerPer10kGold").isNull()).isTrue();
-    assertThat(data.path("totalCost").isNull()).isTrue();
-    assertThat(data.path("unpricedSteps").asInt()).isEqualTo(1);
+    assertThat(first.at("/change/level").asInt()).isEqualTo(6);
+    // 칸마다 채우면 앞 칸 효과가 곱해져 Δ가 커진다(같은 Δ가 아님).
+    assertThat(steps.get(1).path("deltaCombatPower").decimalValue())
+        .isGreaterThan(first.path("deltaCombatPower").decimalValue());
+    // 같은 칸 둘째 단계: 빈 칸에서 7레벨까지 누적 70,000, 합계는 그 칸 몫이 60,000 → 70,000으로 바뀐 만큼만 는다.
+    var chained = steps.get(10);
+    assertThat(chained.path("candidateId").asText()).isEqualTo("GEM_LEVEL:10:7");
+    assertThat(chained.path("from").asText()).isEqualTo("6레벨");
+    assertThat(chained.at("/cost/code").asText()).isEqualTo("GEM_BUY");
+    assertThat(chained.at("/cost/amount").asLong()).isEqualTo(70_000);
+    assertThat(chained.path("cumulativeCost").asLong())
+        .isEqualTo(steps.get(9).path("cumulativeCost").asLong() + 10_000);
+    assertThat(data.path("totalCost").asLong()).isEqualTo(640_000);
+    assertThat(data.path("unpricedSteps").asInt()).isZero();
     assertThat(data.path("finalCombatPower").decimalValue())
-        .isEqualByComparingTo(third.path("combatPowerAfter").decimalValue())
-        .isGreaterThanOrEqualTo(new BigDecimal("3100"));
+        .isEqualByComparingTo(steps.get(13).path("combatPowerAfter").decimalValue())
+        .isGreaterThanOrEqualTo(new BigDecimal("5000"));
 
     // 같은 캐릭터·목표는 캐시에서 준다(시뮬레이터 0회).
     clearInvocations(simulator);
@@ -840,7 +894,7 @@ class SpecUpIntegrationTest {
         get(
             "/api/v1/characters/spec-up/goal?characterName="
                 + encode("스펙목표")
-                + "&targetCombatPower=3100");
+                + "&targetCombatPower=5000");
     assertThat(mapper.readTree(again.body()).path("data")).isEqualTo(data);
     verify(simulator, never())
         .simulate(
@@ -861,22 +915,26 @@ class SpecUpIntegrationTest {
                         + "&targetCombatPower=3030")
                     .body())
             .path("data");
+    // 빈 보석 칸 하나를 6레벨로 채우면 닿는다(60,000).
     assertThat(data.path("stopReasonCode").asText()).isEqualTo("REACHED");
-    assertThat(data.path("steps").size()).isEqualTo(2);
-    assertThat(data.path("totalCost").asLong()).isEqualTo(2_600_000);
+    assertThat(data.path("steps").size()).isEqualTo(1);
+    assertThat(data.path("totalCost").asLong()).isEqualTo(60_000);
     assertThat(data.path("unpricedSteps").asInt()).isZero();
 
+    // 보석 정보를 받지 못한 캐릭터는 빈 칸을 모르므로 보석 단계가 없고, 남은 후보가 떨어지면 NO_CANDIDATE다.
+    search("스펙보석정보없음목표");
     var far =
         mapper
             .readTree(
                 get("/api/v1/characters/spec-up/goal?characterName="
-                        + encode("스펙목표둘")
+                        + encode("스펙보석정보없음목표")
                         + "&targetCombatPower=5000")
                     .body())
             .path("data");
     assertThat(far.path("stopReasonCode").asText()).isEqualTo("NO_CANDIDATE");
     assertThat(far.path("reached").asBoolean()).isFalse();
-    assertThat(far.path("steps").size()).isEqualTo(3);
+    for (var step : far.path("steps"))
+      assertThat(step.path("kind").asText()).isNotEqualTo("GEM_LEVEL");
     assertThat(far.path("stopReason").asText()).isEqualTo("더 올릴 수 있는 항목이 없어 여기서 멈췄어요.");
   }
 
@@ -889,21 +947,42 @@ class SpecUpIntegrationTest {
     ApiContractFixture.write("character-spec-up-path.json", response.body());
     SiteNames.assertAbsent(response.body());
     var data = mapper.readTree(response.body()).path("data");
-    assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-path-v7");
+    assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-path-v8");
     assertThat(data.path("sort").asText()).isEqualTo("EFFICIENCY");
     assertThat(data.path("limit").asInt()).isEqualTo(30);
     var steps = data.path("steps");
-    // 비용 있는 보석 단계가 먼저(비율 큰 순), 비용을 모르는 단계(무기 품질)는 그 뒤에 잇는다(PM 총괄 11-19 (A)(B), 비교 기준과 같음).
-    assertThat(steps.size()).isGreaterThanOrEqualTo(3);
-    assertThat(steps.get(0).path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:9");
-    assertThat(steps.get(1).path("candidateId").asText()).isEqualTo("GEM_LEVEL:0:10");
-    assertThat(steps.get(1).path("cumulativeCost").asLong()).isEqualTo(2_600_000);
-    // 거래 가능한 보석의 단계 비용은 앞 단계와의 차이: 600,000 + 2,000,000 = cumulativeCost(단계 비용의 합).
-    assertThat(steps.get(0).path("extraCost").asLong()).isEqualTo(600_000);
-    assertThat(steps.get(1).path("extraCost").asLong()).isEqualTo(2_000_000);
+    // 비용 있는 보석 단계가 비율 큰 순으로 먼저(PM 총괄 11-19 (A)(B), 비교 기준과 같음): 빈 보석 칸 10개를 6레벨로 채우고(계산 검증 12-01),
+    // 채운 칸을 7레벨로 잇는다.
+    assertThat(steps.size()).isEqualTo(30);
+    assertThat(data.path("stopReasonCode").asText()).isEqualTo("STEP_LIMIT");
+    assertThat(steps.get(0).path("candidateId").asText()).isEqualTo("GEM_LEVEL:1:6");
+    assertThat(steps.get(0).path("extraCost").asLong()).isEqualTo(60_000);
+    // 빈 칸에 산 보석을 이어 올리는 단계 비용은 앞 단계와의 차이(70,000 − 60,000), 칸 누적 비용(cost)은 70,000.
+    var chained = steps.get(10);
+    assertThat(chained.path("candidateId").asText()).isEqualTo("GEM_LEVEL:1:7");
+    assertThat(chained.at("/cost/amount").asLong()).isEqualTo(70_000);
+    assertThat(chained.path("extraCost").asLong()).isEqualTo(10_000);
+    assertThat(chained.path("cumulativeCost").asLong())
+        .isEqualTo(steps.get(9).path("cumulativeCost").asLong() + 10_000);
+    long sum = 0;
+    for (var step : steps) sum += step.path("extraCost").asLong();
+    // 합계 = 단계 비용의 합, 비용을 모르는 단계 없음.
+    assertThat(data.path("totalCost").asLong()).isEqualTo(sum).isEqualTo(4_000_000);
+    assertThat(data.path("knownCostTotal").asLong()).isEqualTo(4_000_000);
+    assertThat(data.path("unknownCostSteps").asInt()).isZero();
+    assertThat(data.path("finalCombatPower").decimalValue())
+        .isEqualByComparingTo(steps.get(steps.size() - 1).path("combatPowerAfter").decimalValue());
+    assertThat(data.path("unpriced").size()).isZero();
+
+    // 비용을 모르는 단계(무기 품질)도 뒤에 잇는다: 보석 정보를 받지 못한 캐릭터는 보석 단계가 없어 모르는 단계만 남는다.
+    search("스펙순서보석정보없음");
+    var unknown =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙순서보석정보없음")).body())
+            .path("data");
     var appended = new java.util.ArrayList<String>();
-    for (int k = 2; k < steps.size(); k++) {
-      var step = steps.get(k);
+    for (var step : unknown.path("steps")) {
       appended.add(step.path("candidateId").asText());
       assertThat(step.path("extraCost").isNull()).as(step.toString()).isTrue();
       assertThat(step.path("cumulativeCost").isNull()).as(step.toString()).isTrue();
@@ -911,13 +990,11 @@ class SpecUpIntegrationTest {
     }
     assertThat(appended).contains("EQUIPMENT_QUALITY:0:100");
     // 비용을 모르는 단계를 이었으니 합계도 모름, 그리고 '비용을 몰라 빠진 후보'는 없다(DELTA만 남음).
-    assertThat(data.path("totalCost").isNull()).isTrue();
-    assertThat(data.path("finalCombatPower").decimalValue())
-        .isEqualByComparingTo(steps.get(steps.size() - 1).path("combatPowerAfter").decimalValue());
-    assertThat(data.path("unpriced").size()).isZero();
+    assertThat(unknown.path("totalCost").isNull()).isTrue();
+    assertThat(unknown.path("unpriced").size()).isZero();
     // 아는 단계 비용의 합과 모르는 단계 수(PM 총괄 11-19, 웹 'X G + 비용 모름 N단계').
-    assertThat(data.path("knownCostTotal").asLong()).isEqualTo(2_600_000);
-    assertThat(data.path("unknownCostSteps").asInt()).isEqualTo(steps.size() - 2);
+    assertThat(unknown.path("knownCostTotal").asLong()).isZero();
+    assertThat(unknown.path("unknownCostSteps").asInt()).isEqualTo(appended.size());
 
     var one =
         mapper
@@ -959,6 +1036,302 @@ class SpecUpIntegrationTest {
     var missing = get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙없음"));
     assertThat(missing.statusCode()).isEqualTo(404);
     assertThat(missing.body()).contains("CHARACTER_NOT_CACHED");
+  }
+
+  /**
+   * 추천 순서 단계 상세(#840, 계산 검증 12-01 합의): n번째 단계는 앞 단계를 모두 적용한 상태 기준이다. 같은 칸을 이어 올린 둘째 단계(보석 9→10)는 지금
+   * 장비 기준 후보 상세(8→10)가 아니라 그 단계 값 그대로: 전 = 앞 단계 후, Δ·후·단계 비용(extraCost)이 추천 순서 줄과 같고, 시세 줄은 9→10. 빈
+   * 칸 채우기(#1212)는 BUY 하나, 채운 칸을 이어 올리면 BUY + 앞 단계에서 산 보석 SELL.
+   */
+  @Test
+  void 추천_순서_단계_상세는_앞_단계를_적용한_상태_기준이다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells(true));
+    search("스펙단계");
+    // 전투력 우선(DELTA): 빈 칸을 채운 뒤 0번 칸 8→9, 9→10을 잇는다.
+    var path =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path?sort=DELTA&characterName=" + encode("스펙단계"))
+                    .body())
+            .path("data");
+    var steps = path.path("steps");
+    int ten = order(steps, "GEM_LEVEL:0:10");
+    assertThat(order(steps, "GEM_LEVEL:0:9")).isEqualTo(ten - 1);
+    clearInvocations(simulator);
+
+    var response =
+        get(
+            "/api/v1/characters/spec-up/path/steps/"
+                + ten
+                + "?sort=DELTA&characterName="
+                + encode("스펙단계"));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    ApiContractFixture.write("character-spec-up-path-step.json", response.body());
+    SiteNames.assertAbsent(response.body());
+    var root = mapper.readTree(response.body());
+    assertThat(root.path("code").asText()).isEqualTo("SPEC_UP_PATH_STEP_DETAIL_SUCCESS");
+    var data = root.path("data");
+    // 같은 추천 순서에서 왔다는 표시(웹이 비교해 다르면 추천 순서를 다시 부름).
+    assertThat(data.path("fetchedAt")).isEqualTo(path.path("fetchedAt"));
+    assertThat(data.path("pricesAt")).isEqualTo(path.path("pricesAt"));
+    var row = steps.get(ten - 1);
+    var previous = steps.get(ten - 2);
+    var candidate = data.path("candidate");
+    assertThat(candidate.path("id").asText()).isEqualTo("GEM_LEVEL:0:10");
+    assertThat(candidate.path("from").asText()).isEqualTo("9레벨");
+    assertThat(candidate.path("to").asText()).isEqualTo("10레벨");
+    assertThat(candidate.path("status").asText()).isEqualTo("OK");
+    assertThat(candidate.path("emptySlot").asBoolean(true)).isFalse();
+    assertThat(candidate.path("deltaCombatPower").decimalValue())
+        .isEqualByComparingTo(row.path("deltaCombatPower").decimalValue());
+    // 단계 비용은 앞 단계와의 차이(10레벨 3,000,000 − 9레벨 1,000,000), 칸 누적(8→10) 2,600,000이 아니다.
+    assertThat(row.at("/cost/amount").asLong()).isEqualTo(2_600_000);
+    assertThat(candidate.at("/cost/amount").asLong())
+        .isEqualTo(row.path("extraCost").asLong())
+        .isEqualTo(2_000_000);
+    assertThat(candidate.at("/cost/code").asText()).isEqualTo("GEM_UPGRADE");
+    assertThat(candidate.path("combatPowerPer10kGold").decimalValue())
+        .isEqualByComparingTo(row.path("combatPowerPer10kGold").decimalValue());
+    assertThat(data.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(previous.path("combatPowerAfter").decimalValue());
+    assertThat(data.path("combatPowerAfter").decimalValue())
+        .isEqualByComparingTo(row.path("combatPowerAfter").decimalValue());
+    assertThat(data.at("/stats/0/before").decimalValue()).isEqualByComparingTo("1.00");
+    assertThat(data.at("/stats/0/after").decimalValue()).isEqualByComparingTo("1.20");
+    var market = data.path("market");
+    assertThat(market.size()).isEqualTo(2);
+    assertThat(market.get(0).path("role").asText()).isEqualTo("BUY");
+    assertThat(market.get(0).path("itemName").asText()).startsWith("10레벨");
+    assertThat(market.get(1).path("role").asText()).isEqualTo("SELL");
+    assertThat(market.get(1).path("itemName").asText()).startsWith("9레벨");
+    assertThat(market.get(0).path("price").asLong() - market.get(1).path("price").asLong())
+        .isEqualTo(2_000_000);
+    assertThat(data.path("materials").isNull()).isTrue();
+    assertThat(data.path("refine").isNull()).isTrue();
+    // 같은 추천 순서 캐시에서 만든다(시뮬레이터를 다시 부르지 않음).
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.anyList());
+
+    // 효율(기본): 1단계는 빈 칸 채우기(지금 전투력에서 시작, BUY 6레벨 하나, 기본 공격력 0 → 0.45).
+    var efficiency =
+        mapper
+            .readTree(get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙단계")).body())
+            .path("data")
+            .path("steps");
+    var first =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path/steps/1?characterName=" + encode("스펙단계"))
+                    .body())
+            .path("data");
+    assertThat(first.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(path.path("combatPower").decimalValue());
+    assertThat(first.at("/candidate/from").asText()).isEqualTo("빈 칸");
+    assertThat(first.at("/candidate/emptySlot").asBoolean()).isTrue();
+    assertThat(first.at("/candidate/cost/amount").asLong()).isEqualTo(60_000);
+    assertThat(first.path("market").size()).isEqualTo(1);
+    assertThat(first.at("/market/0/itemName").asText()).startsWith("6레벨");
+    assertThat(first.at("/stats/0/before").decimalValue()).isEqualByComparingTo("0");
+    assertThat(first.at("/stats/0/after").decimalValue()).isEqualByComparingTo("0.45");
+    // 채운 칸을 7레벨로: BUY 7 + 앞 단계에서 산 6레벨 SELL = 단계 비용 10,000(칸 누적 70,000이 아님).
+    var filledId = efficiency.get(0).path("candidateId").asText().replaceFirst(":6$", ":7");
+    int upgrade = order(efficiency, filledId);
+    var raised =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path/steps/"
+                        + upgrade
+                        + "?characterName="
+                        + encode("스펙단계"))
+                    .body())
+            .path("data");
+    assertThat(raised.at("/candidate/from").asText()).isEqualTo("6레벨");
+    assertThat(raised.at("/candidate/emptySlot").asBoolean(true)).isFalse();
+    assertThat(raised.at("/candidate/cost/amount").asLong()).isEqualTo(10_000);
+    assertThat(raised.path("market").size()).isEqualTo(2);
+    assertThat(raised.at("/market/0/itemName").asText()).startsWith("7레벨");
+    assertThat(raised.at("/market/1/itemName").asText()).startsWith("6레벨");
+    assertThat(raised.at("/market/0/price").asLong() - raised.at("/market/1/price").asLong())
+        .isEqualTo(10_000);
+
+    // 비용을 모르는 단계(무기 품질)는 그 단계 값 그대로, 시세·재료 줄 없음(보석 정보를 받지 못한 캐릭터라 보석 단계 없음).
+    search("스펙단계보석정보없음");
+    var unknownSteps =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙단계보석정보없음")).body())
+            .path("data")
+            .path("steps");
+    int quality = order(unknownSteps, "EQUIPMENT_QUALITY:0:100");
+    var unknown =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/path/steps/"
+                        + quality
+                        + "?characterName="
+                        + encode("스펙단계보석정보없음"))
+                    .body())
+            .path("data");
+    assertThat(unknown.at("/candidate/cost/status").asText()).isEqualTo("UNKNOWN");
+    assertThat(unknown.path("market").isNull()).isTrue();
+    // 전 전투력은 앞 단계 후(1단계면 지금 전투력).
+    assertThat(unknown.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(
+            quality == 1
+                ? mapper
+                    .readTree(
+                        get("/api/v1/characters/spec-up/path?characterName=" + encode("스펙단계보석정보없음"))
+                            .body())
+                    .at("/data/combatPower")
+                    .decimalValue()
+                : unknownSteps.get(quality - 2).path("combatPowerAfter").decimalValue());
+
+    // 마지막 단계 뒤는 404, 형식이 틀리면 400.
+    var past =
+        get(
+            "/api/v1/characters/spec-up/path/steps/"
+                + (unknownSteps.size() + 1)
+                + "?characterName="
+                + encode("스펙단계보석정보없음"));
+    assertThat(past.statusCode()).isEqualTo(404);
+    ApiContractFixture.write("character-spec-up-path-step-not-found.json", past.body());
+    assertThat(past.body()).contains("SPEC_UP_CANDIDATE_NOT_FOUND");
+    for (var bad : List.of("0", "31", "abc"))
+      assertThat(
+              get("/api/v1/characters/spec-up/path/steps/"
+                      + bad
+                      + "?characterName="
+                      + encode("스펙단계"))
+                  .statusCode())
+          .as(bad)
+          .isEqualTo(400);
+    assertThat(
+            get("/api/v1/characters/spec-up/path/steps/1?sort=GOLD&characterName=" + encode("스펙단계"))
+                .statusCode())
+        .isEqualTo(400);
+    var missing = get("/api/v1/characters/spec-up/path/steps/1?characterName=" + encode("스펙없음"));
+    assertThat(missing.statusCode()).isEqualTo(404);
+    assertThat(missing.body()).contains("CHARACTER_NOT_CACHED");
+  }
+
+  /**
+   * 목표 경로 단계 상세(PM 총괄 12-01, 추천 순서 단계 상세와 같은 규칙): 빈 칸을 채운 뒤 그 칸을 7레벨로 잇는 단계는 그 단계 값(BUY 7 + SELL 6
+   * = 10,000, 칸 누적 70,000이 아님), 전 = 앞 단계 후. 목표 경로와 같은 캐시에서 만든다.
+   */
+  @Test
+  void 목표_경로_단계_상세는_앞_단계를_적용한_상태_기준이다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells(true));
+    search("스펙목표단계");
+    var goalPath =
+        "/api/v1/characters/spec-up/goal?characterName="
+            + encode("스펙목표단계")
+            + "&targetCombatPower=5000";
+    var goal = mapper.readTree(get(goalPath).body()).path("data");
+    var steps = goal.path("steps");
+    var firstId = steps.get(0).path("candidateId").asText();
+    assertThat(firstId).matches("GEM_LEVEL:\\d+:6");
+    int chained = order(steps, firstId.replaceFirst(":6$", ":7"));
+    clearInvocations(simulator);
+
+    var response =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/"
+                + chained
+                + "?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=5000");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    ApiContractFixture.write("character-spec-up-goal-step.json", response.body());
+    SiteNames.assertAbsent(response.body());
+    var root = mapper.readTree(response.body());
+    assertThat(root.path("code").asText()).isEqualTo("SPEC_UP_GOAL_STEP_DETAIL_SUCCESS");
+    var data = root.path("data");
+    assertThat(data.path("fetchedAt")).isEqualTo(goal.path("fetchedAt"));
+    assertThat(data.path("pricesAt")).isEqualTo(goal.path("pricesAt"));
+    var row = steps.get(chained - 1);
+    var candidate = data.path("candidate");
+    assertThat(candidate.path("from").asText()).isEqualTo("6레벨");
+    assertThat(candidate.path("deltaCombatPower").decimalValue())
+        .isEqualByComparingTo(row.path("deltaCombatPower").decimalValue());
+    // 그 단계 비용은 차이 10,000(줄의 칸 누적 cost는 70,000).
+    assertThat(row.at("/cost/amount").asLong()).isEqualTo(70_000);
+    assertThat(candidate.at("/cost/amount").asLong())
+        .isEqualTo(row.path("extraCost").asLong())
+        .isEqualTo(10_000);
+    assertThat(data.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(steps.get(chained - 2).path("combatPowerAfter").decimalValue());
+    assertThat(data.path("combatPowerAfter").decimalValue())
+        .isEqualByComparingTo(row.path("combatPowerAfter").decimalValue());
+    assertThat(data.at("/stats/0/before").decimalValue()).isEqualByComparingTo("0.45");
+    assertThat(data.at("/stats/0/after").decimalValue()).isEqualByComparingTo("0.60");
+    assertThat(data.path("market").size()).isEqualTo(2);
+    assertThat(data.at("/market/0/itemName").asText()).startsWith("7레벨");
+    assertThat(data.at("/market/1/itemName").asText()).startsWith("6레벨");
+    // 같은 목표 경로 캐시에서 만든다.
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.anyList());
+
+    // 1단계: 빈 칸 채우기, 지금 전투력에서 시작, BUY 6 하나.
+    var first =
+        mapper
+            .readTree(
+                get("/api/v1/characters/spec-up/goal/steps/1?characterName="
+                        + encode("스펙목표단계")
+                        + "&targetCombatPower=5000")
+                    .body())
+            .path("data");
+    assertThat(first.path("combatPowerBefore").decimalValue())
+        .isEqualByComparingTo(goal.path("combatPower").decimalValue());
+    assertThat(first.at("/candidate/emptySlot").asBoolean()).isTrue();
+    assertThat(first.path("market").size()).isEqualTo(1);
+
+    // 마지막 단계 뒤 404, 형식 400, 목표가 2배를 넘으면 목표 경로와 같은 400.
+    var past =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/"
+                + (steps.size() + 1)
+                + "?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=5000");
+    assertThat(past.statusCode()).isEqualTo(404);
+    ApiContractFixture.write("character-spec-up-goal-step-not-found.json", past.body());
+    assertThat(past.body()).contains("SPEC_UP_CANDIDATE_NOT_FOUND");
+    for (var bad : List.of("0", "31", "abc"))
+      assertThat(
+              get("/api/v1/characters/spec-up/goal/steps/"
+                      + bad
+                      + "?characterName="
+                      + encode("스펙목표단계")
+                      + "&targetCombatPower=5000")
+                  .statusCode())
+          .as(bad)
+          .isEqualTo(400);
+    assertThat(
+            get("/api/v1/characters/spec-up/goal/steps/1?characterName="
+                    + encode("스펙목표단계")
+                    + "&targetCombatPower=5000.123")
+                .statusCode())
+        .isEqualTo(400);
+    var far =
+        get(
+            "/api/v1/characters/spec-up/goal/steps/1?characterName="
+                + encode("스펙목표단계")
+                + "&targetCombatPower=7000");
+    assertThat(far.statusCode()).isEqualTo(400);
+    assertThat(far.body()).contains("SPEC_UP_GOAL_OUT_OF_RANGE");
+  }
+
+  /** 추천 순서 steps에서 그 후보 id 단계의 order(1부터). 없으면 실패. */
+  private static int order(JsonNode steps, String id) {
+    for (var step : steps)
+      if (id.equals(step.path("candidateId").asText())) return step.path("order").asInt();
+    throw new AssertionError(id + " 단계가 없습니다: " + steps);
   }
 
   @Test
@@ -1015,17 +1388,19 @@ class SpecUpIntegrationTest {
     assertThat(gem.path("target").asText()).isEqualTo("테스트 스킬 · 8레벨 광휘");
     assertThat(gem.at("/cost/code").asText()).isEqualTo("GEM_UPGRADE");
     assertThat(gem.at("/cost/amount").asLong()).isEqualTo(600_000);
-    var goal =
+    // 추천 순서(DELTA)의 광휘 칸 이어 올리기도 겁화 시세: 9 → 10 단계의 칸 누적 = 10레벨 − 지금 8레벨.
+    var path =
         mapper
             .readTree(
-                get("/api/v1/characters/spec-up/goal?characterName="
-                        + encode("스펙광휘")
-                        + "&targetCombatPower=3030")
+                get("/api/v1/characters/spec-up/path?sort=DELTA&characterName=" + encode("스펙광휘"))
                     .body())
             .path("data");
-    assertThat(goal.path("totalCost").asLong()).isEqualTo(3_000_000 - 400_000);
-    assertThat(goal.at("/steps/1/cost/code").asText()).isEqualTo("GEM_UPGRADE");
-    assertThat(goal.at("/steps/1/cost/amount").asLong()).isEqualTo(3_000_000 - 400_000);
+    JsonNode ten = null;
+    for (var step : path.path("steps"))
+      if ("GEM_LEVEL:0:10".equals(step.path("candidateId").asText())) ten = step;
+    assertThat(ten).as(path.toString()).isNotNull();
+    assertThat(ten.at("/cost/code").asText()).isEqualTo("GEM_UPGRADE");
+    assertThat(ten.at("/cost/amount").asLong()).isEqualTo(3_000_000 - 400_000);
 
     search("스펙광휘귀속");
     var bound =

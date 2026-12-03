@@ -51,6 +51,15 @@ public interface CharacterCardPort {
   /** DEALER·SUPPORT 또는 null. */
   String position(String serverName, String characterName);
 
+  /** 역할 질의 하나가 묶는 이름 수 상한. 원정대는 공식 원정대 응답이라 보통 이보다 훨씬 적고, 넘으면 앞에서부터 상한까지만 읽는다(#1201 코드 리뷰 P3). */
+  int MAX_POSITION_NAMES = 100;
+
+  /**
+   * 한 서버 캐릭터들의 저장된 역할(이름 → DEALER·SUPPORT). 기록이 없거나 제외 목록 캐릭터는 빠진다. 이름은 순서대로 {@link
+   * #MAX_POSITION_NAMES}개까지만 읽는다.
+   */
+  Map<String, String> positions(String serverName, Collection<String> characterNames);
+
   record Observation(
       String serverName,
       String characterName,

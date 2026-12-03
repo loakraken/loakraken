@@ -78,7 +78,7 @@ public class CharacterController {
     } catch (RuntimeException exception) {
       log.warn("팔찌 실 효율을 계산하지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
       return com.loakraken.character.application.BraceletRealEfficiency.unsupported(
-          "UNAVAILABLE", "팔찌 효율을 계산하지 못했습니다.", null);
+          "UNAVAILABLE", "팔찌 효율을 계산하지 못했어요.", null);
     }
   }
 
@@ -102,6 +102,17 @@ public class CharacterController {
     } catch (RuntimeException exception) {
       log.warn("팔찌 효율을 계산하지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
       return null;
+    }
+  }
+
+  /** 아바타 등급 편집의 지금 상태(#1169). 메모리 계산이고 실패해도 검색 응답은 막지 않는다(빈 목록, #1179). */
+  private java.util.List<CombatPowerSimulationService.AvatarGrade> avatarGrades(
+      CharacterResult result) {
+    try {
+      return simulator.avatarGrades(result);
+    } catch (RuntimeException exception) {
+      log.warn("아바타 등급 상태를 계산하지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
+      return java.util.List.of();
     }
   }
 
@@ -208,7 +219,7 @@ public class CharacterController {
             braceletReal(result),
             arkGridEfficiency(result, null),
             krakenScore(result),
-            simulator.avatarGrades(result)));
+            avatarGrades(result)));
   }
 
   @GetMapping("/popular")

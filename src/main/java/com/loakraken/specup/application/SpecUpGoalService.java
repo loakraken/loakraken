@@ -5,6 +5,7 @@ import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.application.CombatPowerSimulationService.Change;
 import com.loakraken.character.application.CombatPowerSimulationService.Kind;
 import com.loakraken.character.domain.CharacterLoadout;
+import com.loakraken.character.domain.CombatPowerGemModel;
 import com.loakraken.character.domain.CombatPowerReasons;
 import com.loakraken.common.api.BusinessException;
 import com.loakraken.market.application.MarketAuctionService;
@@ -47,7 +48,7 @@ public class SpecUpGoalService {
    * v3: 목표 경로도 추천 순서와 같은 단계 종류(어빌리티 스톤 목표 조합, 완갑 스위치)를 고른다(계산 검증 11-09: 스톤으로만 닿는 목표가 '더 올릴 수
    * 없음'이었다).
    */
-  public static final String RULE_VERSION = "spec-up-goal-v5";
+  public static final String RULE_VERSION = "spec-up-goal-v6";
 
   static final int MAX_STEPS = 30;
   static final Duration TIME_LIMIT = Duration.ofSeconds(2);
@@ -151,7 +152,7 @@ public class SpecUpGoalService {
   /**
    * 추천 순서 운영 지표. loakraken.spec_up.path{outcome=cache_hit|computed|busy|client_busy}: 캐시 적중·계산·자리
    * 부족(429)·클라이언트가 이미 자리를 쥠(429) 비율. loakraken.spec_up.path_compute{pick, stop}: 캐시에 없을 때 계산
-   * 시간(p95·p99), stop은 멈춘 이유 코드(작은 고정 집합). 캐릭터 이름은 태그·로그에 넣지 않는다.
+   * 시간(히스토그램 버킷, 서버에서 p95·p99), stop은 멈춘 이유 코드(작은 고정 집합). 캐릭터 이름은 태그·로그에 넣지 않는다.
    */
   private final MeterRegistry meters;
 
@@ -199,7 +200,8 @@ public class SpecUpGoalService {
   }
 
   // v2: 완갑(팔 보호구) 재련 단계를 고른다. v3: 어빌리티 스톤 목표 조합(각인 둘을 한 단계에), 단계 changes.
-  public static final String PATH_RULE_VERSION = "spec-up-path-v7";
+  // v8: 빈 보석 칸을 6레벨부터 채우는 단계(목표 경로 v6도 같음), 빈 칸에 산 보석의 이어 올리는 단계 비용은 차이.
+  public static final String PATH_RULE_VERSION = "spec-up-path-v8";
   static final int PATH_MAX_STEPS = 30;
   static final int SOLVE_MAX_CONCURRENT = 2;
   static final Duration PATH_RETRY_AFTER = Duration.ofSeconds(2);
@@ -579,7 +581,9 @@ public class SpecUpGoalService {
                     Timer.builder("loakraken.spec_up.path_compute")
                         .tag("pick", pick.name())
                         .tag("stop", result.stopReasonCode())
-                        .publishPercentiles(0.5, 0.95, 0.99)
+                        // 분포는 히스토그램 버킷으로 낸다(guide_build와 같음): 운영 다음 날 읽기가 24시간 p95를 정확히 계산한다(PM 총괄
+                        // 12-01).
+                        .publishPercentileHistogram()
                         .register(meters)
                         .record(Duration.ofNanos(elapsed));
                     if (TIME_LIMITED.equals(result.stopReasonCode()))
@@ -823,7 +827,54 @@ public class SpecUpGoalService {
       List<Change> changes,
       BigDecimal deltaKrakenScore,
       BigDecimal krakenScoreAfter,
-      BigDecimal krakenScorePer100kGold) {
+      BigDecimal krakenScorePer100kGold,
+      String krakenScoreNote) {
+    /** 점수 가정 알림 없는 단계. */
+    Step(
+        int order,
+        String candidateId,
+        String kind,
+        String target,
+        String from,
+        String to,
+        String icon,
+        String grade,
+        String skillName,
+        Change change,
+        BigDecimal deltaCombatPower,
+        BigDecimal combatPowerAfter,
+        SpecUpCost cost,
+        Long cumulativeCost,
+        BigDecimal combatPowerPer10kGold,
+        Long extraCost,
+        List<Change> changes,
+        BigDecimal deltaKrakenScore,
+        BigDecimal krakenScoreAfter,
+        BigDecimal krakenScorePer100kGold) {
+      this(
+          order,
+          candidateId,
+          kind,
+          target,
+          from,
+          to,
+          icon,
+          grade,
+          skillName,
+          change,
+          deltaCombatPower,
+          combatPowerAfter,
+          cost,
+          cumulativeCost,
+          combatPowerPer10kGold,
+          extraCost,
+          changes,
+          deltaKrakenScore,
+          krakenScoreAfter,
+          krakenScorePer100kGold,
+          null);
+    }
+
     /** 점수 필드 없는 단계(KRAKEN이 아닌 순서·목표 경로). */
     Step(
         int order,
@@ -861,6 +912,7 @@ public class SpecUpGoalService {
           combatPowerPer10kGold,
           extraCost,
           changes,
+          null,
           null,
           null,
           null);
@@ -991,10 +1043,10 @@ public class SpecUpGoalService {
                 long started = System.nanoTime();
                 var result = compute(snapshot, before, goal, gems, refinePrices, polish);
                 goalOutcome("computed");
-                // 추천 순서처럼 계산 시간(p95·p99)을 남긴다. stop은 멈춘 이유 코드(작은 고정 집합).
+                // 추천 순서처럼 계산 시간을 히스토그램 버킷으로 남긴다(서버에서 기간 p95·p99). stop은 멈춘 이유 코드(작은 고정 집합).
                 Timer.builder("loakraken.spec_up.goal_compute")
                     .tag("stop", result.stopReasonCode())
-                    .publishPercentiles(0.5, 0.95, 0.99)
+                    .publishPercentileHistogram()
                     .register(meters)
                     .record(Duration.ofNanos(System.nanoTime() - started));
                 // 시간 상한으로 멈춘 부분 결과는 캐시하지 않는다(PM-프론트 L31 ③).
@@ -1082,7 +1134,24 @@ public class SpecUpGoalService {
    * pricedOnly면 비용(더 드는 비용)을 모르는 단계는 고르지 않는다. 같은 입력이면 같은 사슬이다(같으면 id 순).
    */
   /** KRAKEN 한 라운드 후보(점수로 고른 뒤 전투력을 잰다). */
-  private record KrakenCandidate(Option option, Long marginal, double score) {}
+  /**
+   * KRAKEN 단계가 빈 보석 칸을 채우거나 채운 칸을 올리면, 점수가 그 보석을 어느 스킬에 넣는다고 보고 셈했는지 알리는 문장(계산 검증 범위 기록 12-01). 그
+   * 밖에는 null.
+   */
+  static String fillNote(Option best, List<SpecUpKrakenScore.Fill> fills) {
+    var change = best.change();
+    if (change == null || change.kind() != Kind.GEM_LEVEL || change.slot() == null) return null;
+    for (var fill : fills)
+      if (fill.slot() == change.slot())
+        return fill.skill() == null
+            ? "크라켄 점수는 남은 피해 보석 자리가 없어 이 보석의 기본 공격력 효과만 셈해요."
+            : "크라켄 점수는 이 보석을 " + fill.skill() + "에 넣는다고 보고 셈해요.";
+    return null;
+  }
+
+  /** fills: 이 후보까지 적용한 상태에서 빈 보석 칸 채우기에 점수가 가정한 스킬. */
+  private record KrakenCandidate(
+      Option option, Long marginal, double score, List<SpecUpKrakenScore.Fill> fills) {}
 
   private Chain chain(
       CharacterResult snapshot,
@@ -1103,9 +1172,12 @@ public class SpecUpGoalService {
     // 편집)을
     // 적용해 다시 잰다. 작열(쿨) 보석 칸은 목록 KRAKEN 기본처럼 뺀다(PM 총괄 11-15 (d) C).
     var loadout = snapshot.details().loadout();
+    // 빈 보석 칸도 뺀다: 넣을 스킬이 정해지지 않아 점수 모델이 Δ를 내지 않는다(목록 KRAKEN_SCORE_EMPTY_GEM_SLOT과 같음).
     var krakenExcluded =
-        kraken == null ? java.util.Set.<String>of() : SpecUpService.cooldownGemSlots(loadout);
+        kraken == null ? java.util.Set.<String>of() : SpecUpService.krakenExcludedGemSlots(loadout);
     var appliedEdits = new HashMap<String, SpecUpKrakenScore.Edit>();
+    // 빈 보석 칸 채우기의 스킬 고르기 차례(같은 프리셋·같은 채우기 수면 같음)를 이 경로 안에서 다시 쓴다(계산 시간, 계산 검증 12-01 P1).
+    var krakenFillMemo = new HashMap<String, List<SpecUpKrakenScore.Fill>>();
     Double scoreNow = kraken == null ? null : kraken.before();
     // 추천 순서와 목표 경로 모두 어빌리티 스톤 목표 조합도 고른다(목표 경로 v3).
     var state =
@@ -1165,6 +1237,7 @@ public class SpecUpGoalService {
       Option best = null;
       Long bestMarginal = null;
       Double bestScore = null;
+      List<SpecUpKrakenScore.Fill> bestFills = List.of();
       boolean bestCpNull = false;
       // 레벨 점프는 추천 순서 KRAKEN·EFFICIENCY만(비교 기준 경로와 같음). DELTA·목표 경로는 다음 한 단계.
       var round = options(state, gems, refinePrices, pricesAt, polish, baseline);
@@ -1219,9 +1292,11 @@ public class SpecUpGoalService {
           if (polishStep != null && polishStep.kraken() != null)
             trialEdits.put(option.slot(), polishStep.kraken());
           else trialEdits.remove(option.slot());
-          score = specUp.chainedKrakenScore(kraken, loadout, trial, trialEdits);
+          var scoredKraken =
+              specUp.chainedKrakenScored(kraken, loadout, trial, trialEdits, krakenFillMemo);
+          score = scoredKraken == null ? null : scoredKraken.score();
           if (score == null || score - scoreNow <= 0) continue;
-          krakenRound.add(new KrakenCandidate(option, marginal, score));
+          krakenRound.add(new KrakenCandidate(option, marginal, score, scoredKraken.fills()));
           continue;
         } else if (delta.signum() <= 0) continue;
         // 고르기는 반올림하지 않은 비율로(소수 둘째 자리에서 같아져 id 순으로 갈리지 않게, 계산 검증 11-01). 화면 값은 단계를 만들 때 따로 반올림한다.
@@ -1291,6 +1366,7 @@ public class SpecUpGoalService {
             top.option().scored(delta, after, delta == null ? null : rank(delta, top.marginal()));
         bestMarginal = top.marginal();
         bestScore = top.score();
+        bestFills = top.fills();
       }
       if (best == null) {
         stop = NO_CANDIDATE;
@@ -1356,7 +1432,8 @@ public class SpecUpGoalService {
               best.changes(),
               deltaScore,
               scoreAfter,
-              scorePer100k));
+              scorePer100k,
+              kraken == null ? null : fillNote(best, bestFills)));
     }
     return new Chain(
         List.copyOf(steps),
@@ -1648,7 +1725,10 @@ public class SpecUpGoalService {
     var amount = option.cost() == null ? null : option.cost().amount();
     if (amount == null) return null;
     if ("ABILITY_STONE".equals(option.kind()) || !slotCost(option)) return amount;
-    if (FULL_EACH_STEP.contains(option.cost().code())) return amount;
+    // 빈 칸에 산 보석(GEM_BUY)은 거래할 수 있으므로 그 칸의 이어 올리는 단계는 차이로 잰다(계산 검증 12-01 합의). 귀속은 그대로 단계마다 전부.
+    boolean boughtEarlier =
+        "GEM_BUY".equals(option.cost().code()) && held.containsKey(option.slot());
+    if (FULL_EACH_STEP.contains(option.cost().code()) && !boughtEarlier) return amount;
     // 거래 가능: 그 칸의 첫 단계는 처음 품목과의 차이(목록 비용 그대로), 이어 바꾸는 단계는 새 품목 가격 − 앞 단계에서 산 품목 가격(0 미만은 0).
     if (!held.containsKey(option.slot())) return amount;
     var previous = held.get(option.slot());
@@ -1745,6 +1825,16 @@ public class SpecUpGoalService {
    * 한 칸의 목표 단계들. jumps면 다음 단계부터 끝(max)까지 하나하나가 후보(레벨 점프, 비교 기준과 같음: 계산 검증 11-20 22:21), 아니면 다음 한
    * 단계만.
    */
+  /** 보석 칸 다음 레벨들. 빈 칸(0)은 목록 '보석 장착' 후보처럼 6레벨부터(레벨 점프가 없으면 6 하나). */
+  static List<Integer> gemTargets(int level, boolean jumps) {
+    if (level > 0) return targets(level, 10, jumps);
+    int first = SpecUpService.EMPTY_SLOT_MIN_LEVEL;
+    if (!jumps) return List.of(first);
+    var result = new ArrayList<Integer>();
+    for (int target = first; target <= 10; target++) result.add(target);
+    return result;
+  }
+
   static List<Integer> targets(int current, int max, boolean jumps) {
     if (current >= max) return List.of();
     if (!jumps) return List.of(current + 1);
@@ -1865,8 +1955,10 @@ public class SpecUpGoalService {
               step.changes().subList(1, step.changes().size())));
     }
     for (var gem : state.gems().values())
-      for (int next : targets(gem.level(), 10, jumps)) {
-        String label = gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
+      for (int next : gemTargets(gem.level(), jumps)) {
+        boolean empty = gem.level() == 0;
+        String label =
+            empty ? "빈 칸" : gem.level() + "레벨 " + (gem.kind() == null ? "보석" : gem.kind());
         String target =
             gem.skill() == null ? "보석 " + gem.slot() + "번 · " + label : gem.skill() + " · " + label;
         result.add(
@@ -1874,8 +1966,8 @@ public class SpecUpGoalService {
                 "GEM_LEVEL:" + gem.slot(),
                 "GEM_LEVEL:" + gem.slot() + ":" + next,
                 target,
-                gem.level() + "레벨",
-                next + "레벨",
+                empty ? "빈 칸" : gem.level() + "레벨",
+                empty ? next + "레벨 " + gem.kind() : next + "레벨",
                 gem.icon(),
                 gem.grade(),
                 gem.skill(),
@@ -2458,6 +2550,25 @@ public class SpecUpGoalService {
                   gem.icon(),
                   gem.grade()));
         }
+        // 빈 보석 칸(계산 검증 12-01 P1, PM 총괄): 목록의 '보석 장착' 후보처럼 겁화 6레벨부터 넣는 단계를 칸마다 둔다(레벨 0 = 빈 칸). 넣은
+        // 뒤에는 다른
+        // 보석처럼 다음 레벨로 잇는다. 보석 정보를 받지 못했으면 빈 칸인지 모르므로 넣지 않는다.
+        if (CombatPowerGemModel.observed(loadout.gems()))
+          for (int slot = 0; slot < CombatPowerGemModel.SLOT_COUNT; slot++) {
+            if (occupied(loadout.gems(), slot)) continue;
+            gems.put(
+                slot,
+                new GemSlot(
+                    slot,
+                    CombatPowerGemModel.EMPTY_SLOT_KIND,
+                    CombatPowerGemModel.EMPTY_SLOT_KIND,
+                    0,
+                    0,
+                    false,
+                    null,
+                    null,
+                    null));
+          }
       }
       var refines = new LinkedHashMap<Integer, Item>();
       var advanced = new LinkedHashMap<Integer, Item>();
@@ -2465,7 +2576,7 @@ public class SpecUpGoalService {
       for (int index = 0; index < loadout.equipment().size(); index++) {
         var item = loadout.equipment().get(index);
         if (item == null || item.detail() == null) continue;
-        if (SpecUpService.WEAPON_ARMOR.contains(item.type())) {
+        if (item.type() != null && SpecUpService.WEAPON_ARMOR.contains(item.type())) {
           var refine = item.detail().refineLevel();
           if (refine != null && refine >= 10 && refine < 25)
             refines.put(index, new Item(index, item, refine));
@@ -2526,6 +2637,13 @@ public class SpecUpGoalService {
         }
       }
       return new State(gems, refines, advanced, quality, engravings, guard, stoneState, null);
+    }
+
+    /** 그 칸에 보석이 있는지(레벨을 모르는 보석도 있는 것으로 센다). */
+    static boolean occupied(CharacterLoadout.Gems gems, int slot) {
+      for (var gem : gems.items())
+        if (gem != null && gem.slot() != null && gem.slot() == slot) return true;
+      return false;
     }
 
     /** option 단계를 적용한 다음 상태. 끝 단계에 닿은 칸은 뺀다. */

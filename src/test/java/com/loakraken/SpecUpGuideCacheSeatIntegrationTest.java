@@ -124,6 +124,44 @@ class SpecUpGuideCacheSeatIntegrationTest {
         .isEqualTo(fiveRows.subList(rankedFive, fiveRows.size()));
   }
 
+  /**
+   * 만든 시간은 목록(view=list)과 줄 상세(view=row)를 따로 센다(보안 v0.3.17 리드 10, PM 총괄 11-30): 목록 하나·줄 상세 하나면 두
+   * 계열이 하나씩 늘고, 태그 값은 고정 둘뿐(캐릭터·경로 없음).
+   */
+  @Test
+  void 만든_시간은_목록과_줄_상세를_view_태그로_나눈다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    seedMarket();
+    long list = buildCount("list");
+    long row = buildCount("row");
+
+    var guide = guide("EFFICIENCY", 5);
+    assertThat(buildCount("list") - list).isEqualTo(1);
+    assertThat(buildCount("row") - row).isZero();
+
+    var id = ids(guide).getFirst();
+    var detail =
+        get(
+            "/api/v1/characters/spec-up/candidates/"
+                + URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20")
+                + "?characterName="
+                + URLEncoder.encode(NAME, StandardCharsets.UTF_8));
+    assertThat(detail.statusCode()).as(detail.body()).isEqualTo(200);
+    assertThat(buildCount("row") - row).isEqualTo(1);
+    assertThat(buildCount("list") - list).isEqualTo(1);
+    // 태그 값은 list·row 둘뿐.
+    var views = new java.util.TreeSet<String>();
+    for (var timer : meters.find("loakraken.spec_up.guide_build").timers())
+      views.add(timer.getId().getTag("view"));
+    assertThat(views).containsExactly("list", "row");
+  }
+
+  private long buildCount(String view) {
+    var timer = meters.find("loakraken.spec_up.guide_build").tag("view", view).timer();
+    return timer == null ? 0 : timer.count();
+  }
+
   @Test
   void 같은_주소에서_목록을_만드는_중이면_다른_목록은_잠깐_기다린_뒤_429다() throws Exception {
     var calls = new AtomicInteger();

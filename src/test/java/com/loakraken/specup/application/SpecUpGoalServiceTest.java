@@ -11,6 +11,7 @@ import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.domain.CharacterLoadout;
 import com.loakraken.character.domain.CharacterProfile;
+import com.loakraken.character.domain.CombatPowerGemModel;
 import com.loakraken.market.application.MarketAuctionService;
 import com.loakraken.market.application.RefiningMaterialPriceService;
 import com.loakraken.market.application.RelicBookPriceService;
@@ -46,6 +47,11 @@ class SpecUpGoalServiceTest {
 
   private final io.micrometer.core.instrument.simple.SimpleMeterRegistry meters =
       new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+
+  /** 타이머가 등록 때 요청한 분포 설정(이름별, 히스토그램 여부 확인). */
+  private final java.util.Map<
+          String, io.micrometer.core.instrument.distribution.DistributionStatisticConfig>
+      distributions = com.loakraken.MeterDistributions.capture(meters);
 
   @Test
   void 단계가_30개를_넘으면_STEP_LIMIT으로_멈추고_시세가_없으면_누적_비용은_null이다() {
@@ -206,6 +212,17 @@ class SpecUpGoalServiceTest {
                 .timer()
                 .count())
         .isEqualTo(2);
+    // 계산 시간은 히스토그램 버킷으로 낸다(서버에서 기간 p95를 정확히 계산, PM 총괄 12-01). 미리 계산한 백분위는 내지 않고 태그는 pick·stop 그대로다.
+    var pathConfig = distributions.get("loakraken.spec_up.path_compute");
+    assertThat(pathConfig.isPercentileHistogram()).isTrue();
+    assertThat(pathConfig.getPercentiles()).isNullOrEmpty();
+    var compute = meters.get("loakraken.spec_up.path_compute").timers();
+    assertThat(compute).isNotEmpty();
+    for (var timer : compute) {
+      assertThat(timer.getId().getTags())
+          .extracting(io.micrometer.core.instrument.Tag::getKey)
+          .containsExactlyInAnyOrder("pick", "stop");
+    }
   }
 
   /** 시세가 없는 단계는 고르지 않고 unpriced에 따로(지금 상태 기준, 전투력이 오르는 것만). 비용을 추측하지 않는다. */
@@ -215,6 +232,7 @@ class SpecUpGoalServiceTest {
     var path = service.path("목표테스트", SpecUpGoalService.Pick.DELTA, 30);
     assertThat(path.steps()).isEmpty();
     assertThat(path.stopReasonCode()).isEqualTo("NO_CANDIDATE");
+    assertThat(path.stopReason()).isEqualTo("시세가 있는 항목 가운데 전투력이 오르는 것을 모두 골랐어요.");
     assertThat(path.finalCombatPower()).isEqualByComparingTo(path.combatPower());
     assertThat(path.unpriced()).hasSize(4); // 보석 칸 4개(1 → 2레벨)
     assertThat(path.unpriced())
@@ -369,7 +387,7 @@ class SpecUpGoalServiceTest {
     // 비용을 모두 알면 아는 합 = 합계, 모르는 단계 0(PM 총괄 11-19).
     assertThat(path.knownCostTotal()).isEqualTo(480_000L);
     assertThat(path.unknownCostSteps()).isZero();
-    assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v7");
+    assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v8");
 
     when(specUp.armGuardEnabled()).thenReturn(false);
     var off = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
@@ -850,6 +868,10 @@ class SpecUpGoalServiceTest {
     var goalTimer = meters.find("loakraken.spec_up.goal_compute").timer();
     assertThat(goalTimer).as("목표 경로 계산 시간 타이머").isNotNull();
     assertThat(goalTimer.count()).isEqualTo(1);
+    // 분포는 히스토그램 버킷으로(서버에서 기간 p95, PM 총괄 12-01), 미리 계산한 백분위는 내지 않는다.
+    var goalConfig = distributions.get("loakraken.spec_up.goal_compute");
+    assertThat(goalConfig.isPercentileHistogram()).isTrue();
+    assertThat(goalConfig.getPercentiles()).isNullOrEmpty();
     assertThat(meters.counter("loakraken.spec_up.goal", "outcome", "busy").count()).isEqualTo(1);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "busy").count()).isEqualTo(1);
   }
@@ -1116,6 +1138,9 @@ class SpecUpGoalServiceTest {
     var gems = new java.util.ArrayList<CharacterLoadout.Gem>();
     for (int slot = 0; slot < 4; slot++)
       gems.add(new CharacterLoadout.Gem(slot, "1레벨 겁화의 보석", null, 1, "고대"));
+    // 나머지 칸은 10레벨(더 올릴 단계 없음): 빈 칸 채우기 단계 없이 네 칸의 이어 올리기만 본다.
+    for (int slot = 4; slot < CombatPowerGemModel.SLOT_COUNT; slot++)
+      gems.add(new CharacterLoadout.Gem(slot, "10레벨 겁화의 보석", null, 10, "고대"));
     var loadout =
         new CharacterLoadout(
             equipment,

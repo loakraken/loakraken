@@ -82,8 +82,11 @@ public record CharacterAnalysis(
       }
       if (detail.quality() != null) {
         quality.add(detail.quality());
-        if (WEAPON_ARMOR_TYPES.contains(item.type())) weaponArmor.add(detail.quality());
-        else if (ACCESSORY_TYPES.contains(item.type())) accessory.add(detail.quality());
+        // Type이 없는 장비는 부위별 품질에 넣지 않는다(Set.contains(null)은 예외, #1179).
+        if (item.type() != null && WEAPON_ARMOR_TYPES.contains(item.type()))
+          weaponArmor.add(detail.quality());
+        else if (item.type() != null && ACCESSORY_TYPES.contains(item.type()))
+          accessory.add(detail.quality());
       }
       var point = detail.arkPassivePoint();
       if (point != null && point.name() != null && point.value() != null)

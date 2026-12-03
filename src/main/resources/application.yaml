@@ -277,6 +277,10 @@ spec-up:
   # 팔 보호구(완갑) 재련 줄: 기본 켬. 끄면 목록과 줄 상세에서 완갑 줄을 뺀다(되돌리기 없이 숨김).
   arm-guard:
     enabled: ${SPEC_UP_ARM_GUARD_ENABLED:true}
+  # 아바타 등급 줄: 기본 끔. 켜면 부위마다 더 높은 영웅·전설 목표 줄(전투력은 시뮬레이터 AVATAR_GRADE, 비용 미확정). 시뮬레이터 아바타 등급
+  # 스위치(COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED)도 켜져 있어야 줄이 생긴다. 계산 검증 판정·웹 짝 뒤 켠다. 요청마다 읽는다.
+  avatar-grade:
+    enabled: ${SPEC_UP_AVATAR_GRADE_ENABLED:false}
   # 스펙업 목록·줄 상세를 새로 만드는 동시 수(인스턴스). 0이면 처리기 수의 절반(최소 1). 같은 입력의 목록은 60초 캐시, 주소마다 하나.
   list:
     max-concurrent: ${SPEC_UP_LIST_MAX_CONCURRENT:0}

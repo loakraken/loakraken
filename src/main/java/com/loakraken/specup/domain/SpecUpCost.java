@@ -214,6 +214,15 @@ public record SpecUpCost(
           "CORE_COST_UNCONFIRMED",
           "코어 포인트를 올리는 비용(젬 교체·가공)을 아직 확인하지 않아 비용을 계산하지 않았어요.");
 
+  /** 아바타 등급(PM 총괄 12-04): 아바타 시세(거래소)를 아직 쓰지 않아 올리는 비용을 계산하지 않는다. */
+  public static final SpecUpCost AVATAR_COST_UNCONFIRMED =
+      new SpecUpCost(
+          "GOLD",
+          null,
+          "UNKNOWN",
+          "AVATAR_COST_UNCONFIRMED",
+          "아바타를 사는 비용(거래소 시세)을 아직 받지 않아 비용을 계산하지 않았어요.");
+
   /** 팔 보호구(완갑) 재련(#575). */
   public static final SpecUpCost ARM_GUARD_COST_UNCONFIRMED =
       new SpecUpCost(

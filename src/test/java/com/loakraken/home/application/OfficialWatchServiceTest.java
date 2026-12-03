@@ -181,6 +181,35 @@ class OfficialWatchServiceTest {
   }
 
   /**
+   * 보안 #1285 지적(12-03): 이벤트 키는 열 길이(VARCHAR(512), 글자 = 코드 포인트)에 맞춰 코드 포인트로 자른다. UTF-16 단위로 512에서
+   * 자르면 이모지 제목(256글자 = 512단위)의 '|시작 시각'이 잘려 나가 시작이 다른 두 이벤트가 같은 키가 되고, 주소에 이모지가 있으면 짝 잃은 서로게이트가
+   * 남는다.
+   */
+  @Test
+  void 이벤트_키는_코드_포인트로_잘라_시작이_다른_같은_제목을_가르고_짝을_잃지_않는다() {
+    var service = service(true);
+    var title = "😀".repeat(300);
+    var first =
+        new NewsFeed.Event(title, null, NOW_KST.minusDays(1), NOW_KST.plusDays(10), null, null);
+    var second =
+        new NewsFeed.Event(title, null, NOW_KST.minusDays(2), NOW_KST.plusDays(10), null, null);
+    var url =
+        new NewsFeed.Event(
+            "주소 이벤트",
+            null,
+            NOW_KST.minusDays(1),
+            NOW_KST.plusDays(10),
+            null,
+            "https://lostark.game.onstove.com/News/Event/Views/a" + "😀".repeat(600));
+    service.observe(new NewsFeed(List.of(), List.of(first, second, url)), NOW);
+    assertThat(store.events).hasSize(3);
+    for (var key : store.events.keySet()) {
+      assertThat(key.codePointCount(0, key.length())).isLessThanOrEqualTo(512);
+      assertThat(Character.isHighSurrogate(key.charAt(key.length() - 1))).as(key).isFalse();
+    }
+  }
+
+  /**
    * 코드 리뷰 #1285 P3: 게시가 7일보다 오래된 공지·시작이 7일보다 오래된 이벤트는 처음 봐도 기록만 하고 알리지 않는다(스위치를 다시 켰을 때 쏟아지지 않게).
    */
   @Test

@@ -179,7 +179,7 @@ public class OfficialWatchService implements NewsObserver {
       var key = url != null ? url : title(event.title()) + "|" + event.startAt();
       rows.add(
           new OfficialWatchPort.EventRow(
-              key.length() > 512 ? key.substring(0, 512) : key,
+              eventKey(key),
               title(event.title()),
               event.startAt(),
               event.endAt(),
@@ -234,6 +234,18 @@ public class OfficialWatchService implements NewsObserver {
     // 코드 포인트로 자른다(UTF-16 단위로 자르면 짝 잃은 서로게이트가 남을 수 있음, 코드 리뷰 #1285).
     if (stripped.codePointCount(0, stripped.length()) <= TITLE_MAX) return stripped;
     return stripped.substring(0, stripped.offsetByCodePoints(0, TITLE_MAX));
+  }
+
+  /** 이벤트 키 열 길이(VARCHAR(512)). Postgres 글자 수 = 코드 포인트 수. */
+  static final int EVENT_KEY_MAX = 512;
+
+  /**
+   * 이벤트 키를 열 길이에 맞춰 코드 포인트로 자른다(보안 #1285 지적). UTF-16 단위로 자르면 이모지 제목의 '|시작 시각'이 잘려 다른 이벤트가 같은 키가
+   * 되거나, 서로게이트 쌍 가운데가 잘린다.
+   */
+  static String eventKey(String key) {
+    if (key.codePointCount(0, key.length()) <= EVENT_KEY_MAX) return key;
+    return key.substring(0, key.offsetByCodePoints(0, EVENT_KEY_MAX));
   }
 
   static String oneLine(String value) {

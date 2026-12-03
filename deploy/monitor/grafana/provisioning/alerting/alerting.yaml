@@ -415,3 +415,31 @@ groups:
         annotations:
           summary: "15분 안에 사용자 한도({{ $labels.bucket }}) 거절이 100번을 넘었다."
           description: "먼저: api 로그의 event=client_limit_reject 줄(client는 해시 앞부분이라 개인정보 없음)에서 같은 client·route가 반복되는지 → 한 곳이 계속 두드리는 것이면 Cloudflare에서 막는 것을 검토. 여러 키에 고르게 퍼져 있으면 한도가 너무 낮은 것일 수 있다(공개 뒤 실측으로 조정)."
+
+      - uid: loakraken-official-watch-part2
+        title: 공식 2부·개편 공지 새로 올라옴
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: loakraken-prometheus
+            model:
+              refId: A
+              instant: true
+              # 공식 소식 감시(일일 배치 ③)가 새 공지 제목에서 PART2 말(2부·개편·쇼케이스·LOA ON, 설정)을 찾으면 늘어난다. 정기 업데이트 내역은 kind=UPDATE라 이 경보에 들지 않는다.
+              expr: sum(increase(loakraken_official_watch_new_total{application="loakraken",kind="PART2"}[30m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: ticket }
+        annotations:
+          summary: 30분 안에 공식 공지 목록에 2부·개편·쇼케이스·LOA ON 제목의 새 공지가 올라왔다.
+          description: "먼저: api 로그의 event=official_watch_new kind=PART2 줄(공지 번호·게시 시각·제목, 공식 공개 글이라 개인정보 없음) → 공식 공지 화면에서 그 번호를 연다. 2부 날짜·개편 내용이면 PM 총괄에 알린다(계산·스위치 일정). 알림이 아닌 공지가 잡혔으면 PART2 말(official-watch.part2-keywords)을 고친다."

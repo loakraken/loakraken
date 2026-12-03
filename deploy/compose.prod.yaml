@@ -201,6 +201,8 @@ services:
       SHOP_NOTICE_ENABLED: ${SHOP_NOTICE_ENABLED:-false}
       SHOP_NOTICE_CRON: "${SHOP_NOTICE_CRON:-0 10 10 * * *}"
       SHOP_NOTICE_SLACK_WEBHOOK_FILE: /run/secrets/slack_webhook_shop
+      # 공식 소식 감시(일일 배치 ③). 켜면 30분마다 안전 확인(공식 호출은 캐시가 지났을 때 2회까지). api에만 둔다.
+      OFFICIAL_WATCH_ENABLED: ${OFFICIAL_WATCH_ENABLED:-false}
       # 시드 목록(#255): 쉼표 구분 이름. 값은 운영 서버 stack.env에만 둔다(저장소 커밋 금지).
       STATS_SEED_ENABLED: ${STATS_SEED_ENABLED:-false}
       STATS_SEED_NAMES: ${STATS_SEED_NAMES:-}

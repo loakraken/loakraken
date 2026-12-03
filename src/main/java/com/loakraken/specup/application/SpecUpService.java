@@ -517,7 +517,8 @@ public class SpecUpService {
      */
     static final String AVATAR_KRAKEN = "KRAKEN_SCORE_AVATAR_MISMATCH";
 
-    static final String AVATAR_KRAKEN_TEXT = "이 캐릭터의 아바타 주스탯 %를 점수와 전투력이 다르게 읽어 크라켄 점수를 매기지 않았어요.";
+    static final String AVATAR_KRAKEN_TEXT =
+        "이 캐릭터의 아바타 주스탯 %를 읽지 못했거나 점수와 전투력이 다르게 읽어 크라켄 점수를 매기지 않았어요.";
 
     Candidate withKrakenReason(String code, String text) {
       return new Candidate(

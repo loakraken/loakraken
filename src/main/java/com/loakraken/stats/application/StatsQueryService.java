@@ -74,6 +74,14 @@ public class StatsQueryService {
 
   private com.loakraken.character.application.CombatPowerGuard guard;
 
+  private DailySnapshotPort dailySnapshots;
+
+  /** 일별 스냅숏 읽기(v0.3.20). 없으면(단위 시험) 어제 순위를 주지 않는다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void dailySnapshots(DailySnapshotPort dailySnapshots) {
+    this.dailySnapshots = dailySnapshots;
+  }
+
   /** 2부 대비 막기(계약 2026-11-28). 없으면(단위 시험) 거르지 않는다. */
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void guard(com.loakraken.character.application.CombatPowerGuard guard) {
@@ -667,15 +675,80 @@ public class StatsQueryService {
     return List.copyOf(result);
   }
 
+  /** 일별 스냅숏 날짜 목록에 넣는 최대 수(순위 보관 35일과 같음). */
+  static final int MAX_SNAPSHOT_DATES = DailySnapshotService.KEEP_RANK_DAYS;
+
+  /**
+   * latest(마지막 집계) 뒤에 만들어진 일별 스냅숏 날짜(최신순, 두 종류가 지금 처리정지 목록 값으로 있는 날만). 일별 population은 그날 직업 비율
+   * 분모(저장한 칸 합)다. 읽지 못하면 latest만 준다.
+   */
   public SnapshotsResult snapshots() {
     var summary = summary(StatsConditions.defaults());
-    return new SnapshotsResult(
-        List.of(
-            new SnapshotInfo(
-                StatsRules.SNAPSHOT_LATEST,
-                summary.meta().aggregatedAt(),
-                summary.meta().population())));
+    var result = new java.util.ArrayList<SnapshotInfo>();
+    result.add(
+        new SnapshotInfo(
+            StatsRules.SNAPSHOT_LATEST,
+            summary.meta().aggregatedAt(),
+            summary.meta().population()));
+    if (dailySnapshots != null)
+      try {
+        for (var day : dailySnapshots.builtDays(MAX_SNAPSHOT_DATES))
+          result.add(new SnapshotInfo(day.date().toString(), day.builtAt(), day.population()));
+      } catch (DataAccessException exception) {
+        log.warn(
+            "event=daily_snapshot_dates_unavailable exceptionType={}",
+            exception.getClass().getSimpleName());
+      }
+    return new SnapshotsResult(List.copyOf(result));
   }
+
+  public static final int MIN_TREND_DAYS = 7;
+  public static final int MAX_TREND_DAYS = DailySnapshotService.KEEP_SHARE_DAYS;
+
+  /**
+   * 직업 비율 추이(전체 서버만). 오늘(KST)을 넣어 days일 안의, 지금 처리정지 목록 값으로 만든 날짜만 준다(빠진 날은 없음). 1~4명 칸은 null 그대로이고
+   * share도 null이다. share = characters / 그날 population(저장한 칸 합) %.
+   */
+  public ClassShareTrendResult classShareTrend(int days) {
+    if (days < MIN_TREND_DAYS || days > MAX_TREND_DAYS)
+      throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
+    var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
+    return cached(
+        "class-share-trend:" + days + ":" + today,
+        ClassShareTrendResult.class,
+        () -> {
+          if (dailySnapshots == null) return new ClassShareTrendResult(days, List.of());
+          var dates =
+              dailySnapshots.shares(today.minusDays(days - 1)).stream()
+                  .map(
+                      day ->
+                          new ClassShareDay(
+                              day.date(),
+                              day.population(),
+                              day.rows().stream()
+                                  .map(
+                                      row ->
+                                          new ClassShare(
+                                              row.className(),
+                                              row.characters(),
+                                              row.dealers(),
+                                              row.supports(),
+                                              row.characters() == null || day.population() == 0
+                                                  ? null
+                                                  : share(row.characters(), day.population())))
+                                  .toList()))
+                  .toList();
+          return new ClassShareTrendResult(days, dates);
+        });
+  }
+
+  public record ClassShare(
+      String className, Long characters, Long dealers, Long supports, BigDecimal share) {}
+
+  public record ClassShareDay(
+      java.time.LocalDate date, long population, List<ClassShare> classes) {}
+
+  public record ClassShareTrendResult(int days, List<ClassShareDay> dates) {}
 
   /**
    * 수집품(내실) 랭킹(#295). 조건 중 server·activeDays만 쓴다. 모집단은 원정대(또는 캐릭터 행) 수이고, 30 미만이면
@@ -1049,6 +1122,12 @@ public class StatsQueryService {
     int offset = (page - 1) * size;
     if (offset > MAX_RANKING_OFFSET)
       throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
+    // 일별 스냅숏과 비교하는 보기(필터 없음·서버만·직업 하나만)면 어제(KST) 날짜. 캐시 키에 넣어 날이 바뀌면 다시 센다.
+    var column = snapshotColumn(conditions, classEngraving);
+    var previous =
+        column == null || dailySnapshots == null
+            ? null
+            : java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST)).minusDays(1);
     return cached(
         "ranking:"
             + metric
@@ -1058,9 +1137,9 @@ public class StatsQueryService {
             + size
             + ":"
             + key(conditions)
-            + (classEngraving == null
-                ? ""
-                : ":ce=" + ClassEngravingCatalog.compact(classEngraving)),
+            + (classEngraving == null ? "" : ":ce=" + ClassEngravingCatalog.compact(classEngraving))
+            + ":prev="
+            + (previous == null ? "-" : previous),
         RankingResult.class,
         () -> {
           var now = clock.instant();
@@ -1069,6 +1148,8 @@ public class StatsQueryService {
                   conditions, conditions.since(now), metric, offset, size, classEngraving);
           var meta = meta(conditions, result.total(), now);
           Long unknown = classEngraving == null ? null : unknownOrNull(conditions);
+          // 어제 순위는 이 응답에 든 행(지금 모집단, 처리정지 제외)에만 붙인다(보안 12-02). 같은 읽기 묶음의 마지막 질의로 둔다.
+          var compared = previousRanks(previous, metric, column, result.rows());
           boolean ready = meta.sampleStatus() == SampleStatus.READY;
           return new RankingResult(
               meta,
@@ -1093,12 +1174,48 @@ public class StatsQueryService {
                             row.arkPassive(),
                             row.estherWeapon(),
                             row.imageUrl(),
-                            conditions.guild() == null ? null : row.guildName());
+                            conditions.guild() == null ? null : row.guildName(),
+                            compared == null ? null : compared.ranks().get(row.characterId()));
                       })
                   .toList(),
               classEngraving,
-              unknown);
+              unknown,
+              compared == null ? null : compared.date());
         });
+  }
+
+  /**
+   * 일별 스냅숏과 비교하는 보기면 그 보기의 순위 열. 조건이 기본값이고 서버 하나만·직업 하나만 다르면 rank_server·rank_class, 모두 기본값이면
+   * rank_all. 그 밖(역할·직업 여러 개·길드·직업 각인·레벨·전투력 범위·대표만·기간)은 null(비교하지 않음).
+   */
+  static String snapshotColumn(StatsConditions conditions, String classEngraving) {
+    if (classEngraving != null) return null;
+    var defaults = StatsConditions.defaults();
+    if (conditions.equals(defaults)) return "rank_all";
+    if (conditions.server() != null && conditions.equals(defaults.withServer(conditions.server())))
+      return "rank_server";
+    if (conditions.className() != null
+        && conditions.equals(defaults.withClassName(conditions.className()))) return "rank_class";
+    return null;
+  }
+
+  private record Compared(java.time.LocalDate date, java.util.Map<java.util.UUID, Long> ranks) {}
+
+  /** 어제 RANK가 지금 처리정지 목록 값으로 있으면 그 행들의 어제 순위. 없거나 읽지 못하면 null(비교하지 않음, fail-closed). */
+  private Compared previousRanks(
+      java.time.LocalDate previous, Metric metric, String column, List<StatsPort.RankingRow> rows) {
+    if (previous == null || dailySnapshots == null) return null;
+    try {
+      if (!dailySnapshots.rankBuilt(previous)) return null;
+      var ids =
+          rows.stream().map(StatsPort.RankingRow::characterId).filter(id -> id != null).toList();
+      return new Compared(previous, dailySnapshots.ranks(previous, metric.name(), column, ids));
+    } catch (org.springframework.dao.DataAccessException exception) {
+      log.warn(
+          "event=ranking_previous_unavailable exceptionType={}",
+          exception.getClass().getSimpleName());
+      return null;
+    }
   }
 
   /**
@@ -1626,7 +1743,9 @@ public class StatsQueryService {
       StatsPort.EstherWeapon estherWeapon,
       String imageUrl,
       /** 길드 필터를 줬을 때만 그 캐릭터의 길드 이름. 그 밖에는 null(응답에서 빠짐). */
-      String guildName) {}
+      String guildName,
+      /** 어제 같은 보기의 순위. 비교하지 않거나 어제 없던 캐릭터면 null(응답에서 빠짐). */
+      Long previousRank) {}
 
   /** 수집품 랭킹 결과(#295). unit은 ROSTER·CHARACTER(응답에서는 문자열). */
   public record CollectibleRankingResult(
@@ -1778,7 +1897,9 @@ public class StatsQueryService {
       int size,
       List<RankedCharacter> rows,
       String classEngraving,
-      Long classEngravingUnknown)
+      Long classEngravingUnknown,
+      /** 어제(KST) 일별 스냅숏과 비교했으면 그 날짜. 비교하지 않는 보기·스냅숏이 없으면 null. */
+      java.time.LocalDate previousSnapshotDate)
       implements ListsCharacters {
     @Override
     public List<StatsPort.Named> listedCharacters() {

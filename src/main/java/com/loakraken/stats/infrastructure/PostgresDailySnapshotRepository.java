@@ -172,6 +172,105 @@ class PostgresDailySnapshotRepository implements DailySnapshotPort {
     return new Purged(rankRows, stale.size());
   }
 
+  @Override
+  @Transactional(readOnly = true, timeout = 5)
+  public boolean rankBuilt(LocalDate date) {
+    return jdbc.sql(
+            "SELECT EXISTS (SELECT 1 FROM stats_daily_run WHERE snapshot_date = :date"
+                + " AND kind = 'RANK' AND exclusion_revision = "
+                + CURRENT
+                + ")")
+        .param("date", date)
+        .query(Boolean.class)
+        .single();
+  }
+
+  /** 순위 열(호출하는 쪽이 고정 값만 준다 — 값을 SQL에 잇기 때문에 이 목록 밖이면 거절). */
+  private static final java.util.Set<String> RANK_COLUMNS =
+      java.util.Set.of("rank_all", "rank_server", "rank_class");
+
+  @Override
+  @Transactional(readOnly = true, timeout = 5)
+  public java.util.Map<java.util.UUID, Long> ranks(
+      LocalDate date, String metric, String column, java.util.Collection<java.util.UUID> ids) {
+    if (!RANK_COLUMNS.contains(column)) throw new IllegalArgumentException("순위 열: " + column);
+    var result = new java.util.HashMap<java.util.UUID, Long>();
+    if (ids.isEmpty()) return result;
+    jdbc.sql(
+            "SELECT character_id, "
+                + column
+                + " FROM ranking_daily WHERE snapshot_date = :date AND metric = :metric"
+                + " AND character_id IN (:ids)")
+        .param("date", date)
+        .param("metric", metric)
+        .param("ids", java.util.List.copyOf(ids))
+        .query(
+            (java.sql.ResultSet row) -> {
+              result.put(row.getObject(1, java.util.UUID.class), row.getLong(2));
+            });
+    return result;
+  }
+
+  @Override
+  @Transactional(readOnly = true, timeout = 10)
+  public List<ShareDay> shares(LocalDate from) {
+    var days = new java.util.LinkedHashMap<LocalDate, ShareDay>();
+    jdbc.sql(
+            "SELECT r.snapshot_date, r.population FROM stats_daily_run r"
+                + " WHERE r.kind = 'CLASS_SHARE' AND r.snapshot_date >= :from"
+                + " AND r.exclusion_revision = "
+                + CURRENT
+                + " ORDER BY r.snapshot_date")
+        .param("from", from)
+        .query(
+            (java.sql.ResultSet row) -> {
+              var date = row.getObject(1, LocalDate.class);
+              days.put(date, new ShareDay(date, row.getLong(2), new java.util.ArrayList<>()));
+            });
+    if (days.isEmpty()) return List.of();
+    jdbc.sql(
+            "SELECT snapshot_date, class_name, characters, dealers, supports FROM class_share_daily"
+                + " WHERE snapshot_date IN (:dates) ORDER BY snapshot_date, class_name")
+        .param("dates", List.copyOf(days.keySet()))
+        .query(
+            (java.sql.ResultSet row) -> {
+              var day = days.get(row.getObject(1, LocalDate.class));
+              if (day != null)
+                day.rows()
+                    .add(
+                        new ShareRow(
+                            row.getString(2),
+                            (Long) row.getObject(3),
+                            (Long) row.getObject(4),
+                            (Long) row.getObject(5)));
+            });
+    return days.values().stream()
+        .map(day -> new ShareDay(day.date(), day.population(), List.copyOf(day.rows())))
+        .toList();
+  }
+
+  @Override
+  @Transactional(readOnly = true, timeout = 5)
+  public List<BuiltDay> builtDays(int limit) {
+    return jdbc.sql(
+            "SELECT s.snapshot_date, GREATEST(r.built_at, s.built_at), s.population"
+                + " FROM stats_daily_run s JOIN stats_daily_run r"
+                + " ON r.snapshot_date = s.snapshot_date AND r.kind = 'RANK'"
+                + " WHERE s.kind = 'CLASS_SHARE' AND s.exclusion_revision = "
+                + CURRENT
+                + " AND r.exclusion_revision = "
+                + CURRENT
+                + " ORDER BY s.snapshot_date DESC LIMIT :limit")
+        .param("limit", limit)
+        .query(
+            (row, i) ->
+                new BuiltDay(
+                    row.getObject(1, LocalDate.class),
+                    row.getObject(2, java.time.OffsetDateTime.class).toInstant(),
+                    row.getLong(3)))
+        .list();
+  }
+
   private void insertRun(
       LocalDate date, String kind, Instant builtAt, String revision, long rows, Long population) {
     jdbc.sql(

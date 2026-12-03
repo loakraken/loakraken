@@ -170,10 +170,32 @@ public class StatsController {
             stats.levelCombatPower(filter.toConditions())));
   }
 
+  @GetMapping(
+      value = "/api/v1/stats/class-share-trend",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "직업 비율 추이",
+      description =
+          "일별 스냅숏(매일 03:10 KST, 랭킹·통계 기본 조건)으로 센 직업별 인원과 비율의 추이입니다. 전체 서버만 줍니다(서버별 칸 없음). 1~4명 칸은 비우고(null), 비율의 분모는 보이는 칸의 합입니다. 만든 날만 있습니다. 처리정지 목록이 바뀌면 그 전에 만든 날은 빠집니다. "
+              + "400 INVALID_REQUEST(days가 7~365 밖), 503 STATS_UNAVAILABLE")
+  @StandardErrors
+  public ApiResponse<StatsResponses.StatsClassShareTrendResponse> classShareTrend(
+      @Parameter(description = "기간(일, 오늘 포함, 7~365)")
+          @RequestParam(required = false)
+          @Min(7)
+          @Max(365)
+          Integer days) {
+    return ApiResponse.of(
+        StatsSuccessCode.STATS_CLASS_SHARE_TREND_SUCCESS,
+        StatsResponses.StatsClassShareTrendResponse.from(
+            stats.classShareTrend(days == null ? 30 : days)));
+  }
+
   @GetMapping(value = "/api/v1/stats/snapshots", produces = MediaType.APPLICATION_JSON_VALUE)
   @Operation(
       summary = "기준일 목록",
-      description = "현재는 latest(마지막 집계)만 제공합니다. 일별 06:00 KST 스냅샷은 다음 단계입니다. 503 STATS_UNAVAILABLE")
+      description =
+          "latest(마지막 집계)와 그 뒤 일별 스냅숏 날짜(KST, 최신순, 최대 35개, 만든 날만)입니다. 일별 날짜의 population은 그날 직업 비율 분모입니다. 503 STATS_UNAVAILABLE")
   @StandardErrors
   public ApiResponse<StatsResponses.StatsSnapshotsResponse> snapshots() {
     return ApiResponse.of(

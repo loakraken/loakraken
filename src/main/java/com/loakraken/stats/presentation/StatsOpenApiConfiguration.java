@@ -22,6 +22,7 @@ class StatsOpenApiConfiguration {
               StatsResponses.StatsGemLevelsResponse.class,
               StatsResponses.StatsLevelCombatPowerResponse.class,
               StatsResponses.StatsSnapshotsResponse.class,
+              StatsResponses.StatsClassShareTrendResponse.class,
               StatsResponses.StatsRankingResponse.class,
               StatsResponses.StatsEfficiencyRankingResponse.class,
               StatsResponses.StatsCharacterRankResponse.class))

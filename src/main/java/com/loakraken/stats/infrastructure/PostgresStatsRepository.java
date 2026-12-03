@@ -1064,7 +1064,8 @@ class PostgresStatsRepository implements StatsPort {
                       arkPassive(row),
                       estherWeapon(row),
                       row.getString("image_url"),
-                      row.getString("guild_name")));
+                      row.getString("guild_name"),
+                      row.getObject("character_id", java.util.UUID.class)));
             });
     // 요청 페이지가 범위를 넘으면 행이 없어 total을 따로 센다.
     if (rows.isEmpty())

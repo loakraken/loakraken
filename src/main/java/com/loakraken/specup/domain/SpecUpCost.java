@@ -96,6 +96,29 @@ public record SpecUpCost(
         BigDecimal.valueOf(pheon).setScale(2, RoundingMode.HALF_UP));
   }
 
+  /** 서포터 코어 젬 교체 비용의 기준 문장(서포터는 전투력 계산이 없어 점수만 말한다, 계산 검증 12-04). */
+  public static final String CORE_GEM_SWAP_SUPPORT_BASIS =
+      "젬 하나를 사서 가공해 바꿔 이 포인트를 맞출 때의 기대 비용(젬 시세·가공 골드)과 기대 서포터 점수 변화예요. 바꾸는 젬의 옵션이 빠지는 것까지 넣었어요. 페온은 골드에 넣지 않았고, 이 방법으로 셈한 기대 비용이라 실제보다 높을 수 있어요.";
+
+  /**
+   * 서포터 코어 젬 교체 기대 골드(PM 총괄·계산 검증 12-04): 비용 식은 딜러와 같고(역할과 상관없음) code·기준 문장만 서포터용이다(같은 code는 늘 같은
+   * 문장).
+   */
+  public static SpecUpCost coreGemSwapSupport(
+      double gold, double pheon, java.time.Instant observedAt) {
+    return new SpecUpCost(
+        "GOLD",
+        Math.round(gold),
+        "OK",
+        "CORE_GEM_SWAP_EXPECTED_SUPPORT",
+        CORE_GEM_SWAP_SUPPORT_BASIS,
+        gold,
+        observedAt,
+        false,
+        null,
+        BigDecimal.valueOf(pheon).setScale(2, RoundingMode.HALF_UP));
+  }
+
   /** 깨달음 카르마 레벨 기대 골드(반올림 전 값으로 효율 계산). */
   public static SpecUpCost karma(double gold) {
     return new SpecUpCost(

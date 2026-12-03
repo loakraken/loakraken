@@ -12,9 +12,18 @@ public final class ArkGridGemEffectValue {
   /** 크라켄 점수 엔진이 읽는 젬 효과 이름(이 순서). */
   public static final List<String> NAMES = List.of("공격력", "추가 피해", "보스 피해");
 
+  /**
+   * 서포터 젬 효과(서포터 점수식이 읽음, 서포터 코어 젬 교체 PM 총괄 12-04): 아군 공격 강화 13/100, 아군 피해 강화 21/400, 낙인력 1/6. 저장
+   * 원문과 계산 검증 원문의 (이름, 레벨) 43칸에서 불일치 0(같은 버림 식). 딜러 셋은 그대로다.
+   */
   private static final Map<String, long[]> RATES =
       Map.of(
-          "공격력", new long[] {11, 300}, "추가 피해", new long[] {97, 1200}, "보스 피해", new long[] {1, 12});
+          "공격력", new long[] {11, 300},
+          "추가 피해", new long[] {97, 1200},
+          "보스 피해", new long[] {1, 12},
+          "아군 공격 강화", new long[] {13, 100},
+          "아군 피해 강화", new long[] {21, 400},
+          "낙인력", new long[] {1, 6});
 
   private ArkGridGemEffectValue() {}
 

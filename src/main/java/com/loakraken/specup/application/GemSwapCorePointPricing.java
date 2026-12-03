@@ -73,13 +73,29 @@ class GemSwapCorePointPricing implements CorePointPricing {
   @Override
   public Map<Integer, Swap> swaps(
       CharacterResult snapshot, CharacterLoadout.GridSlot core, List<Integer> targetPoints) {
+    return swaps(snapshot, core, targetPoints, null);
+  }
+
+  /**
+   * 서포터(PM 총괄·계산 검증 12-04): 시뮬레이터 전투력이 없어 supportValuer(성공한 끝의 기대 Δ서포터 점수)로 고른다. 비용 쪽(성공 조건·표·기대 젬
+   * 수·가공 골드·페온)은 딜러와 같다(역할과 상관없음). 끝의 가중도 딜러와 같고 열쇠만 서포터 젬 효과(아군 공격 강화·아군 피해 강화·낙인력)다. 고르기는 딜러 규칙과
+   * 같이 골드당 기대 Δ가 큰 것(이득이 없으면 덜 잃는 것, 같으면 싼 것). supportValuer가 없거나 서포터가 아닌 다른 이유로 막힌 캐릭터는 빈 값.
+   */
+  @Override
+  public Map<Integer, Swap> swaps(
+      CharacterResult snapshot,
+      CharacterLoadout.GridSlot core,
+      List<Integer> targetPoints,
+      SupportValuer supportValuer) {
     var result = new LinkedHashMap<Integer, Swap>();
+    var roleReason = CombatPowerSimulationService.roleReason(snapshot);
+    boolean support = roleReason != null && supportValuer != null;
     if (targetPoints.isEmpty()
         || core == null
         || core.index() == null
         || core.name() == null
         || core.gems() == null
-        || CombatPowerSimulationService.roleReason(snapshot) != null) return result;
+        || (roleReason != null && !support)) return result;
     var series = core.name().strip();
     var types =
         series.startsWith("질서")
@@ -98,13 +114,23 @@ class GemSwapCorePointPricing implements CorePointPricing {
       for (var type : types) {
         var evaluator = simulator.gemSwapEvaluator(snapshot, core.index(), gem.index(), type);
         if (evaluator == null || evaluator.reason() != null) continue;
-        var gains = stateGains(evaluator);
+        // 서포터는 전투력 변화를 쓰지 않는다(표 고르기는 성공 확률만 본다).
+        var gains = support ? new double[625] : stateGains(evaluator);
         for (var grade : GemRankingService.Grade.values()) {
           var unit = unitPrices.get(grade.label + "|" + type);
           if (unit == null) continue;
           for (var target : targetPoints) {
             var chosen = bestTable(evaluator, gains, grade, target);
-            // 성공할 수 없거나 성공한 끝 가운데 전투력을 셀 수 없는 곳이 있으면 이 교체는 쓰지 않는다(추측한 Δ를 내지 않음).
+            if (chosen != null && support) {
+              // 서포터의 이득 = 성공한 끝의 기대 Δ서포터 점수(끝마다 한 번만 잰다, supportValuer의 기억).
+              var ends = outcomes(evaluator, chosen.table(), target, true);
+              var delta = ends == null ? null : supportValuer.expectedDelta(ends);
+              chosen =
+                  delta == null
+                      ? null
+                      : new Chosen(chosen.table(), chosen.p(), delta.doubleValue());
+            }
+            // 성공할 수 없거나 성공한 끝 가운데 전투력(서포터는 점수)을 셀 수 없는 곳이 있으면 이 교체는 쓰지 않는다(추측한 Δ를 내지 않음).
             if (chosen == null || Double.isNaN(chosen.gain())) continue;
             double gems = 1 / chosen.p();
             double gold = gems * (unit.price() + chosen.table().expectedGold());
@@ -131,12 +157,16 @@ class GemSwapCorePointPricing implements CorePointPricing {
         result.put(
             target,
             new Swap(
-                SpecUpCost.coreGemSwap(chosen.gold(), chosen.pheon(), chosen.observedAt()),
-                chosen.gain(),
+                support
+                    ? SpecUpCost.coreGemSwapSupport(
+                        chosen.gold(), chosen.pheon(), chosen.observedAt())
+                    : SpecUpCost.coreGemSwap(chosen.gold(), chosen.pheon(), chosen.observedAt()),
+                // 서포터는 기대 전투력 변화율이 없다(줄은 역할 이유로 전투력 UNSUPPORTED, 순위는 크라켄 점수로).
+                support ? 0 : chosen.gain(),
                 chosen.gemIndex(),
                 chosen.type(),
                 chosen.grade(),
-                outcomes(chosen.evaluator(), chosen.table(), target)));
+                outcomes(chosen.evaluator(), chosen.table(), target, support)));
     }
     return result;
   }
@@ -164,7 +194,8 @@ class GemSwapCorePointPricing implements CorePointPricing {
   private Map<CorePointPricing.Outcome, Double> outcomes(
       CombatPowerSimulationService.GemSwapEvaluator evaluator,
       ArkGridGemProcessing.Table table,
-      int target) {
+      int target,
+      boolean support) {
     var options = evaluator.options();
     var terminal = table.terminal();
     var sums = new HashMap<CorePointPricing.Outcome, Double>();
@@ -184,11 +215,17 @@ class GemSwapCorePointPricing implements CorePointPricing {
                 var levels = evaluator.levelsAfter(w, options.get(a), e1, options.get(b), e2);
                 if (levels == null) return null;
                 var key =
-                    new CorePointPricing.Outcome(
-                        after,
-                        levels.getOrDefault("공격력", 0),
-                        levels.getOrDefault("추가 피해", 0),
-                        levels.getOrDefault("보스 피해", 0));
+                    support
+                        ? CorePointPricing.Outcome.support(
+                            after,
+                            levels.getOrDefault("아군 공격 강화", 0),
+                            levels.getOrDefault("아군 피해 강화", 0),
+                            levels.getOrDefault("낙인력", 0))
+                        : new CorePointPricing.Outcome(
+                            after,
+                            levels.getOrDefault("공격력", 0),
+                            levels.getOrDefault("추가 피해", 0),
+                            levels.getOrDefault("보스 피해", 0));
                 sums.merge(key, weight, Double::sum);
                 total += weight;
               }

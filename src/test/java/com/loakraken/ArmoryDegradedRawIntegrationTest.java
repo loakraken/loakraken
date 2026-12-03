@@ -271,7 +271,8 @@ class ArmoryDegradedRawIntegrationTest {
     serve(name, raw -> {});
     ok(get("/api/v1/characters/search?characterName=" + encode(name)));
     storedEfficiency(name);
-    var before = summaryRows(name);
+    // 요약은 효율 행 다음에 쓰이므로 행이 생길 때까지 기다린다(효율 행만 보고 읽으면 가끔 0행).
+    var before = awaitSummaryRows(name, 1);
     assertThat(before).hasSize(1);
 
     // 캐시를 비우고 같은 캐릭터를 바뀐 모양으로 다시 조회한다.
@@ -288,6 +289,19 @@ class ArmoryDegradedRawIntegrationTest {
     Thread.sleep(500);
 
     assertThat(summaryRows(name)).isEqualTo(before);
+  }
+
+  /**
+   * 장비 요약 행이 count개가 될 때까지 기다린다(최대 5초). 작업자는 효율 행을 먼저 쓰고 요약을 그 뒤에 쓰므로, 효율 행이 보였다고 요약이 있는 것은
+   * 아니다(12-02 전체 시험에서 본 간헐 실패).
+   */
+  private List<Map<String, Object>> awaitSummaryRows(String name, int count) throws Exception {
+    var rows = summaryRows(name);
+    for (int i = 0; i < 100 && rows.size() != count; i++) {
+      Thread.sleep(50);
+      rows = summaryRows(name);
+    }
+    return rows;
   }
 
   private List<Map<String, Object>> summaryRows(String name) {

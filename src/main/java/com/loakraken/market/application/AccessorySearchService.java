@@ -56,16 +56,31 @@ public class AccessorySearchService {
   private final AccessorySearchPolicy policy;
   private final MarketMetrics metrics;
   private final Clock clock;
+  private final AuctionSwitch auctionSwitch;
   private final ConcurrentHashMap<String, CompletableFuture<Result>> flights =
       new ConcurrentHashMap<>();
 
-  public AccessorySearchService(
+  /** 테스트: 경매장 스위치 켜짐. */
+  AccessorySearchService(
       AuctionSearchPort search,
       AccessorySearchStorePort store,
       LostArkRequestGate gate,
       AccessorySearchPolicy policy,
       MarketMetrics metrics,
       Clock clock) {
+    this(search, store, gate, policy, metrics, clock, AuctionSwitch.ON);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public AccessorySearchService(
+      AuctionSearchPort search,
+      AccessorySearchStorePort store,
+      LostArkRequestGate gate,
+      AccessorySearchPolicy policy,
+      MarketMetrics metrics,
+      Clock clock,
+      AuctionSwitch auctionSwitch) {
+    this.auctionSwitch = auctionSwitch;
     this.search = search;
     this.store = store;
     this.gate = gate;
@@ -76,6 +91,9 @@ public class AccessorySearchService {
 
   public Result search(Command command) {
     validate(command);
+    // 경매장 스위치가 꺼지면(2부 대비) 공식 호출·캐시 없이 빈 목록이다.
+    if (!auctionSwitch.on())
+      return new Result(0, command.page(), clock.instant(), false, true, 0, null, null);
     var query = query(command);
     String key = cacheKey(command, query);
     var cached = store.find(key);

@@ -567,6 +567,101 @@ class MarketAuctionServiceTest {
     assertThat(port.last).containsKey(one.lastKey());
   }
 
+  /**
+   * 경매장 스위치(2부 대비, PM 총괄 12-04): 꺼지면 경매장 공식 호출이 0이다(표 채우기·매물·예열·연마 채우기 모두). 칸은 PENDING이고, 켜져 있을 때
+   * 받아 둔 칸·마지막 값도 쓰지 않는다(개편 전 시세를 지금 값처럼 보이지 않게).
+   */
+  @Test
+  void 경매장_스위치가_꺼지면_공식_호출이_0이고_칸은_PENDING이며_남은_값도_쓰지_않는다() {
+    service.gems();
+    int before = port.searches;
+    assertThat(before).isEqualTo(5);
+    var gem = MarketAuctionService.gemQuery("겁화", 10, 1).key();
+    port.last.put(gem, new AuctionCell(2_000_000L, 3, NOW));
+    var polishKey =
+        MarketAuctionService.accessoryQuery(
+                Grade.ANCIENT,
+                Slot.EARRING,
+                List.of(
+                    AuctionCatalog.PolishOption.WEAPON_ATTACK_PERCENT,
+                    AuctionCatalog.PolishOption.ATTACK_PERCENT),
+                List.of(Level.MID, Level.MID),
+                null,
+                1)
+            .key();
+    port.cells.put(polishKey, new AuctionCell(6_000L, 3, NOW));
+    var off =
+        new MarketAuctionService(
+            port, port, gate, clock, new MarketMetrics(meters), Runnable::run, AuctionSwitch.OFF);
+
+    var gems = off.gems();
+    assertThat(gems).hasSize(20);
+    assertThat(gems)
+        .allMatch(
+            cell ->
+                cell.status() == MarketAuctionService.Status.PENDING
+                    && cell.cell() == null
+                    && !cell.stale()
+                    && cell.previousDayChangeRate() == null);
+    var cached = off.cachedGems();
+    assertThat(cached).hasSize(20);
+    assertThat(cached)
+        .allMatch(
+            cell ->
+                cell.status() == MarketAuctionService.Status.PENDING
+                    && cell.cell() == null
+                    && !cell.stale());
+    assertThat(off.accessories(Grade.ANCIENT, Role.DEALER, 70))
+        .allMatch(
+            slot ->
+                slot.cells().stream()
+                    .allMatch(
+                        cell ->
+                            cell.status() == MarketAuctionService.Status.PENDING
+                                && cell.cell() == null));
+    var gemPage = off.gemListings("겁화", 10, 1);
+    assertThat(gemPage.totalCount()).isZero();
+    assertThat(gemPage.items()).isEmpty();
+    var accessoryPage =
+        off.accessoryListings(
+            Grade.ANCIENT, Role.DEALER, Slot.NECKLACE, List.of(Level.HIGH, Level.HIGH), 70, 1);
+    assertThat(accessoryPage.totalCount()).isZero();
+    assertThat(accessoryPage.items()).isEmpty();
+    // 틀린 조건은 꺼져 있어도 400이다(입력 검사는 그대로).
+    assertThatThrownBy(() -> off.gemListings("겁화", 11, 1)).isInstanceOf(BusinessException.class);
+    assertThat(off.warmGems(5, () -> true, search -> search.get()).outcome()).isEqualTo("off");
+    assertThat(
+            off.warmAccessories(5, java.time.Duration.ZERO, () -> true, search -> search.get())
+                .outcome())
+        .isEqualTo("off");
+    var lines =
+        List.of(
+            new MarketAuctionService.PolishLine("공격력", true, "+0.95%"),
+            new MarketAuctionService.PolishLine("무기 공격력", true, "+1.80%"));
+    assertThat(off.polishPrice("귀걸이", lines, new MarketAuctionService.PolishFill(true)).status())
+        .isEqualTo(MarketAuctionService.PolishStatus.MISSING);
+    assertThat(off.cachedPolishPrice("귀걸이", lines).status())
+        .isEqualTo(MarketAuctionService.PolishStatus.MISSING);
+    assertThat(meters.counter("loakraken.market.polish_fill", "event", "auction_off").count())
+        .isEqualTo(1.0);
+    assertThat(port.searches).isEqualTo(before);
+  }
+
+  @Test
+  void 경매장_스위치는_정확히_false일_때만_꺼진다() {
+    assertThat(AuctionSwitch.parse("false")).isFalse();
+    assertThat(AuctionSwitch.parse(" FALSE ")).isFalse();
+    assertThat(AuctionSwitch.parse("true")).isTrue();
+    assertThat(AuctionSwitch.parse("")).isTrue();
+    assertThat(AuctionSwitch.parse("0")).isTrue();
+    assertThat(AuctionSwitch.parse("off")).isTrue();
+    assertThat(AuctionSwitch.parse("flase")).isTrue();
+    assertThat(AuctionSwitch.parse(null)).isTrue();
+    var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    assertThat(new AuctionSwitch("false", registry).on()).isFalse();
+    assertThat(registry.get("loakraken.market.auction.enabled").gauge().value()).isZero();
+  }
+
   private final class FakeAuctions implements AuctionPort, AuctionSearchPort {
     int searches;
     final Map<String, AuctionCell> cells = new HashMap<>();

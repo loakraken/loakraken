@@ -345,6 +345,35 @@ class AccessorySearchServiceTest {
     assertThat(calls).hasValue(0);
   }
 
+  /** 경매장 스위치가 꺼지면(2부 대비) 공식 호출·캐시 저장 없이 빈 목록이다. 틀린 조건은 그대로 400이다. */
+  @Test
+  void 경매장_스위치가_꺼지면_공식_호출_없이_빈_목록이다() {
+    var off =
+        new AccessorySearchService(
+            query -> {
+              calls.incrementAndGet();
+              return pages.apply(query);
+            },
+            store,
+            gate,
+            new AccessorySearchPolicy(20, 30, 3, Duration.ofSeconds(120)),
+            new MarketMetrics(new SimpleMeterRegistry()),
+            clock,
+            AuctionSwitch.OFF);
+    var result =
+        off.search(command(List.of(new PolishFilter(PolishOption.ENEMY_DAMAGE, Level.HIGH)), 50));
+    assertThat(result.items()).isEmpty();
+    assertThat(result.totalCount()).isZero();
+    assertThat(result.complete()).isTrue();
+    assertThat(result.scannedPages()).isZero();
+    assertThat(result.nextPage()).isNull();
+    assertThat(store.saved).isEmpty();
+    assertThatThrownBy(
+            () -> off.search(new Command(Slot.RING, Grade.RELIC, List.of(), 10, null, null, 1)))
+        .isInstanceOf(BusinessException.class);
+    assertThat(calls).hasValue(0);
+  }
+
   private static AuctionPage page(int size, long total, int mainStat) {
     var items = new ArrayList<AuctionListing>();
     for (int i = 0; i < size; i++) items.add(listing(mainStat, 1000L + i));

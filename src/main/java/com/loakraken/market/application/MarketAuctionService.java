@@ -53,6 +53,7 @@ public class MarketAuctionService {
   private final Clock clock;
   private final ReentrantLock fillLock = new ReentrantLock();
   private final MarketMetrics metrics;
+  private final AuctionSwitch auctionSwitch;
 
   // 일별 최저가 기록(최대 24회)은 요청 밖 단일 작업자가 쓴다(PM-백엔드 #139 P2). 대기열이 차면 버리고 다음 관측에서 다시 쓴다.
   private final java.util.concurrent.Executor dailyWriter;
@@ -63,7 +64,8 @@ public class MarketAuctionService {
       AuctionSearchPort search,
       LostArkRequestGate gate,
       Clock clock,
-      MarketMetrics metrics) {
+      MarketMetrics metrics,
+      AuctionSwitch auctionSwitch) {
     this(
         auctions,
         search,
@@ -77,7 +79,8 @@ public class MarketAuctionService {
             java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(200),
             Thread.ofVirtual().name("auction-daily-", 0).factory(),
-            new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()));
+            new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()),
+        auctionSwitch);
   }
 
   @jakarta.annotation.PreDestroy
@@ -93,6 +96,19 @@ public class MarketAuctionService {
       Clock clock,
       MarketMetrics metrics,
       java.util.concurrent.Executor dailyWriter) {
+    this(auctions, search, gate, clock, metrics, dailyWriter, AuctionSwitch.ON);
+  }
+
+  /** 테스트: 일별 기록 작업자와 경매장 스위치를 바꾼다. */
+  MarketAuctionService(
+      AuctionPort auctions,
+      AuctionSearchPort search,
+      LostArkRequestGate gate,
+      Clock clock,
+      MarketMetrics metrics,
+      java.util.concurrent.Executor dailyWriter,
+      AuctionSwitch auctionSwitch) {
+    this.auctionSwitch = auctionSwitch;
     this.dailyWriter = dailyWriter;
     this.metrics = metrics;
     this.auctions = auctions;
@@ -107,6 +123,7 @@ public class MarketAuctionService {
   }
 
   public List<GemCell> gems() {
+    if (!auctionSwitch.on()) return pendingGems();
     var cells = new LinkedHashMap<String, GemSpec>();
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
@@ -146,6 +163,7 @@ public class MarketAuctionService {
    * 주지 않는다(null).
    */
   public List<GemCell> cachedGems() {
+    if (!auctionSwitch.on()) return pendingGems();
     var result = new ArrayList<GemCell>();
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--) {
@@ -166,6 +184,20 @@ public class MarketAuctionService {
     return result;
   }
 
+  /**
+   * 경매장 스위치가 꺼졌을 때의 보석 표: 20칸 모두 PENDING, 값·전일 대비·마지막 값 없음(캐시도 읽지 않음). 스펙업 보석 비용은 이 칸으로
+   * PRICE_PENDING이 된다.
+   */
+  private static List<GemCell> pendingGems() {
+    var result = new ArrayList<GemCell>();
+    for (var kind : AuctionCatalog.GEM_KINDS)
+      for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
+        result.add(
+            new GemCell(
+                kind, level, AuctionCatalog.gemName(kind, level), null, null, Status.PENDING));
+    return result;
+  }
+
   public List<AccessorySlot> accessories(Grade grade, Role role, Integer minQuality) {
     var specs = new ArrayList<AccessorySpec>();
     for (var slot : Slot.values()) {
@@ -182,7 +214,13 @@ public class MarketAuctionService {
     var queries = new ArrayList<AuctionQuery>();
     for (var spec : specs) if (AuctionCatalog.shown(spec.levels())) queries.add(spec.query());
     for (var spec : specs) if (!AuctionCatalog.shown(spec.levels())) queries.add(spec.query());
-    var filled = fill(queries, LocalDate.now(clock.withZone(KST)));
+    // 경매장 스위치가 꺼지면 칸을 채우지도, 캐시를 읽지도 않는다(모두 PENDING).
+    Map<String, Filled> filled;
+    if (auctionSwitch.on()) filled = fill(queries, LocalDate.now(clock.withZone(KST)));
+    else {
+      filled = new LinkedHashMap<>();
+      for (var query : queries) filled.put(query.key(), new Filled(null, null));
+    }
     var slots = new ArrayList<AccessorySlot>();
     for (var slot : Slot.values()) {
       var cells = new ArrayList<AccessoryCell>();
@@ -217,6 +255,8 @@ public class MarketAuctionService {
 
   /** 매물 목록은 1회 검색이다. 1분 캐시하고 사용자 요청과 같은 게이트를 쓴다. */
   private AuctionPage listings(AuctionQuery query) {
+    // 경매장 스위치가 꺼지면 공식 호출·캐시 없이 빈 목록이다(입력 검사는 위에서 이미 했다).
+    if (!auctionSwitch.on()) return new AuctionPage(0, List.of(), clock.instant());
     String key = query.key() + ":" + query.pageNo();
     var cached = auctions.findListings(key);
     if (cached.isPresent()) return cached.get();
@@ -296,6 +336,7 @@ public class MarketAuctionService {
       int count,
       java.util.function.BooleanSupplier allow,
       java.util.function.Function<java.util.function.Supplier<AuctionPage>, AuctionPage> call) {
+    if (!auctionSwitch.on()) return new GemWarm(0, "off");
     var queries = new ArrayList<AuctionQuery>();
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
@@ -367,6 +408,7 @@ public class MarketAuctionService {
       java.time.Duration maxAge,
       java.util.function.BooleanSupplier allow,
       java.util.function.Function<java.util.function.Supplier<AuctionPage>, AuctionPage> call) {
+    if (!auctionSwitch.on()) return new GemWarm(0, "off");
     var queries = new ArrayList<>(ACCESSORY_WARM_QUERIES);
     var last = new java.util.HashMap<String, Instant>();
     for (var query : queries)
@@ -510,6 +552,8 @@ public class MarketAuctionService {
   private record PolishLookup(PolishPrice price, String event) {}
 
   private PolishLookup lookupPolish(Slot slot, List<PolishLine> lines, PolishFill fill) {
+    // 경매장 스위치가 꺼지면 캐시도 읽지 않고 MISSING이다(스펙업 연마 비용은 PENDING).
+    if (!auctionSwitch.on()) return new PolishLookup(PolishPrice.MISSING, "auction_off");
     var unsupported = new PolishLookup(PolishPrice.UNSUPPORTED, "unsupported");
     if (slot == null || lines == null || lines.isEmpty() || lines.size() > 3) return unsupported;
     var pairs = new ArrayList<java.util.Map.Entry<PolishOption, Level>>();

@@ -323,7 +323,8 @@ services:
       JAVA_TOOL_OPTIONS: "-XX:-UseBASE64Intrinsics ${API_JAVA_OPTS:--XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError}"
       # 클라이언트 IP 헤더를 믿는 프록시를 web 한 곳으로 한정한다(Tomcat RemoteIpValve 정규식). 사설 대역 전체를 믿지 않는다.
       # web 주소(WEB_APP_IP)와 맞아야 한다. 맞지 않으면 모든 접속이 web 주소 하나로 보여 사용자별 한도가 섞이므로 기본값 없이 필수로 둔다.
-      SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES: ${TRUSTED_PROXY_REGEX:?TRUSTED_PROXY_REGEX가 필요합니다(WEB_APP_IP와 같은 주소, env 예시 참고)}
+      # 옛 키 TRUSTED_PROXY_REGEX가 아니라 새 키를 읽는다: 같은 env 파일로 망을 나누기 전 compose로 되돌릴 때 옛 compose가 옛 web 주소를 그대로 믿게(옛 키는 env에서 바꾸지 않음).
+      SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES: ${APP_TRUSTED_PROXY_REGEX:?APP_TRUSTED_PROXY_REGEX가 필요합니다(WEB_APP_IP와 같은 주소, env 예시 참고)}
     secrets:
       - source: db_app_password
         target: DB_PASSWORD

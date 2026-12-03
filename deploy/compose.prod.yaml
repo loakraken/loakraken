@@ -116,6 +116,13 @@ services:
       ACCESSORY_BOARD: "${ACCESSORY_BOARD:-}"
       # 보석 시세 보드 /market/gems(web #2312). 정확히 off일 때만 꺼짐(비우면 켜짐). 2부 날 api MARKET_AUCTION_ENABLED=false와 같은 단계에서 off.
       GEM_BOARD: "${GEM_BOARD:-}"
+      # 아래 셋은 정확히 on일 때만 켜짐(비우면 모든 호스트에서 꺼짐, 새 계산 화면 규칙). 켤 때는 api 짝을 먼저 켠다.
+      # 재련 계산기 특수 재련 돌파석 가치 — api 짝 REFINING_SPECIAL_STONE_ENABLED.
+      SPECIAL_STONE: "${SPECIAL_STONE:-}"
+      # 캐릭터 통계 탭 순위 기록(web #2310) — api 순위 기록 경로가 운영에 있고 STATS_DAILY_SNAPSHOT_ENABLED가 켜진 뒤.
+      RANK_HISTORY: "${RANK_HISTORY:-}"
+      # 스펙업 목록 아바타 등급 줄(web #2314) — api 짝 SPEC_UP_AVATAR_GRADE_ENABLED(+ COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED).
+      SPEC_UP_AVATAR_GRADE: "${SPEC_UP_AVATAR_GRADE:-}"
       # 2부 날 web에서 뺄 종류 하나의 스위치(쉼표 목록, web #2174 — api SPEC_UP_REMOVED_KINDS와 짝). 비우면 지금과 같음. 2부 날에만 넣는다.
       WEB_REMOVED_KINDS: "${WEB_REMOVED_KINDS:-}"
       # 휘장 통계 탭 스위치(web #2264, 정확히 on일 때만 켜짐 — 비우면 꺼짐). api #1291이 운영에 있는 판에서만 켠다.

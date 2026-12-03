@@ -35,16 +35,34 @@ class AvatarPriceServiceTest {
 
   @Test
   void 신선한_값은_그대로_주고_매물_없음도_그대로다() {
-    store.cells.put(top.id(), new AvatarPrice.Entry(70_000L, NOW.minus(Duration.ofHours(5))));
+    store.cells.put(top.id(), new AvatarPrice.Entry(70_000L, NOW.minus(Duration.ofMinutes(30))));
     var ok = service.lookup("블레이드", "TOP", "LEGENDARY");
     assertThat(ok.status()).isEqualTo(AvatarPriceService.Status.OK);
     assertThat(ok.price()).isEqualTo(70_000L);
-    assertThat(ok.observedAt()).isEqualTo(NOW.minus(Duration.ofHours(5)));
+    assertThat(ok.observedAt()).isEqualTo(NOW.minus(Duration.ofMinutes(30)));
     var head = new AvatarPrice.Key("블레이드", AvatarPrice.Part.HEAD, AvatarPrice.Grade.HERO);
-    store.cells.put(head.id(), new AvatarPrice.Entry(null, NOW.minus(Duration.ofHours(1))));
+    store.cells.put(head.id(), new AvatarPrice.Entry(null, NOW.minus(Duration.ofMinutes(59))));
     assertThat(service.lookup("블레이드", "HEAD", "HERO").status())
         .isEqualTo(AvatarPriceService.Status.NO_LISTING);
+    // 1시간 안 값은 원함을 다시 쓰지 않는다(쓰기 줄이기).
     assertThat(store.wants).isEmpty();
+    verifyNoInteractions(markets);
+  }
+
+  /**
+   * 맞은 칸도 1시간이 지났으면 원함을 다시 남긴다(코드 리뷰 #1315 P3): 원함은 7일 지나면 지워지므로, 맞기만 하는 칸이 원함에서 빠져 예열이 다시 받지 않아
+   * 주마다 한 번 PENDING이 되지 않게.
+   */
+  @Test
+  void 맞은_칸도_1시간이_지났으면_원함을_다시_남긴다() {
+    store.cells.put(top.id(), new AvatarPrice.Entry(70_000L, NOW.minus(Duration.ofHours(5))));
+    var head = new AvatarPrice.Key("블레이드", AvatarPrice.Part.HEAD, AvatarPrice.Grade.HERO);
+    store.cells.put(head.id(), new AvatarPrice.Entry(null, NOW.minus(Duration.ofHours(2))));
+    assertThat(service.lookup("블레이드", "TOP", "LEGENDARY").status())
+        .isEqualTo(AvatarPriceService.Status.OK);
+    assertThat(service.lookup("블레이드", "HEAD", "HERO").status())
+        .isEqualTo(AvatarPriceService.Status.NO_LISTING);
+    assertThat(store.wants).containsEntry(top.id(), NOW).containsEntry(head.id(), NOW);
     verifyNoInteractions(markets);
   }
 

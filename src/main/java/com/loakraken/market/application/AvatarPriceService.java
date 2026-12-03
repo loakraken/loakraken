@@ -25,6 +25,9 @@ public class AvatarPriceService {
   /** 저장소 보관 기간(예열이 나이를 보고 다시 받을 수 있게 FRESH보다 조금 길게). */
   static final Duration KEEP = Duration.ofHours(7);
 
+  /** 맞은 칸의 원함을 다시 남기는 나이(예열의 다시 받기 5시간보다 짧게). */
+  static final Duration RENEW_AFTER = Duration.ofHours(1);
+
   public enum Status {
     OK,
     NO_LISTING,
@@ -64,16 +67,23 @@ public class AvatarPriceService {
     }
     if (entry.isPresent() && !entry.get().observedAt().isBefore(now.minus(FRESH))) {
       var value = entry.get();
+      // 맞은 칸도 1시간이 지났으면 원함을 다시 남긴다(코드 리뷰 #1315 P3): 원함은 7일 지나면 지워져, 맞기만 하는 칸이 예열에서 빠져 주마다 한 번
+      // PENDING이 되지 않게. 1시간 안이면 쓰지 않는다(쓰기 줄이기).
+      if (value.observedAt().isBefore(now.minus(RENEW_AFTER))) want(key.get(), now);
       return value.price() == null
           ? count(new Lookup(Status.NO_LISTING, null, value.observedAt()), "no_listing")
           : count(new Lookup(Status.OK, value.price(), value.observedAt()), "hit");
     }
-    try {
-      store.want(key.get(), now);
-    } catch (RuntimeException exception) {
-      // 원함을 남기지 못해도 줄은 PENDING이다(다음 요청이 다시 남긴다).
-    }
+    want(key.get(), now);
     return count(Lookup.PENDING, entry.isPresent() ? "stale" : "miss");
+  }
+
+  private void want(AvatarPrice.Key key, Instant now) {
+    try {
+      store.want(key, now);
+    } catch (RuntimeException exception) {
+      // 원함을 남기지 못해도 줄은 그대로다(다음 요청이 다시 남긴다).
+    }
   }
 
   /** 목록 캐시 키용: 그 직업 여덟 칸의 관측 시각(공식 호출·원함 없음). 칸 값이 바뀌면 키가 바뀌어 이전 목록을 주지 않는다. 읽지 못하면 빈 문자열. */

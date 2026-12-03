@@ -29,7 +29,7 @@ class CombatPowerEquipmentModelTest {
     JsonNode root;
     try (var input =
         new ClassPathResource(
-                "verification/combat-power/ref-a-equip-engraving-deltas-2026-10-10.json")
+                "verification/combat-power/baseline-a-equip-engraving-deltas-2026-10-10.json")
             .getInputStream()) {
       root = new JsonMapper().readTree(input);
     }
@@ -78,7 +78,7 @@ class CombatPowerEquipmentModelTest {
 
   @Test
   void 공식_각인_설명값이_계수표와_같은지_본다() {
-    // 기준 캐릭터 공식 설명(2026-10-10): 원한 L0 S2 21.75%, 아드레날린 L3 S3 1.73%·18.50%, 돌격대장 L0 40.00%.
+    // 표본 A 공식 설명(2026-10-10): 원한 L0 S2 21.75%, 아드레날린 L3 S3 1.73%·18.50%, 돌격대장 L0 40.00%.
     assertThat(matches(0, 2, "원한", "보스 및 레이드 몬스터에게 주는 피해가 21.75% 증가하지만, 받는 피해가 20.00% 증가한다."))
         .isTrue();
     assertThat(
@@ -187,7 +187,7 @@ class CombatPowerEquipmentModelTest {
     }
     // #344 표본의 기여 0(두 출처) 가운데 실드 관통은 공략 표와 달라 빠지고, 나머지 8종은 배수 1이다.
     try (var in =
-        new ClassPathResource("verification/combat-power/ref-a-engraving-cp-2026-10-11.json")
+        new ClassPathResource("verification/combat-power/baseline-a-engraving-cp-2026-10-11.json")
             .getInputStream()) {
       var sample = new JsonMapper().readTree(in);
       for (var name : sample.path("zeroContribution").path("twoSources")) {
@@ -195,7 +195,7 @@ class CombatPowerEquipmentModelTest {
         if ("실드 관통".equals(name.asText())) assertThat(factor).isNull();
         else assertThat(factor).as(name.asText()).isEqualByComparingTo("1");
       }
-      for (var name : sample.path("zeroContribution").path("refAOnly"))
+      for (var name : sample.path("zeroContribution").path("baselineAOnly"))
         assertThat(CombatPowerEquipmentModel.supportsEngraving(COEFFICIENTS, name.asText()))
             .isFalse();
     }
@@ -219,6 +219,23 @@ class CombatPowerEquipmentModelTest {
     assertThat(
             CombatPowerEquipmentModel.matchesOfficial(COEFFICIENTS, engraving("급소 타격", 3, 0, "설명")))
         .isTrue();
+  }
+
+  /**
+   * 깨진 % 값('1.10.30%'·'.10.30%')은 다른 숫자로 읽지 않고(뒤쪽 '10.30'을 잡지 않음) 읽지 못한 값이라 공식 설명과 같지 않다(예외도 아님, PM
+   * 총괄 11-30: #1178 코드 리뷰 P3를 #1175에).
+   */
+  @Test
+  void 깨진_퍼센트_값은_다른_숫자로_읽지_않는다() {
+    for (var description : List.of("적에게 주는 피해가 1.10.30% 증가한다.", "적에게 주는 피해가 .10.30% 증가한다.")) {
+      var engraving = engraving("기습의 대가", 4, 1, description);
+      org.assertj.core.api.Assertions.assertThatCode(
+              () ->
+                  assertThat(CombatPowerEquipmentModel.matchesOfficial(COEFFICIENTS, engraving))
+                      .as(description)
+                      .isFalse())
+          .doesNotThrowAnyException();
+    }
   }
 
   private static CharacterLoadout.PassiveEngraving engraving(

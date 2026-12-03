@@ -22,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
       "gem.enabled=true",
       "crit-speed.enabled=true",
       "combat-power-sim.enabled=true",
+      "combat-power-sim.gem-ranking.enabled=true",
       "ranking.collectibles.enabled=true",
       "ranking.rosters.enabled=true",
       "ranking.guilds.enabled=true",
@@ -56,6 +57,13 @@ class OpenApiIntegrationTest {
                 .at("/paths/~1api~1v1~1characters~1search/get/responses/429/description")
                 .asText())
         .startsWith("LOST_ARK_RATE_LIMITED");
+    // 젬 교체 순위(M49 2단계)는 스위치가 꺼져 있어도 계약 산출물에 경로·응답·스키마가 있어야 웹이 계약을 맞춘다(프론트2 11-22).
+    var gemRanking = document.at("/paths/~1api~1v1~1characters~1combat-power~1gem-ranking/post");
+    assertThat(gemRanking.isMissingNode()).as("gem-ranking 경로").isFalse();
+    assertThat(gemRanking.at("/responses/404/description").asText())
+        .contains("CHARACTER_NOT_CACHED");
+    assertThat(gemRanking.at("/responses/429/description").asText()).contains("GEM_RANKING_BUSY");
+    assertThat(document.at("/components/schemas/GemRankingResponse").isMissingNode()).isFalse();
     ApiContractFixture.write("openapi.json", response.body());
     // 다른 사이트 이름 금지(#261): OpenAPI 설명·예시는 계약 산출물로 웹에 넘어간다.
     SiteNames.assertAbsent(response.body());
@@ -73,6 +81,36 @@ class OpenApiIntegrationTest {
                 .asText())
         .isEqualTo("null");
     assertThat(document.at("/components/schemas/GemsResponse/type").asText()).isEqualTo("object");
+    // 단순 이름이 같은 두 레코드는 스키마를 따로 둔다: 캐릭터 보석 레벨별 개수(level, count)와 통계 아이템 레벨 구간(from, to, count).
+    assertThat(
+            document.at("/components/schemas/CharacterLevelCountResponse/properties").has("level"))
+        .isTrue();
+    assertThat(document.at("/components/schemas/LevelCountResponse/properties").has("from"))
+        .isTrue();
+    // 필수 규칙도 각자 스키마에(이름이 같은 다른 레코드의 규칙이 덮지 않게). 생성 문서는 required를 이름순으로 낸다.
+    assertThat(
+            document
+                .at("/components/schemas/CharacterLevelCountResponse/required")
+                .valueStream()
+                .map(n -> n.asText())
+                .toList())
+        .containsExactlyInAnyOrder("level", "count");
+    assertThat(
+            document
+                .at("/components/schemas/LevelCountResponse/required")
+                .valueStream()
+                .map(n -> n.asText())
+                .toList())
+        .containsExactlyInAnyOrder("from", "to", "count");
+    // 경매장 칸 기간: 저장이 없으면 recordedSince는 null(계약에 null 허용), 나머지는 필수.
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/AuctionCellHistoryResponse/properties/recordedSince/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
+    assertThat(document.at("/components/schemas/AuctionCellHistoryResponse/required").toString())
+        .contains("ruleVersion", "range", "recordedSince", "storedDays", "days");
     // 보석별 기본 공격력 %(#543): 두 필드 모두 required이고 null을 허용하며, 근거 값은 enum이 아닌 문자열이다(값이 늘 수 있음).
     assertThat(document.at("/components/schemas/GemResponse/required").toString())
         .contains("baseAttackPct", "baseAttackPctSource");
@@ -137,6 +175,41 @@ class OpenApiIntegrationTest {
         .contains("skills", "avatars", "collectibles");
     assertThat(document.at("/components/schemas/CharacterResponse/required").toString())
         .contains("tendencies", "decorations", "honorPoint", "townName", "avatars", "collectibles");
+    // 아바타별 성향(#833, v0.3.7부터 운영): 배포된 뒤의 릴리스라 필수 필드로 돌린다(#835). 덧입기 표시(overlay)는 아직 선택 필드.
+    assertThat(document.at("/components/schemas/AvatarResponse/required").toString())
+        .contains("effects", "tendencies")
+        .doesNotContain("overlay");
+    // 덧입기 표시(다음 릴리스): true/false/null(모름). api 배포 전까지 선택 필드, enum 아님.
+    var overlay = document.at("/components/schemas/AvatarResponse/properties/overlay");
+    assertThat(overlay.at("/anyOf").valueStream().map(n -> n.at("/type").asText()).toList())
+        .containsExactlyInAnyOrder("boolean", "null");
+    assertThat(overlay.toString()).doesNotContain("\"enum\"");
+    assertThat(
+            document.at("/components/schemas/AvatarResponse/properties/tendencies/type").asText())
+        .isEqualTo("array");
+    assertThat(document.at("/components/schemas/AvatarTendencyResponse/required").toString())
+        .contains("type", "point");
+    // 아바타 등급 편집(AVATAR_GRADE, 계약 초안 2026-11-29): 요청 kind에만 새 값, 응답의 kind·grade는 문자열(enum 아님). 새 응답
+    // 필드는
+    // 배포 순서 때문에 선택 필드.
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/kind/enum").toString())
+        .contains("AVATAR_GRADE");
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/part/type").asText())
+        .isEqualTo("string");
+    assertThat(document.at("/components/schemas/ChangeRequest/properties/grade/maxLength").asInt())
+        .isEqualTo(10);
+    assertThat(document.at("/components/schemas/ContributionResponse/properties/kind").toString())
+        .doesNotContain("\"enum\"");
+    assertThat(document.at("/components/schemas/CharacterResponse/required").toString())
+        .doesNotContain("avatarGrades");
+    assertThat(document.at("/components/schemas/AvatarGradeResponse/required").toString())
+        .contains("part", "grade", "overlay", "onePiece");
+    assertThat(document.at("/components/schemas/AvatarGradeResponse/properties/grade").toString())
+        .doesNotContain("\"enum\"");
+    assertThat(document.at("/components/schemas/CombatPowerOptionsResponse/required").toString())
+        .contains("braceletOptions")
+        .doesNotContain("avatarParts")
+        .doesNotContain("avatarTargetGrades");
     // 자동완성(#372): 필수 필드와 nullable 초상(프론트 10-12 05:32 계약 검증).
     assertThat(document.at("/components/schemas/CharacterSuggestResponse/required").toString())
         .contains("items");
@@ -192,6 +265,9 @@ class OpenApiIntegrationTest {
                   .asText())
           .as(field)
           .isEqualTo("null");
+    // 쓰지 않던 각인 그림 목록은 없앴다(#836).
+    assertThat(document.at("/paths/~1api~1v1~1markets~1engraving-icons").isMissingNode()).isTrue();
+    assertThat(document.at("/components/schemas/EngravingIconsResponse").isMissingNode()).isTrue();
     // 인기 길드(M21): 새 경로, 숫자 없이 순위·서버·길드 이름만(모두 필수).
     assertThat(document.at("/paths/~1api~1v1~1guilds~1popular/get").isMissingNode()).isFalse();
     assertThat(document.at("/components/schemas/GuildPopularResponse/required").toString())
@@ -214,6 +290,44 @@ class OpenApiIntegrationTest {
                   .asText())
           .as(field)
           .isEqualTo("null");
+    // 딜러 KRAKEN 전투력 멈춤(PM 총괄 11-21 (e)): 경로에 nullable 필드 둘(웹은 배포 전까지 optional).
+    for (var field : List.of("combatPowerStopOrder", "combatPowerStopReasonCode"))
+      assertThat(
+              document
+                  .at(
+                      "/components/schemas/SpecUpPathResponse/properties/"
+                          + field
+                          + "/anyOf/1/type")
+                  .asText())
+          .as(field)
+          .isEqualTo("null");
+    // 답이 연마·카르마 단계를 봤는지(프론트 11-21, v0.3.15): 경로·목표 답에 boolean 선택 필드 둘(null 아님, 배포 전까지 required 아님).
+    for (var schema : List.of("SpecUpPathResponse", "SpecUpGoalResponse"))
+      for (var field : List.of("polishStepsConsidered", "karmaStepsConsidered")) {
+        assertThat(document.at("/components/schemas/" + schema + "/required").toString())
+            .as(schema + "." + field)
+            .doesNotContain(field);
+        assertThat(
+                document
+                    .at("/components/schemas/" + schema + "/properties/" + field + "/type")
+                    .asText())
+            .as(schema + "." + field)
+            .isEqualTo("boolean");
+      }
+    // 아크 패시브 포인트 카르마 레벨(프론트 #1815 후속): 기존 응답에 nullable 선택 필드 추가(계약에서 required가 아니어서 웹 계약 동기화가
+    // 배포 순서와 상관없이 안전, 코드 리뷰 #1023 P3).
+    assertThat(document.at("/components/schemas/PassivePointResponse/required").toString())
+        .doesNotContain("karmaLevel");
+    assertThat(
+            document
+                .at("/components/schemas/PassivePointResponse/properties/karmaLevel")
+                .isMissingNode())
+        .isFalse();
+    assertThat(
+            document
+                .at("/components/schemas/PassivePointResponse/properties/karmaLevel/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
     // 에스더 무기 안쪽 필드(K32, #449 P3): 둘 다 required이고 못 읽으면 null.
     assertThat(document.at("/components/schemas/StatsEstherWeaponResponse/required").toString())
         .contains("refineLevel", "ellaStage");
@@ -242,6 +356,18 @@ class OpenApiIntegrationTest {
                   .asText())
           .as(field)
           .isEqualTo("null");
+    // 줄마다 점수를 매기지 않은 이유(PM 총괄 11-21 (a)): nullable 선택 필드 둘(배포 전까지 required 아님).
+    for (var field : List.of("krakenScoreReasonCode", "krakenScoreReason")) {
+      assertThat(document.at("/components/schemas/CandidateResponse/required").toString())
+          .as(field)
+          .doesNotContain(field);
+      assertThat(
+              document
+                  .at("/components/schemas/CandidateResponse/properties/" + field + "/anyOf/1/type")
+                  .asText())
+          .as(field)
+          .isEqualTo("null");
+    }
     assertThat(document.at("/components/schemas/SpecUpResponse/required").toString())
         .contains("cooldownGemsIncluded");
     // 스펙업 목표 경로(L31): 새 경로, 모든 필드 required, 값이 없을 수 있는 필드만 nullable.
@@ -471,6 +597,12 @@ class OpenApiIntegrationTest {
                     "/paths/~1api~1v1~1markets~1auctions~1accessories~1search/post/responses/503/description")
                 .asText())
         .contains("MARKET_SEARCH_BUSY");
+    // 즐겨찾기 묶음 시세 설명의 새 스캔 수는 코드 상한과 같아야 한다.
+    assertThat(document.at("/paths/~1api~1v1~1markets~1items~1prices/post/description").asText())
+        .contains(
+            "요청당 "
+                + com.loakraken.market.application.MarketBoardService.MAX_COLD_GROUPS
+                + "개까지만 새로 스캔");
     var search = document.at("/paths/~1api~1v1~1characters~1search/get/parameters");
     assertThat(search.toString()).contains("includeSiblings");
     assertThat(document.at("/paths/~1api~1v1~1characters~1history/get/responses").has("503"))
@@ -479,6 +611,27 @@ class OpenApiIntegrationTest {
         .contains("observedAt", "lastConfirmedAt", "itemLevel", "combatPower");
     assertThat(document.at("/components/schemas/CharacterHistoryResponse/required").toString())
         .contains("points", "titles");
+    // 칭호 통계 날짜 비교: snapshotDate는 api 배포 전까지 선택 필드, 날짜 목록 경로와 date 쿼리가 있다.
+    assertThat(document.at("/components/schemas/TitleEquipResponse/required").toString())
+        .contains("titles")
+        .doesNotContain("snapshotDate");
+    assertThat(
+            document
+                .at("/components/schemas/TitleEquipResponse/properties/snapshotDate")
+                .isMissingNode())
+        .isFalse();
+    assertThat(document.at("/paths/~1api~1v1~1titles~1equipped~1dates/get").isMissingNode())
+        .isFalse();
+    assertThat(document.at("/paths/~1api~1v1~1titles~1equipped/get/parameters").toString())
+        .contains("\"date\"");
+    // 칭호 등급·상위 칭호·획득 조건: api 배포 전까지 선택 필드, 등급은 닫힌 enum이 아닌 문자열(새 등급이 깨지는 변경이 되지 않게).
+    var equippedTitle = document.at("/components/schemas/EquippedTitleResponse");
+    assertThat(equippedTitle.path("required").toString())
+        .contains("sampleReady")
+        .doesNotContain("grade", "parentTitle", "condition");
+    for (var field : List.of("grade", "parentTitle", "condition"))
+      assertThat(equippedTitle.at("/properties/" + field).isMissingNode()).as(field).isFalse();
+    assertThat(equippedTitle.at("/properties/grade").toString()).doesNotContain("\"enum\"");
     var siblings = document.at("/paths/~1api~1v1~1characters~1siblings/get");
     assertThat(siblings.path("responses").has("404")).isTrue();
     assertThat(document.at("/components/schemas/CharacterSiblingsResponse/required").toString())
@@ -747,12 +900,46 @@ class OpenApiIntegrationTest {
         .contains("startAt", "endAt", "rewardAt", "thumbnail");
   }
 
+  /** 장신구 기본 스탯 범위(흡수 #6): api 배포 전까지 칸 자체는 optional·nullable, 안의 값은 항상 있고 %만 null을 허용한다. */
+  @Test
+  void 장비_상세의_장신구_기본_스탯_범위는_optional_nullable이고_안은_백분율만_null이다() throws Exception {
+    var document = JsonMapper.builder().build().readTree(request("/v3/api-docs").body());
+    assertThat(document.at("/components/schemas/EquipmentDetailResponse/required").toString())
+        .doesNotContain("accessoryStats");
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/EquipmentDetailResponse/properties/accessoryStats/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
+    var stats = document.at("/components/schemas/AccessoryStatsResponse");
+    for (var field :
+        List.of("polishStage", "mainStat", "mainStatMin", "mainStatMax", "mainStatRangePct"))
+      assertThat(stats.path("required").toString()).as(field).contains(field);
+    assertThat(stats.at("/properties/mainStatRangePct/anyOf/1/type").asText()).isEqualTo("null");
+    assertThat(stats.at("/properties/mainStat/type").asText()).isEqualTo("integer");
+  }
+
   @Test
   void 시세_보드는_탭_정렬_검증과_null_등락률_계약을_명시한다() throws Exception {
     var document = JsonMapper.builder().build().readTree(request("/v3/api-docs").body());
     var board = document.path("paths").path("/api/v1/markets/board").path("get");
     assertThat(board.path("parameters").toString())
-        .contains("tab", "sort", "default|high|low|rise|fall");
+        .contains("tab", "sort", "default|high|low|rise|fall|volume");
+    // 거래량 칸은 api가 먼저 배포되기 전까지 optional(required 아님)이고 null을 허용한다.
+    for (var field : List.of("tradesYesterday", "trades7d", "volumeDate")) {
+      assertThat(document.at("/components/schemas/MarketBoardItemResponse/required").toString())
+          .doesNotContain(field);
+      assertThat(
+              document
+                  .at(
+                      "/components/schemas/MarketBoardItemResponse/properties/"
+                          + field
+                          + "/anyOf/1/type")
+                  .asText())
+          .as(field)
+          .isEqualTo("null");
+    }
     assertThat(document.path("paths").path("/api/v1/markets/tabs").path("get").isMissingNode())
         .isFalse();
     assertThat(document.at("/components/schemas/MarketBoardResponse/required").toString())
@@ -848,18 +1035,46 @@ class OpenApiIntegrationTest {
         new String[] {
           "/api/v1/stats/summary",
           "/api/v1/stats/classes",
+          "/api/v1/stats/class-engravings",
           "/api/v1/stats/servers",
           "/api/v1/stats/distribution",
           "/api/v1/stats/snapshots",
+          "/api/v1/stats/class-share-trend",
           "/api/v1/rankings",
           "/api/v1/rankings/class-engravings",
-          "/api/v1/characters/rank"
+          "/api/v1/characters/rank",
+          "/api/v1/characters/rank-history"
         })
       assertThat(document.at("/paths/" + path.replace("/", "~1") + "/get").isMissingNode())
           .as(path)
           .isFalse();
+    // 캐릭터 순위 기록(v0.3.20): 모르는·처리정지·기록 없음이 같은 빈 답이라 이름·서버를 되돌려 주지 않는다.
+    assertThat(document.at("/components/schemas/StatsRankHistoryResponse/required").toString())
+        .contains("metric", "days", "points")
+        .doesNotContain("characterName", "serverName");
+    assertThat(document.at("/components/schemas/StatsRankHistoryPointResponse/required").toString())
+        .contains("date", "rankAll", "rankServer", "rankClass");
     assertThat(document.at("/components/schemas/StatsMetaResponse/required").toString())
         .contains("population", "conditions", "sampleStatus", "coverage", "minSample");
+    // 일별 스냅숏 읽기(v0.3.20): 어제 비교 필드는 비교하는 보기에서만 있다(필수 아님, null 가능).
+    assertThat(document.at("/components/schemas/StatsMetaResponse/required").toString())
+        .doesNotContain("previousSnapshotDate");
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/StatsMetaResponse/properties/previousSnapshotDate/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
+    assertThat(document.at("/components/schemas/StatsRankedCharacterResponse/required").toString())
+        .doesNotContain("previousRank");
+    assertThat(document.at("/components/schemas/StatsClassShareResponse/required").toString())
+        .contains("className", "characters", "dealers", "supports", "share");
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/StatsClassShareResponse/properties/characters/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
     assertThat(
             document
                 .at("/components/schemas/StatsMetaResponse/properties/sampleStatus/enum")
@@ -924,6 +1139,15 @@ class OpenApiIntegrationTest {
             .readTree(request("/v3/api-docs").body())
             .at("/components/schemas");
     assertThat(schemas.at("/CritSpeedCritResponse/required").toString()).contains("damage");
+    // 스탯을 읽지 못하면 이유(코드 리뷰 10-25): 추가 필드, 계산했으면 null
+    assertThat(
+            schemas.at("/CritSpeedCritResponse/properties/unavailableReason/anyOf/1/type").asText())
+        .isEqualTo("null");
+    assertThat(
+            schemas
+                .at("/CritSpeedSpeedResponse/properties/unavailableReason/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
     assertThat(schemas.at("/CritSpeedCritDamageResponse/required").toString())
         .contains("base", "observed", "total");
     // 스킬별 치명타 적중률(#168): 추가 필드, 모르는 값은 null
@@ -1007,7 +1231,23 @@ class OpenApiIntegrationTest {
     assertThat(schemas.at("/ClassBuildsResponse/required").toString()).contains("details");
     assertThat(schemas.at("/ClassBuildDetails/required").toString())
         .contains(
-            "detailedSamples", "coverage", "status", "arkGridCores", "skills", "skillDetails");
+            "detailedSamples",
+            "coverage",
+            "status",
+            "arkGridCores",
+            "arkGridCoreCombos",
+            "skills",
+            "skillDetails");
+    // 코어 조합(PM 총괄 12-02): 칸의 cores는 6칸 이름 목록(빈 칸 null).
+    assertThat(schemas.at("/ClassBuildCoreComboSection/required").toString())
+        .contains("known", "hidden", "cells");
+    assertThat(schemas.at("/ClassBuildCoreComboCell/required").toString())
+        .contains("cores", "count", "share");
+    // 빈 칸은 null이라 항목은 문자열 또는 null이다(코드 리뷰 #1283 P2: 웹이 계약으로 응답을 검사함).
+    var coreItems = schemas.at("/ClassBuildCoreComboCell/properties/cores/items/anyOf");
+    assertThat(coreItems.size()).isEqualTo(2);
+    assertThat(coreItems.at("/0/type").asText()).isEqualTo("string");
+    assertThat(coreItems.at("/1/type").asText()).isEqualTo("null");
     assertThat(schemas.at("/ClassBuildDetails/properties/coverage/anyOf/1/type").asText())
         .isEqualTo("null");
     assertThat(schemas.at("/ClassBuildCoreSection/required").toString())

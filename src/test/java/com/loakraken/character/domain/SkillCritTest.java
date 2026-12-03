@@ -50,6 +50,10 @@ class SkillCritTest {
     assertThat(limitations).isEmpty();
   }
 
+  /**
+   * 다른 대상의 치명타 적중률('폭발의 …')·'…상태에서'·스킬 밖 조건(생명력)은 더하지 않고 따로 둔다. 스킬을 쓰는 방법으로 맞추는 '…시'(오버차지 시)는 더하고
+   * 조건을 붙인다(PM 총괄 11-30 G3).
+   */
   @Test
   void 조건부_트라이포드는_더하지_않고_따로_둔다() {
     var skills =
@@ -60,16 +64,164 @@ class SkillCritTest {
                     AttackType.NONE,
                     tripod("오버차지", "오버차지 시 치명타 적중률이 30.0% 증가한다."),
                     tripod("폭발 화살", "폭발의 치명타 적중률이 15.0% 증가한다."),
-                    tripod("재정비", "다시 사용할 수 있게 되며 치명타 적중률이 10.0% 증가한다."))),
+                    tripod("재정비", "다시 사용할 수 있게 되며 치명타 적중률이 10.0% 증가한다."),
+                    tripod("집중", "집중 상태에서 치명타 적중률이 5.0% 증가한다."),
+                    tripod("위기", "생명력이 30% 이하 시 치명타 적중률이 7.0% 증가한다."))),
             OBSERVED,
             new BigDecimal("100"),
             new ArrayList<>());
     var shot = skills.getFirst();
-    assertThat(shot.tripod()).isEqualByComparingTo("10");
+    assertThat(shot.tripod()).isEqualByComparingTo("40");
+    assertThat(shot.tripods())
+        .extracting(
+            CritSpeedCalculation.SkillTripod::name, CritSpeedCalculation.SkillTripod::condition)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("오버차지", "오버차지 시"),
+            org.assertj.core.groups.Tuple.tuple("재정비", null));
     assertThat(shot.conditional())
         .extracting(CritSpeedCalculation.SkillTripod::name)
-        .containsExactly("오버차지", "폭발 화살");
-    assertThat(shot.conditional().getFirst().text()).startsWith("오버차지 시");
+        .containsExactly("폭발 화살", "집중", "위기");
+  }
+
+  /** 각성기·초각성기(SkillType 1·100·101)는 늘 Lv.1이라도 넣고, 일반 스킬 Lv.1은 그대로 뺀다(계산 검증 11-30 G1). */
+  @Test
+  void 각성기와_초각성기는_레벨_1이어도_넣는다() {
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                typed("각성", 1, 1),
+                typed("초각성 하나", 1, 100),
+                typed("초각성 둘", 1, 101),
+                typed("안 올린 일반", 1, 0),
+                typed("옛 캐시", 1, null),
+                typed("올린 일반", 12, 0)),
+            OBSERVED,
+            new BigDecimal("100"),
+            new ArrayList<>());
+    assertThat(skills)
+        .extracting(CritSpeedCalculation.SkillCrit::name)
+        .containsExactly("각성", "올린 일반", "초각성 둘", "초각성 하나");
+    assertThat(skills.getFirst().total()).isEqualByComparingTo("40");
+  }
+
+  /** '스킬 및 스택트 효과의 치명타 적중률'은 이 스킬 자신이라 더한다(계산 검증 11-30 G2, 공식 문구 그대로). */
+  @Test
+  void 스킬_및_스택트_효과의_치명타_적중률은_더한다() {
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                skill(
+                    "포 카드",
+                    AttackType.NONE,
+                    tripod(
+                        "풀 하우스",
+                        "스킬 및 스택트 효과의 치명타 적중률이 44.0% 증가하고, 피격이상 면역인 적에게 주는 피해가 36.0% 증가한다.")),
+                skill(
+                    "스트림 오브 엣지",
+                    AttackType.NONE,
+                    tripod("다크니스 엣지", "적중 시 마다 아르카나의 치명타 적중률이 5.5% 증가한다."))),
+            OBSERVED,
+            new BigDecimal("200"),
+            new ArrayList<>());
+    // 이름순: 스트림 오브 엣지, 포 카드.
+    var card = skills.get(1);
+    assertThat(card.name()).isEqualTo("포 카드");
+    assertThat(card.tripod()).isEqualByComparingTo("44");
+    assertThat(card.total()).isEqualByComparingTo("84");
+    assertThat(card.conditional()).isEmpty();
+    // 다른 대상(아르카나)의 치명타 적중률은 그대로 조건부.
+    var edge = skills.getFirst();
+    assertThat(edge.tripod()).isZero();
+    assertThat(edge.conditional())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("다크니스 엣지");
+  }
+
+  /** '퍼펙트 존 성공 시'는 스킬을 쓰는 방법으로 맞추는 조건이라 더하고 조건을 붙인다(PM 총괄 11-30 G3, 공식 문구 그대로). */
+  @Test
+  void 퍼펙트_존_성공_시는_더하고_조건을_붙인다() {
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                skill(
+                    "스나이프",
+                    AttackType.NONE,
+                    tripod(
+                        "손쉬운 먹잇감",
+                        "퍼펙트 존의 크기가 증가하고, 퍼펙트 존 성공 시 치명타 적중률이 40.0%, 몬스터에게 주는 피해가 60.0% 증가한다."))),
+            OBSERVED,
+            new BigDecimal("200"),
+            new ArrayList<>());
+    var snipe = skills.getFirst();
+    assertThat(snipe.tripod()).isEqualByComparingTo("40");
+    assertThat(snipe.conditional()).isEmpty();
+    assertThat(snipe.tripods().getFirst().condition()).isEqualTo("퍼펙트 존 성공 시");
+    // 앞 절이 '…하며'로 이어져도 조건은 그 뒤만(공식 문구 그대로).
+    var perfect =
+        CritSpeedCalculation.skillCrits(
+                loadout(
+                    skill(
+                        "퍼펙트 샷",
+                        AttackType.NONE,
+                        tripod(
+                            "정밀 사격",
+                            "퍼펙트 존 구간이 좁아지지만, 방향 전환 속도가 대폭 증가하며 퍼펙트 존 성공 시 치명타 적중률이 80.0% 증가한다."))),
+                OBSERVED,
+                new BigDecimal("200"),
+                new ArrayList<>())
+            .getFirst();
+    assertThat(perfect.tripod()).isEqualByComparingTo("80");
+    assertThat(perfect.tripods().getFirst().condition()).isEqualTo("퍼펙트 존 성공 시");
+  }
+
+  /**
+   * 플레이 조건 가장자리(코드 리뷰 #1189 P3, 실제 원문에는 아직 없음): 같은 문장에 '…상태에서'가 있으면 조건부, '시,'처럼 쉼표가 붙어도 조건 구가 남고,
+   * '…시'가 둘이면 수치에 가까운 마지막 것이 조건이다.
+   */
+  @Test
+  void 플레이_조건은_상태_조건과_섞이면_빼고_마지막_시를_조건으로_삼는다() {
+    var skills =
+        CritSpeedCalculation.skillCrits(
+            loadout(
+                skill(
+                    "가",
+                    AttackType.NONE,
+                    tripod("상태", "집중 상태에서 적중 시 치명타 적중률이 10.0% 증가한다."),
+                    tripod("쉼표", "강타 시, 치명타 적중률이 15.0% 증가한다."),
+                    tripod("두 조건", "돌진 시 속도가 빨라지며 내려찍기 적중 시 치명타 적중률이 20.0% 증가한다."))),
+            OBSERVED,
+            new BigDecimal("200"),
+            new ArrayList<>());
+    var row = skills.getFirst();
+    assertThat(row.conditional())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("상태");
+    assertThat(row.tripods())
+        .extracting(
+            CritSpeedCalculation.SkillTripod::name, CritSpeedCalculation.SkillTripod::condition)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("쉼표", "강타 시"),
+            org.assertj.core.groups.Tuple.tuple("두 조건", "내려찍기 적중 시"));
+    assertThat(row.tripod()).isEqualByComparingTo("35");
+  }
+
+  private static CharacterLoadout.Skill typed(String name, int level, Integer skillType) {
+    return new CharacterLoadout.Skill(
+        name,
+        null,
+        level,
+        null,
+        null,
+        null,
+        List.of(),
+        null,
+        List.of(),
+        AttackType.NONE,
+        null,
+        List.of(),
+        List.of(),
+        List.of(),
+        skillType);
   }
 
   @Test

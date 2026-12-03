@@ -119,23 +119,26 @@ public class LostArkRequestGate {
     // (코드 리뷰 10-18: 게이트가 바쁠 때 공식 호출 없이 합계 상한이 바닥나지 않게).
     String bucketKey = null;
     String sharedKey = null;
+    java.util.List<String> markedKeys = java.util.List.of();
     var bucket = CHARGE_BUCKET.get();
     if (bucket != null) {
       bucketKey = clients.chargeRefundable(bucket);
-      var shared = SHARED_BUCKET.get();
-      if (shared != null) {
-        try {
-          sharedKey = clients.chargeShared(shared);
-        } catch (RuntimeException exception) {
-          clients.refund(bucketKey);
-          throw exception;
-        }
+      try {
+        var shared = SHARED_BUCKET.get();
+        if (shared != null) sharedKey = clients.chargeShared(shared);
+        // 봇(확인된 크롤러·확인되지 않은 표시 요청)은 이 경로에서도 주소별 봇 칸과 그 합계 상한을 함께 센다(#1065 코드 리뷰 P2, v0.3.16 P3).
+        markedKeys = clients.chargeBotBuckets();
+      } catch (RuntimeException exception) {
+        clients.refund(sharedKey);
+        clients.refund(bucketKey);
+        throw exception;
       }
     } else if (currentReserve() == 0 || Boolean.TRUE.equals(CHARGE_CLIENT.get()))
       clients.chargeOfficial();
     try {
       enter();
     } catch (RuntimeException exception) {
+      markedKeys.forEach(clients::refund);
       clients.refund(sharedKey);
       clients.refund(bucketKey);
       throw exception;
@@ -252,6 +255,11 @@ public class LostArkRequestGate {
    */
   public int remainingClientOfficial() {
     return clients.remainingOfficial();
+  }
+
+  /** 방문자의 공식 호출 칸이 다시 차는 시각(1분 고정 창이 끝나는 때). 이어 받기 시각 안내에 쓴다. */
+  public java.time.Instant clientOfficialWindowEndsAt() {
+    return clients.officialWindowEndsAt();
   }
 
   /** 일괄 불러오기(원정대 전투력·카드 수집)가 방문자 칸에 남겨 두는 공식 호출 수 — 그 분 안의 다른 조회가 거절되지 않게(#614). */

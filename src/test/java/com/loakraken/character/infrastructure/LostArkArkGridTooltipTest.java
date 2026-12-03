@@ -58,6 +58,23 @@ class LostArkArkGridTooltipTest {
     assertThat(gem.options().get(1).percent()).isEqualByComparingTo("0.05");
   }
 
+  /**
+   * 코드 리뷰 재실행 #1109 P2(계산 검증 실제 원본 재현): 옵션 줄 모양인데 레벨을 읽지 못한 줄('Lv.?')을 빼면 옵션 하나가 조용히 사라지고, 그 젬이 켜지면
+   * 시뮬레이터가 그 옵션 없이 OK를 준다. 빼지 않고 레벨 없이 남겨 계산하지 않게(UNSUPPORTED) 한다.
+   */
+  @Test
+  void 레벨을_읽지_못한_옵션_줄은_빼지_않고_레벨_없이_남긴다() {
+    var gem =
+        LostArkArkGridTooltip.gem(
+            GEM.replace(
+                "[공격력] <FONT color='#FFD200'>Lv.1</FONT>",
+                "[공격력] <FONT color='#FFD200'>Lv.?</FONT>"));
+    assertThat(gem.options()).hasSize(2);
+    assertThat(gem.options().getFirst().name()).isEqualTo("공격력");
+    assertThat(gem.options().getFirst().level()).isNull();
+    assertThat(gem.options().get(1).level()).isEqualTo(1);
+  }
+
   @Test
   void 효과_Tooltip은_문구와_수치로_나눈다() {
     var effect = LostArkArkGridTooltip.effect("공격력", 28, "<FONT COLOR='#FFFFFF'>공격력 +1.02%</FONT>");

@@ -7,14 +7,14 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 장신구 연마 줄의 전투력 배수(계산 검증 #325, 검증 표본 ref-a-polish-arkpassive-2026-10-11.json). 줄마다 독립 배수 (1 +
+ * 장신구 연마 줄의 전투력 배수(계산 검증 #325, 검증 표본 baseline-a-polish-arkpassive-2026-10-11.json). 줄마다 독립 배수 (1 +
  * c/100)이고, 무기 공격력 줄은 재련 모델의 W 항(고정 N은 W에, %는 무공%에 더함)으로 넘긴다. 확인하지 않은 옵션·수치는 null이다(추정 금지).
  */
 public final class CombatPowerPolishModel {
   private static final MathContext MATH = MathContext.DECIMAL64;
   private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-  private static final Pattern PERCENT = Pattern.compile("^\\+([\\d.]+)%$");
-  private static final Pattern FLAT = Pattern.compile("^\\+([\\d,]+)$");
+  private static final Pattern PERCENT = Pattern.compile("^\\+(\\d+(?:\\.\\d+)?)%$");
+  private static final Pattern FLAT = Pattern.compile("^\\+(\\d[\\d,]*)$");
 
   /** 공격력 +N: c = N / 142,857 × 100(80·195·390 → 0.056·0.1365·0.273). */
   private static final BigDecimal ATTACK_FLAT_DIVISOR = BigDecimal.valueOf(142_857);
@@ -40,7 +40,8 @@ public final class CombatPowerPolishModel {
 
   /** 연마 줄 하나의 몫. factor는 독립 배수, weaponFlat·weaponPct는 W 항에 더할 무기 공격력 고정값·비율(0.018 = 1.8%)이다. */
   public record Line(BigDecimal factor, BigDecimal weaponFlat, BigDecimal weaponPct) {
-    static final Line NEUTRAL = new Line(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO);
+    /** 전투력 몫이 없는 줄(딜러 전투력에 0인 옵션, 스펙업 연마 후보의 모르는 셋째 줄). */
+    public static final Line NEUTRAL = new Line(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO);
   }
 
   /** 공식 툴팁 줄(이름, "+2.60%"·"+390")의 몫. 확인하지 않은 옵션이나 읽지 못한 수치는 null. */

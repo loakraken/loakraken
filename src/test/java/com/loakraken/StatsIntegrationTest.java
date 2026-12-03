@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +50,7 @@ class StatsIntegrationTest {
   void 정리() {
     var keys = redis.keys("stats:v1:*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
-    jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
+    jdbc.sql("DELETE FROM characters WHERE server_name LIKE :s").param("s", SERVER + "%").update();
   }
 
   /**
@@ -185,6 +187,349 @@ class StatsIntegrationTest {
     assertThat(supportsOnly.path("itemLevelMedian").isNull()).isFalse();
     assertThat(supportsOnly.path("itemLevelMean").isNull()).isFalse();
     assertThat(supportsOnly.path("combatPowerP90").isNull()).isTrue();
+  }
+
+  /**
+   * 구성 블록(B4): 겸용 직업(바드)은 판정한 역할대로, 아닌 직업(버서커)은 역할을 몰라도 딜러로 센다. 네 값의 합은 표본이고, 겸용 직업 행의 딜러·서포터·미확인과
+   * 같다.
+   */
+  @Test
+  void 구성_블록은_겸용_직업을_역할로_나누고_합이_표본이다() throws Exception {
+    var at = now.minus(1, ChronoUnit.DAYS);
+    String[] bard = {"SUPPORT", "SUPPORT", "SUPPORT", "DEALER", "DEALER", null};
+    for (int i = 0; i < bard.length; i++)
+      insert(
+          "구성바드" + i,
+          "바드",
+          new BigDecimal("1700"),
+          new BigDecimal("3000"),
+          bard[i],
+          null,
+          null,
+          at);
+    String[] berserker = {"DEALER", "DEALER", "DEALER", "DEALER", null};
+    for (int i = 0; i < berserker.length; i++)
+      insert(
+          "구성버서커" + i,
+          "버서커",
+          new BigDecimal("1700"),
+          new BigDecimal("3000"),
+          berserker[i],
+          null,
+          null,
+          at);
+    var classes = data("/api/v1/stats/classes?server=" + encode(SERVER));
+    var composition = classes.path("composition");
+    assertThat(composition.path("dealer").asLong()).isEqualTo(5);
+    assertThat(composition.path("supportClassDealer").asLong()).isEqualTo(2);
+    assertThat(composition.path("support").asLong()).isEqualTo(3);
+    assertThat(composition.path("unknownRole").asLong()).isEqualTo(1);
+    long sum = 0;
+    for (var field : java.util.List.of("dealer", "supportClassDealer", "support", "unknownRole"))
+      sum += composition.path(field).asLong();
+    assertThat(sum).isEqualTo(classes.at("/meta/population").asLong()).isEqualTo(11);
+    // 겸용 직업 행의 역할 수와 같다(서포터 직업의 딜러·서포터 선택).
+    for (var row : classes.path("rows"))
+      if (row.path("className").asText().equals("바드")) {
+        assertThat(row.path("dealers").asLong()).isEqualTo(2);
+        assertThat(row.path("supports").asLong()).isEqualTo(3);
+        assertThat(row.path("unknownRole").asLong()).isEqualTo(1);
+      }
+    ApiContractFixture.write(
+        "stats-classes-composition.json",
+        get("/api/v1/stats/classes?server=" + encode(SERVER)).body());
+  }
+
+  /** 보석 레벨 분포(B2): 5 미만·0.5 단위·10.0 구간, 빈 구간은 0, 합은 보석을 관측한 표본(모집단보다 작음). */
+  @Test
+  void 보석_레벨_분포는_구간_합이_보석_표본이고_빈_구간도_준다() throws Exception {
+    var at = now.minus(1, ChronoUnit.DAYS);
+    String[] gems = {null, "4.50", "5.00", "5.25", "7.50", "9.99", "10.00"};
+    for (int i = 0; i < gems.length; i++)
+      insert(
+          "보석분포" + i,
+          "버서커",
+          new BigDecimal("1700"),
+          new BigDecimal("3000"),
+          "DEALER",
+          gems[i] == null ? null : new BigDecimal(gems[i]),
+          null,
+          at);
+    var data = data("/api/v1/stats/gem-levels?server=" + encode(SERVER));
+    assertThat(data.at("/meta/population").asLong()).isEqualTo(7);
+    assertThat(data.path("gemSample").asLong()).isEqualTo(6);
+    var bins = data.path("bins");
+    assertThat(bins.size()).isEqualTo(12); // 5 미만 + 5.0~9.5(10개) + 10.0
+    assertThat(bins.get(0).path("from").isNull()).isTrue();
+    assertThat(bins.get(0).path("to").decimalValue()).isEqualByComparingTo("5.0");
+    assertThat(bins.get(0).path("count").asLong()).isEqualTo(1); // 4.50
+    assertThat(bins.get(1).path("from").decimalValue()).isEqualByComparingTo("5.0");
+    assertThat(bins.get(1).path("to").decimalValue()).isEqualByComparingTo("5.5");
+    assertThat(bins.get(1).path("count").asLong()).isEqualTo(2); // 5.00, 5.25
+    assertThat(bins.get(6).path("from").decimalValue()).isEqualByComparingTo("7.5");
+    assertThat(bins.get(6).path("count").asLong()).isEqualTo(1);
+    assertThat(bins.get(10).path("from").decimalValue()).isEqualByComparingTo("9.5");
+    assertThat(bins.get(10).path("count").asLong()).isEqualTo(1); // 9.99
+    assertThat(bins.get(11).path("from").decimalValue()).isEqualByComparingTo("10.0");
+    assertThat(bins.get(11).path("to").isNull()).isTrue();
+    assertThat(bins.get(11).path("count").asLong()).isEqualTo(1);
+    long sum = 0;
+    for (var bin : bins) sum += bin.path("count").asLong();
+    assertThat(sum).isEqualTo(data.path("gemSample").asLong());
+    assertThat(bins.get(3).path("count").asLong()).isZero(); // 6.0 빈 구간
+    ApiContractFixture.write(
+        "stats-gem-levels.json", get("/api/v1/stats/gem-levels?server=" + encode(SERVER)).body());
+  }
+
+  /** 레벨별 전투력(B3): 아이템 레벨 5 단위 구간, 30명 이상 구간만 중앙값. 같은 표본(그 구간만 거른 요약)의 전투력 중앙값과 같다. */
+  @Test
+  void 레벨별_전투력은_5레벨_구간마다_30명_이상만_중앙값이고_요약_중앙값과_같다() throws Exception {
+    var at = now.minus(1, ChronoUnit.DAYS);
+    for (int i = 0; i < 31; i++)
+      insert(
+          "레벨전투" + i,
+          "버서커",
+          new BigDecimal("1721.5"),
+          new BigDecimal(3000 + 10 * i),
+          "DEALER",
+          null,
+          null,
+          at);
+    for (int i = 0; i < 2; i++)
+      insert(
+          "레벨전투작은" + i,
+          "버서커",
+          new BigDecimal("1652"),
+          new BigDecimal("2000"),
+          "DEALER",
+          null,
+          null,
+          at);
+    var data = data("/api/v1/stats/level-combat-power?server=" + encode(SERVER));
+    var buckets = data.path("buckets");
+    assertThat(buckets.size()).isEqualTo(2);
+    assertThat(buckets.get(0).path("from").decimalValue()).isEqualByComparingTo("1650");
+    assertThat(buckets.get(0).path("to").decimalValue()).isEqualByComparingTo("1655");
+    assertThat(buckets.get(0).path("count").asLong()).isEqualTo(2);
+    assertThat(buckets.get(0).path("median").isNull()).isTrue(); // 30명 미만
+    assertThat(buckets.get(1).path("from").decimalValue()).isEqualByComparingTo("1720");
+    assertThat(buckets.get(1).path("count").asLong()).isEqualTo(31);
+    // 3000..3300(10씩) 31개의 16번째 = 3150
+    assertThat(buckets.get(1).path("median").decimalValue()).isEqualByComparingTo("3150");
+    assertThat(data.at("/meta/population").asLong()).isEqualTo(33);
+    // 같은 표본(1720~1724.99)의 요약 중앙값과 같다.
+    var summary =
+        data(
+            "/api/v1/stats/summary?server="
+                + encode(SERVER)
+                + "&itemLevelMin=1720&itemLevelMax=1724.99");
+    assertThat(buckets.get(1).path("median").decimalValue())
+        .isEqualByComparingTo(summary.path("combatPowerMedian").decimalValue());
+    ApiContractFixture.write(
+        "stats-level-combat-power.json",
+        get("/api/v1/stats/level-combat-power?server=" + encode(SERVER)).body());
+  }
+
+  @Test
+  void 분포의_상위_N퍼센트_기준값은_내_위치와_맞고_서버_행은_직업_행과_같은_값을_준다() throws Exception {
+    표본();
+    // 모집단 40명(전투력 3000~3340 10씩 35명 + 2000 5명). K = ⌊N×40/100⌋: 1%는 0이라 빠지고 5·10·25·50·75% =
+    // 2·4·10·20·30위.
+    var distribution =
+        data("/api/v1/stats/distribution?metric=COMBAT_POWER&server=" + encode(SERVER));
+    var cutoffs = distribution.path("topPercentCutoffs");
+    assertThat(cutoffs.size()).isEqualTo(5);
+    String[][] expected = {
+      {"5", "2", "3330"},
+      {"10", "4", "3310"},
+      {"25", "10", "3250"},
+      {"50", "20", "3150"},
+      {"75", "30", "3050"}
+    };
+    for (int i = 0; i < expected.length; i++) {
+      var cutoff = cutoffs.get(i);
+      assertThat(cutoff.path("topPercent").asInt()).isEqualTo(Integer.parseInt(expected[i][0]));
+      assertThat(cutoff.path("rank").asLong()).isEqualTo(Long.parseLong(expected[i][1]));
+      assertThat(cutoff.path("value").decimalValue()).isEqualByComparingTo(expected[i][2]);
+      // 기준값의 '내 위치'는 그 N% 이내다(같은 순위 규칙).
+      var standing =
+          data(
+              "/api/v1/stats/distribution?metric=COMBAT_POWER&percentileOf="
+                  + expected[i][2]
+                  + "&server="
+                  + encode(SERVER));
+      assertThat(standing.at("/percentileOf/topPercent").decimalValue())
+          .isLessThanOrEqualTo(new BigDecimal(expected[i][0]));
+      assertThat(standing.path("topPercentCutoffs").size()).isEqualTo(5);
+    }
+    // 아이템 레벨 분포와 작은 표본에는 주지 않는다.
+    assertThat(
+            data("/api/v1/stats/distribution?metric=ITEM_LEVEL&server=" + encode(SERVER))
+                .path("topPercentCutoffs")
+                .isNull())
+        .isTrue();
+    assertThat(
+            data("/api/v1/stats/distribution?metric=COMBAT_POWER&role=SUPPORT&itemLevelMin=1710&server="
+                    + encode(SERVER))
+                .path("topPercentCutoffs")
+                .isNull())
+        .isTrue();
+
+    // 서버 행: 직업 행과 같은 역할 수·평균 레벨·전투력 분위수.
+    var server = data("/api/v1/stats/servers?server=" + encode(SERVER)).at("/rows/0");
+    assertThat(server.path("dealers").asLong()).isEqualTo(17);
+    assertThat(server.path("supports").asLong()).isEqualTo(18);
+    assertThat(server.path("unknownRole").asLong()).isEqualTo(5);
+    // (1650×5 + 1700..1734 합) / 40 = 1708.625
+    assertThat(server.path("itemLevelMean").decimalValue()).isEqualByComparingTo("1708.63");
+    assertThat(server.at("/combatPower/p50").decimalValue())
+        .isEqualByComparingTo(server.path("combatPowerMedian").decimalValue());
+    assertThat(server.at("/combatPower/p90").isNull()).isFalse();
+  }
+
+  @Test
+  void 상위_N퍼센트_기준값은_표본_30부터이고_동률이_경계에_걸쳐도_내_위치와_맞으며_서버_행은_빈_역할과_작은_서버도_맞다() throws Exception {
+    // 30명 중 29명: 전투력 1위 6000, 2~4위 동률 5000, 5위부터 4000 - 10×i(서로 다름). 역할은 모두 미판정, 아이템 레벨 1700 + i.
+    for (int i = 0; i < 29; i++) 경계캐(i);
+    var small = data("/api/v1/stats/distribution?metric=COMBAT_POWER&server=" + encode(SERVER));
+    assertThat(small.path("topPercentCutoffs").isNull()).isTrue();
+    var smallRow = data("/api/v1/stats/servers?server=" + encode(SERVER)).at("/rows/0");
+    assertThat(smallRow.path("sampleStatus").asText()).isNotEqualTo("READY");
+    assertThat(smallRow.path("combatPower").isNull()).isTrue();
+    assertThat(smallRow.path("itemLevelMean").decimalValue()).isEqualByComparingTo("1714");
+
+    // 30번째가 들어오면(표본 READY) 기준값이 생긴다. 캐시는 비운다.
+    경계캐(29);
+    var keys = redis.keys("stats:v1:*");
+    if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    var cutoffs =
+        data("/api/v1/stats/distribution?metric=COMBAT_POWER&server=" + encode(SERVER))
+            .path("topPercentCutoffs");
+    // K = ⌊N×30/100⌋: 1%는 0이라 빠지고 5·10·25·50·75% = 1·3·7·15·22위. 10%의 3위는 2~4위 동률 안이다.
+    String[][] expected = {
+      {"5", "1", "6000"},
+      {"10", "3", "5000"},
+      {"25", "7", "3940"},
+      {"50", "15", "3860"},
+      {"75", "22", "3790"}
+    };
+    assertThat(cutoffs.size()).isEqualTo(expected.length);
+    for (int i = 0; i < expected.length; i++) {
+      assertThat(cutoffs.get(i).path("topPercent").asInt())
+          .isEqualTo(Integer.parseInt(expected[i][0]));
+      assertThat(cutoffs.get(i).path("rank").asLong()).isEqualTo(Long.parseLong(expected[i][1]));
+      assertThat(cutoffs.get(i).path("value").decimalValue()).isEqualByComparingTo(expected[i][2]);
+    }
+    // 동률 값 5000은 큰 값이 하나라 2위(6.67%)로 10% 이내, 바로 아래 4999.99는 큰 값이 넷이라 5위(16.67%)로 10% 밖이다.
+    assertThat(percentileOf("5000")).isLessThanOrEqualTo(new BigDecimal("10"));
+    assertThat(percentileOf("4999.99")).isGreaterThan(new BigDecimal("10"));
+
+    // 서버 행: 역할이 모두 미판정이면 딜러·서포터 0, 미판정 30. 분위수는 READY라 있다.
+    var row = data("/api/v1/stats/servers?server=" + encode(SERVER)).at("/rows/0");
+    assertThat(row.path("sampleStatus").asText()).isEqualTo("READY");
+    assertThat(row.path("dealers").asLong()).isZero();
+    assertThat(row.path("supports").asLong()).isZero();
+    assertThat(row.path("unknownRole").asLong()).isEqualTo(30);
+    assertThat(row.path("itemLevelMean").decimalValue()).isEqualByComparingTo("1714.5");
+    assertThat(row.at("/combatPower/p50").isNull()).isFalse();
+
+    // 한 명뿐인 서버: 평균·역할 수는 주고 분위수는 null.
+    String single = SERVER + "한명";
+    insert(
+        single,
+        "통계한명캐",
+        MAIN_CLASS,
+        new BigDecimal("1690"),
+        new BigDecimal("3000"),
+        "DEALER",
+        null,
+        null,
+        now.minus(1, ChronoUnit.DAYS));
+    var singleRows = data("/api/v1/stats/servers?server=" + encode(single)).path("rows");
+    assertThat(singleRows.size()).isEqualTo(1);
+    assertThat(singleRows.at("/0/dealers").asLong()).isEqualTo(1);
+    assertThat(singleRows.at("/0/supports").asLong()).isZero();
+    assertThat(singleRows.at("/0/unknownRole").asLong()).isZero();
+    assertThat(singleRows.at("/0/itemLevelMean").decimalValue()).isEqualByComparingTo("1690");
+    assertThat(singleRows.at("/0/combatPower").isNull()).isTrue();
+    assertThat(singleRows.at("/0/sampleStatus").asText()).isNotEqualTo("READY");
+
+    // 모집단 밖(40일 전) 캐릭터만 있는 서버도 아는 캐릭터 수를 보여 주는 빈 행이 있다: 표본 0, 역할 수 0, 평균·분위수 null.
+    String stale = SERVER + "오래됨";
+    insert(
+        stale,
+        "통계오래됨캐",
+        MAIN_CLASS,
+        new BigDecimal("1690"),
+        new BigDecimal("3000"),
+        "DEALER",
+        null,
+        null,
+        now.minus(40, ChronoUnit.DAYS));
+    var staleRows = data("/api/v1/stats/servers?server=" + encode(stale)).path("rows");
+    assertThat(staleRows.size()).isEqualTo(1);
+    var empty = staleRows.get(0);
+    assertThat(empty.path("count").asLong()).isZero();
+    assertThat(empty.path("knownCharacters").asLong()).isEqualTo(1);
+    assertThat(empty.path("share").isNull()).isTrue();
+    assertThat(empty.path("dealers").asLong()).isZero();
+    assertThat(empty.path("supports").asLong()).isZero();
+    assertThat(empty.path("unknownRole").asLong()).isZero();
+    assertThat(empty.path("itemLevelMean").isNull()).isTrue();
+    assertThat(empty.path("combatPower").isNull()).isTrue();
+    assertThat(empty.path("sampleStatus").asText()).isNotEqualTo("READY");
+  }
+
+  private void 경계캐(int i) {
+    var combatPower = i == 0 ? 6000 : i <= 3 ? 5000 : 4000 - 10 * i;
+    insert(
+        "통계경계캐" + i,
+        MAIN_CLASS,
+        new BigDecimal(1700 + i),
+        new BigDecimal(combatPower),
+        null,
+        null,
+        null,
+        now.minus(1, ChronoUnit.DAYS));
+  }
+
+  private BigDecimal percentileOf(String value) throws Exception {
+    return data("/api/v1/stats/distribution?metric=COMBAT_POWER&percentileOf="
+            + value
+            + "&server="
+            + encode(SERVER))
+        .at("/percentileOf/topPercent")
+        .decimalValue();
+  }
+
+  @Test
+  void 처리정지_목록이_바뀌면_집계_캐시를_비우지_않아도_바로_새로_세고_대표가_목록에_들면_다음_캐릭터가_대표다() throws Exception {
+    표본();
+    var all = "/api/v1/stats/summary?server=" + encode(SERVER);
+    var representative = "/api/v1/stats/summary?representativeOnly=true&server=" + encode(SERVER);
+    assertThat(data(all).at("/meta/population").asLong()).isEqualTo(40);
+    // 원정대(1700·1701·1790) 대표는 1790(전투력 없어 모집단 밖)이라 1700·1701이 둘 다 빠진다.
+    assertThat(data(representative).at("/meta/population").asLong()).isEqualTo(38);
+    try {
+      // 캐시는 그대로 두고 목록만 바꾼다.
+      jdbc.sql(
+              "INSERT INTO public_exclusion (character_name, server_name, reason_code) VALUES ('통계캐5', :s, 'PRIVACY_STOP')")
+          .param("s", SERVER)
+          .update();
+      assertThat(data(all).at("/meta/population").asLong()).isEqualTo(39);
+
+      // 원정대 대표(1790)가 목록에 들면 다음으로 높은 1701이 대표가 된다: 1700과 목록의 통계캐5만 빠져 40 − 2 = 38
+      // (고치기 전이면 1701도 빠져 37).
+      jdbc.sql(
+              "INSERT INTO public_exclusion (character_name, server_name, reason_code) VALUES ('통계발견만', :s, 'PRIVACY_STOP')")
+          .param("s", SERVER)
+          .update();
+      assertThat(data(representative).at("/meta/population").asLong()).isEqualTo(38);
+    } finally {
+      jdbc.sql("DELETE FROM public_exclusion WHERE server_name = :s").param("s", SERVER).update();
+    }
+    // 목록에서 빠지면 다시 처음 값(캐시 키가 다시 바뀜).
+    assertThat(data(all).at("/meta/population").asLong()).isEqualTo(40);
   }
 
   @Test
@@ -540,6 +885,59 @@ class StatsIntegrationTest {
   }
 
   @Test
+  void 랭킹_행은_저장된_캐릭터_이미지_주소를_그대로_준다() throws Exception {
+    표본();
+    String url = "https://img.lostark.co.kr/armory/test/ranking.png";
+    jdbc.sql(
+            "UPDATE characters SET image_url = :url WHERE server_name = :s AND character_name = '통계캐34'")
+        .param("url", url)
+        .param("s", SERVER)
+        .update();
+    var ranking = data("/api/v1/rankings?size=2&server=" + encode(SERVER));
+    assertThat(ranking.at("/rows/0/characterName").asText()).isEqualTo("통계캐34");
+    assertThat(ranking.at("/rows/0/imageUrl").asText()).isEqualTo(url);
+    // 받은 적이 없으면 null이다.
+    assertThat(ranking.at("/rows/1/imageUrl").isNull()).isTrue();
+  }
+
+  @Test
+  void 직업_각인별_통계는_직업_표와_같은_값을_직업_각인으로_나누고_모르는_캐릭터는_미확인_수로_준다() throws Exception {
+    표본();
+    // MAIN_CLASS 35명 중 3명은 버스트(1명은 옛 요약이 다른 칭호 → 마지막 요약 기준), 1명은 잔재된 기운, 나머지 31명은 요약 없음.
+    var ids = new java.util.HashMap<String, UUID>();
+    jdbc.sql("SELECT character_name, character_id FROM characters WHERE server_name = :s")
+        .param("s", SERVER)
+        .query(
+            (java.sql.ResultSet row) -> {
+              ids.put(row.getString(1), row.getObject(2, UUID.class));
+            });
+    summary(ids.get("통계캐1"), "버스트", 2, "a1");
+    summary(ids.get("통계캐3"), "버스트", 2, "a3");
+    summary(ids.get("통계캐5"), "잔재된 기운", 5, "a5");
+    summary(ids.get("통계캐5"), "버스트", 1, "a6");
+    summary(ids.get("통계캐7"), "잔재된 기운", 2, "a7");
+
+    var table = data("/api/v1/stats/class-engravings?server=" + encode(SERVER));
+    var classes = data("/api/v1/stats/classes?server=" + encode(SERVER));
+    assertThat(table.at("/meta/population").asLong())
+        .isEqualTo(classes.at("/meta/population").asLong());
+    assertThat(table.at("/rows/0/classEngraving").asText()).isEqualTo("버스트");
+    assertThat(table.at("/rows/0/stats/className").asText()).isEqualTo(MAIN_CLASS);
+    assertThat(table.at("/rows/0/stats/count").asLong()).isEqualTo(3);
+    // 1·3·5번은 홀수라 딜러(표본 규칙).
+    assertThat(table.at("/rows/0/stats/dealers").asLong()).isEqualTo(3);
+    assertThat(table.at("/rows/0/stats/sampleStatus").asText()).isEqualTo("COLLECTING");
+    assertThat(table.at("/rows/0/stats/combatPower").isNull()).isTrue();
+    assertThat(table.at("/rows/1/classEngraving").asText()).isEqualTo("잔재된 기운");
+    assertThat(table.at("/rows/1/stats/count").asLong()).isEqualTo(1);
+    var unknown = new java.util.HashMap<String, Long>();
+    table
+        .path("unknownByClass")
+        .forEach(row -> unknown.put(row.path("className").asText(), row.path("count").asLong()));
+    assertThat(unknown).containsEntry(MAIN_CLASS, 31L).containsEntry(SMALL_CLASS, 5L);
+  }
+
+  @Test
   void 저장된_효율이_없으면_빈_랭킹이다() throws Exception {
     표본();
     var empty = data("/api/v1/rankings/ark-grid-gems?server=" + encode(SERVER));
@@ -603,6 +1001,36 @@ class StatsIntegrationTest {
             .query(BigDecimal.class)
             .single();
     assertThat(supporter).isEqualTo(new BigDecimal("18.107142857142858"));
+
+    // 2부 대비 막기(계약 2026-11-28): 판정이 있는 행은 FAILED에서 빠지고, 빈 판정·판정 전(NULL)은 남는다. ALL은 모두 뺀다.
+    jdbc.sql(
+            "UPDATE characters SET shape_verdict = 'H6_GEM' WHERE server_name = :s AND character_name = '통계캐1'")
+        .param("s", SERVER)
+        .update();
+    jdbc.sql(
+            "UPDATE characters SET shape_verdict = '' WHERE server_name = :s AND character_name = '통계캐3'")
+        .param("s", SERVER)
+        .update();
+    var braceletColumns = StatsPort.EfficiencyKind.BRACELET.columns(true);
+    assertThat(
+            statsPort
+                .efficiencyRanking(
+                    conditions, since, braceletColumns.with(StatsPort.ShapeFilter.NONE), 0, 10)
+                .total())
+        .isEqualTo(2);
+    assertThat(
+            statsPort
+                .efficiencyRanking(
+                    conditions, since, braceletColumns.with(StatsPort.ShapeFilter.FAILED), 0, 10)
+                .rows())
+        .extracting(StatsPort.EfficiencyRow::characterName)
+        .containsExactly("통계캐3");
+    assertThat(
+            statsPort
+                .efficiencyRanking(
+                    conditions, since, braceletColumns.with(StatsPort.ShapeFilter.ALL), 0, 10)
+                .total())
+        .isZero();
 
     // 전투력 기여 모델 열은 따로다(실 효율만 저장된 캐릭터는 들어가지 않음).
     assertThat(
@@ -751,6 +1179,234 @@ class StatsIntegrationTest {
     assertThat(other.at("/meta/sampleStatus").asText()).isEqualTo("COLLECTING");
   }
 
+  /**
+   * 랭킹 직업군 필터(PM 총괄 12-01): className을 여러 번 주면 그 직업들 안에서 순위. 직업 하나는 지금과 같은 응답(conditions에
+   * classNames 없음), 순서만 다른 요청은 같은 캐시, 모르는 직업·직업 각인과 함께면 400.
+   */
+  @Test
+  void 랭킹은_직업을_여러_개_받아_그_직업들_안에서_순위를_매긴다() throws Exception {
+    int cp = 3000;
+    for (var cls : List.of("바드", "도화가", "블레이드"))
+      for (int i = 0; i < 2; i++)
+        insert(
+            "직업군" + cls + i,
+            cls,
+            new BigDecimal(1700 + i),
+            new BigDecimal(cp += 10),
+            null,
+            null,
+            null,
+            now.minus(1, ChronoUnit.DAYS));
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    var single = get(base + "&className=" + encode("바드"));
+    assertThat(single.statusCode()).isEqualTo(200);
+    assertThat(single.body()).doesNotContain("classNames");
+    var singleData = mapper.readTree(single.body()).path("data");
+    assertThat(singleData.at("/meta/conditions/className").asText()).isEqualTo("바드");
+    // 응답 조건 칸은 지금과 같은 아홉 개뿐이다.
+    var fields = new ArrayList<String>();
+    for (var entry : singleData.at("/meta/conditions").properties()) fields.add(entry.getKey());
+    assertThat(fields)
+        .containsExactly(
+            "server",
+            "role",
+            "className",
+            "activeDays",
+            "itemLevelMin",
+            "itemLevelMax",
+            "combatPowerMin",
+            "combatPowerMax",
+            "representativeOnly");
+    assertThat(singleData.path("rows")).hasSize(2);
+
+    var many = data(base + "&className=" + encode("바드") + "&className=" + encode("도화가"));
+    assertThat(many.at("/meta/conditions/className").isNull()).isTrue();
+    assertThat(many.at("/meta/conditions/classNames").toString()).isEqualTo("[\"도화가\",\"바드\"]");
+    assertThat(many.at("/meta/population").asLong()).isEqualTo(4);
+    var classes = new ArrayList<String>();
+    var ranks = new ArrayList<Integer>();
+    for (var row : many.path("rows")) {
+      classes.add(row.path("className").asText());
+      ranks.add(row.path("rank").asInt());
+    }
+    assertThat(classes).containsExactly("도화가", "도화가", "바드", "바드");
+    assertThat(ranks).containsExactly(1, 2, 3, 4);
+    // 순서만 다른 요청은 같은 조건(같은 캐시 — 집계 시각까지 같다).
+    var reversed = data(base + "&className=" + encode("도화가") + "&className=" + encode("바드"));
+    assertThat(reversed).isEqualTo(many);
+
+    // 둘 이상일 때 모르는 직업, 직업 각인과 함께, 너무 많은 값은 400.
+    var unknown = get(base + "&className=" + encode("바드") + "&className=" + encode(MAIN_CLASS));
+    assertThat(unknown.statusCode()).isEqualTo(400);
+    var engraving =
+        get(
+            base
+                + "&className="
+                + encode("바드")
+                + "&className="
+                + encode("도화가")
+                + "&classEngraving="
+                + encode("절실한 구원"));
+    assertThat(engraving.statusCode()).isEqualTo(400);
+    var tooMany = new StringBuilder(base);
+    for (int i = 0; i < 65; i++) tooMany.append("&className=").append(encode("바드"));
+    assertThat(get(tooMany.toString()).statusCode()).isEqualTo(400);
+    // 직업 하나는 지금처럼 모르는 직업이어도 빈 순위(200)다.
+    assertThat(get(base + "&className=" + encode(MAIN_CLASS)).statusCode()).isEqualTo(200);
+  }
+
+  /**
+   * 랭킹 길드 필터(PM 총괄 12-01): guild는 server와 함께만(아니면 400), 대소문자 없이 맞추고, 행에 guildName이 붙는다. guild를 주지
+   * 않은 요청은 지금과 같은 응답(조건·행 칸 그대로).
+   */
+  @Test
+  void 랭킹은_서버와_함께_길드를_받아_그_길드_캐릭터만_순위를_매긴다() throws Exception {
+    for (int i = 0; i < 3; i++)
+      insert(
+          "길드필터캐" + i,
+          MAIN_CLASS,
+          new BigDecimal(1700 + i),
+          new BigDecimal(3000 + 10 * i),
+          null,
+          null,
+          null,
+          now.minus(1, ChronoUnit.DAYS));
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN ('길드필터캐0', '길드필터캐2')")
+        .update();
+    jdbc.sql("UPDATE characters SET guild_name = 'Other' WHERE character_name = '길드필터캐1'").update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    // 길드 없이: 조건·행 칸이 지금과 같다(guild·guildName이 없다).
+    var plain = get(base);
+    assertThat(plain.statusCode()).isEqualTo(200);
+    assertThat(plain.body()).doesNotContain("guild");
+    var plainData = mapper.readTree(plain.body()).path("data");
+    var rowFields = new ArrayList<String>();
+    for (var entry : plainData.at("/rows/0").properties()) rowFields.add(entry.getKey());
+    assertThat(rowFields)
+        .containsExactly(
+            "rank",
+            "characterName",
+            "serverName",
+            "className",
+            "position",
+            "itemLevel",
+            "combatPower",
+            "topPercent",
+            "tier",
+            "bestCombatPower",
+            "arkPassivePoints",
+            "classEngraving",
+            "estherWeapon",
+            "imageUrl");
+    assertThat(plainData.at("/meta/population").asLong()).isEqualTo(3);
+
+    // 대소문자 없이 그 길드만, 행마다 guildName.
+    var guild = data(base + "&guild=" + encode("kraken"));
+    assertThat(guild.at("/meta/population").asLong()).isEqualTo(2);
+    assertThat(guild.at("/meta/conditions/guild").asText()).isEqualTo("kraken");
+    var names = new ArrayList<String>();
+    for (var row : guild.path("rows")) {
+      names.add(row.path("characterName").asText());
+      assertThat(row.path("guildName").asText()).isEqualTo("Kraken");
+    }
+    assertThat(names).containsExactly("길드필터캐2", "길드필터캐0");
+
+    // 서버 없이 길드만 주면 400.
+    assertThat(get("/api/v1/rankings?guild=" + encode("Kraken")).statusCode()).isEqualTo(400);
+  }
+
+  /**
+   * 랭킹 역할 필터(M19, PM 총괄 12-02): role은 원정대 목록 역할과 같은 관측 역할(characters.position, #1201)로 거른다. 직업 여러
+   * 개·길드와 함께 쓰면 세 조건을 모두 맞는 캐릭터만 순위에 든다. 역할을 모르는(기록 없는) 캐릭터는 role을 주면 빠진다. 모르는 값은 400이고 응답 모양은
+   * 그대로다.
+   */
+  @Test
+  void 랭킹_역할_필터는_직업_여러_개와_길드와_함께_맞는_캐릭터만_순위를_매긴다() throws Exception {
+    var day = now.minus(1, ChronoUnit.DAYS);
+    insert(
+        "역할필터바폿1",
+        "바드",
+        new BigDecimal("1720"),
+        new BigDecimal("3100"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바폿2",
+        "바드",
+        new BigDecimal("1710"),
+        new BigDecimal("3000"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바딜", "바드", new BigDecimal("1730"), new BigDecimal("3200"), "DEALER", null, null, day);
+    insert(
+        "역할필터도폿",
+        "도화가",
+        new BigDecimal("1715"),
+        new BigDecimal("3050"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert("역할필터모름", "도화가", new BigDecimal("1740"), new BigDecimal("3300"), null, null, null, day);
+    insert(
+        "역할필터딜",
+        MAIN_CLASS,
+        new BigDecimal("1750"),
+        new BigDecimal("3400"),
+        "DEALER",
+        null,
+        null,
+        day);
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN"
+                + " ('역할필터바폿1', '역할필터바딜', '역할필터도폿', '역할필터모름', '역할필터딜')")
+        .update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+    var classes = "&className=" + encode("바드") + "&className=" + encode("도화가");
+
+    // 역할만: 서포터 셋(기록 없는 캐릭터는 빠진다).
+    var supports = data(base + "&role=SUPPORT");
+    assertThat(names(supports)).containsExactly("역할필터바폿1", "역할필터도폿", "역할필터바폿2");
+    assertThat(supports.at("/meta/conditions/role").asText()).isEqualTo("SUPPORT");
+
+    // 역할 + 직업 둘 + 길드: 길드 Kraken의 바드·도화가 서포터만.
+    var all = data(base + "&role=SUPPORT" + classes + "&guild=" + encode("kraken"));
+    assertThat(names(all)).containsExactly("역할필터바폿1", "역할필터도폿");
+    assertThat(all.at("/meta/population").asLong()).isEqualTo(2);
+    for (var row : all.path("rows")) assertThat(row.path("position").asText()).isEqualTo("SUPPORT");
+
+    // 딜러 + 같은 직업·길드: 바드 딜러 하나(도화가 기록 없음은 빠진다).
+    var dealers = data(base + "&role=DEALER" + classes + "&guild=" + encode("Kraken"));
+    assertThat(names(dealers)).containsExactly("역할필터바딜");
+
+    // 역할 없이 같은 직업·길드: 기록 없는 캐릭터도 든다(지금과 같음).
+    assertThat(names(data(base + classes + "&guild=" + encode("Kraken"))))
+        .containsExactly("역할필터모름", "역할필터바딜", "역할필터바폿1", "역할필터도폿");
+
+    // 모르는 값은 400(다른 필터와 같음).
+    for (var bad : List.of("TANK", "딜러")) {
+      var response = get(base + "&role=" + encode(bad));
+      assertThat(response.statusCode()).as(bad).isEqualTo(400);
+      assertThat(mapper.readTree(response.body()).path("code").asText())
+          .as(bad)
+          .isEqualTo("INVALID_REQUEST");
+    }
+  }
+
+  private static List<String> names(JsonNode data) {
+    var result = new ArrayList<String>();
+    for (var row : data.path("rows")) result.add(row.path("characterName").asText());
+    return result;
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -797,6 +1453,19 @@ class StatsIntegrationTest {
       BigDecimal gem,
       UUID roster,
       Instant refreshed) {
+    insert(SERVER, name, className, itemLevel, combatPower, position, gem, roster, refreshed);
+  }
+
+  private void insert(
+      String server,
+      String name,
+      String className,
+      BigDecimal itemLevel,
+      BigDecimal combatPower,
+      String position,
+      BigDecimal gem,
+      UUID roster,
+      Instant refreshed) {
     jdbc.sql(
             """
         INSERT INTO characters (character_id, character_name, server_name, class_name, item_level,
@@ -805,7 +1474,7 @@ class StatsIntegrationTest {
         """)
         .param("id", UUID.randomUUID())
         .param("name", name)
-        .param("server", SERVER)
+        .param("server", server)
         .param("className", className)
         .param("itemLevel", itemLevel)
         .param("combatPower", combatPower)

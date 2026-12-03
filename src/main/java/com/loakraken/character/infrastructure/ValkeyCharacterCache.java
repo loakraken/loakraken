@@ -90,10 +90,10 @@ class ValkeyCharacterCache implements CharacterCache {
   public boolean isMissing(String name) {
     try {
       boolean missing = Boolean.TRUE.equals(redis.hasKey(missingKey(name)));
-      if (missing) metrics.cache(CacheOutcome.NOT_FOUND_HIT);
+      if (missing) metrics.cache(kind(missingKey(name)), CacheOutcome.NOT_FOUND_HIT);
       return missing;
     } catch (DataAccessException exception) {
-      metrics.cache(CacheOutcome.READ_ERROR);
+      metrics.cache(kind(missingKey(name)), CacheOutcome.READ_ERROR);
       return false;
     }
   }
@@ -103,44 +103,52 @@ class ValkeyCharacterCache implements CharacterCache {
     try {
       redis.opsForValue().set(missingKey(name), "1", MISSING_TTL);
     } catch (DataAccessException exception) {
-      metrics.cache(CacheOutcome.WRITE_ERROR);
+      metrics.cache(kind(missingKey(name)), CacheOutcome.WRITE_ERROR);
     }
   }
 
   private <T> Optional<T> read(String key, Class<T> type, Predicate<T> complete) {
+    var kind = kind(key);
     try {
       String json = redis.opsForValue().get(key);
       if (json == null) {
-        metrics.cache(CacheOutcome.MISS);
+        metrics.cache(kind, CacheOutcome.MISS);
         return Optional.empty();
       }
       try {
         var result = mapper.readValue(json, type);
         if (result != null && complete.test(result)) {
-          metrics.cache(CacheOutcome.HIT);
+          metrics.cache(kind, CacheOutcome.HIT);
           return Optional.of(result);
         }
       } catch (JacksonException ignored) {
         // 손상되거나 이전 버전인 캐시는 제거한 뒤 정상 경로로 다시 조회한다.
       }
-      metrics.cache(CacheOutcome.INVALID);
+      metrics.cache(kind, CacheOutcome.INVALID);
       redis.delete(key);
-      metrics.cache(CacheOutcome.MISS);
+      metrics.cache(kind, CacheOutcome.MISS);
       return Optional.empty();
     } catch (DataAccessException exception) {
-      metrics.cache(CacheOutcome.READ_ERROR);
+      metrics.cache(kind, CacheOutcome.READ_ERROR);
       throw new CharacterException(CharacterErrorCode.CHARACTER_CACHE_UNAVAILABLE);
     }
   }
 
   private void write(String key, Object result) {
+    var kind = kind(key);
     try {
       redis.opsForValue().set(key, mapper.writeValueAsString(result), properties.summaryTtl());
-      metrics.cache(CacheOutcome.WRITE_SUCCESS);
+      metrics.cache(kind, CacheOutcome.WRITE_SUCCESS);
     } catch (DataAccessException | JacksonException exception) {
-      metrics.cache(CacheOutcome.WRITE_ERROR);
+      metrics.cache(kind, CacheOutcome.WRITE_ERROR);
       throw new CharacterException(CharacterErrorCode.CHARACTER_CACHE_UNAVAILABLE);
     }
+  }
+
+  /** 캐시 키 종류(키 끝 ':summary' 등). 지표 태그는 닫힌 집합이라 모르는 끝은 other가 된다(CharacterMetrics). */
+  static String kind(String key) {
+    int colon = key == null ? -1 : key.lastIndexOf(':');
+    return colon < 0 ? "other" : key.substring(colon + 1);
   }
 
   private String summaryKey(String name) {

@@ -59,6 +59,31 @@ class SkillCooldownTest {
     }
   }
 
+  /** 보석 쿨감 '.%'·'1.2.3%', 아주 긴 분은 500이 아니라 읽지 않는 값이다(#1172, 코드 리뷰 #1178 P2). */
+  @Test
+  void 깨진_숫자는_예외가_아니라_읽지_않는다() {
+    for (var text : List.of("[블레이드] 어퍼 슬래쉬 재사용 대기시간 .% 감소", "[블레이드] 어퍼 슬래쉬 재사용 대기시간 1.2.3% 감소")) {
+      var holder = new SkillCooldown[1];
+      org.assertj.core.api.Assertions.assertThatCode(
+              () ->
+                  holder[0] =
+                      SkillCooldown.of(
+                          skill(
+                              List.of("일반", "재사용 대기시간 8초"),
+                              List.of(new SkillGemEffect(text, GemEffectKind.COOLDOWN)))))
+          .as(text)
+          .doesNotThrowAnyException();
+      assertThat(holder[0].gemCooldownReductionPct()).as(text).isZero();
+    }
+    org.assertj.core.api.Assertions.assertThatCode(
+            () ->
+                assertThat(
+                        SkillCooldown.of(
+                            skill(List.of("일반", "재사용 대기시간 99999999999999999999분"), List.of())))
+                    .isNull())
+        .doesNotThrowAnyException();
+  }
+
   private static CharacterLoadout.Skill skill(List<String> titleLines, List<SkillGemEffect> gems) {
     return new CharacterLoadout.Skill(
         "스킬", null, 14, null, null, null, List.of(), null, gems, null, null, titleLines, List.of());

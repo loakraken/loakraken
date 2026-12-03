@@ -76,20 +76,40 @@ public class CharacterCardService {
    * 효율만 비운다).
    */
   public void record(CharacterDetails details, JsonNode krakenScoreInput, Instant observedAt) {
+    record(details, krakenScoreInput, null, observedAt);
+  }
+
+  /** shapeVerdict: 같은 조회의 2부 대비 원본 형태 판정. 효율 값과 함께 저장하고 랭킹이 읽을 때 거른다(값은 막지 않고 계산). */
+  public void record(
+      CharacterDetails details,
+      JsonNode krakenScoreInput,
+      List<String> shapeVerdict,
+      Instant observedAt) {
     if (!policy.enabled()) return;
     var base = observe(details, observedAt);
     // 해석은 이미 한 도메인에서 뽑으므로 요청 스레드에서 해도 가볍다. 쓰기만 작업자에 넘긴다.
     var summary = EquipmentSummary.from(details.profile(), details.loadout());
     var collectibles = details.loadout().collectibles();
+    var polishLines = polishLines(details.loadout());
     try {
       writer.execute(
           () -> {
             // 팔찌·젬 효율 재계산은 검색 응답 시간을 늘리지 않도록 작업자에서 한다(#443 성능 조건).
-            var observation =
-                base.withEfficiency(efficiency(details, krakenScoreInput, observedAt));
+            // 관대하게 읽은 조회는 계산하지 않고 효율을 비운다(옛 값이 랭킹에 남지 않음, PM 총괄 12-01).
+            boolean degraded = CombatPowerGuard.degraded(shapeVerdict);
+            var efficiency =
+                degraded
+                    ? new CharacterCardPort.Efficiency(
+                        null, null, null, null, null, null, null, null)
+                    : efficiency(details, krakenScoreInput, observedAt);
+            var observation = base.withEfficiency(withVerdict(efficiency, shapeVerdict));
             write(observation);
+            // 비운 칸이 통계에서 '없음'으로 읽히지 않게 요약·수집품·연마 줄은 쓰지 않고 예전 행을 둔다(리뷰 P3, PM 총괄 12-01).
+            // 통계가 잠시 낡는 것은 괜찮고 오염되는 것은 안 된다. 관대한 읽기 지표가 이 일을 알린다.
+            if (degraded) return;
             writeSummary(observation, summary);
             writeCollectibles(observation, collectibles);
+            if (polishLines != null) writePolishLines(observation, polishLines);
           });
     } catch (RejectedExecutionException exception) {
       metrics.cards(false);
@@ -97,13 +117,15 @@ public class CharacterCardService {
   }
 
   /**
-   * 팔찌 효율·젬 효율(L38·L39): 검색 응답과 같은 모델로 메모리에서 계산한다(공식 호출 없음). 장비를 관측하지 않았으면 null(저장값 유지), 계산이 실패하거나
-   * OK가 아니면 그 값만 null이다(B8: 관측 저장은 그대로). 실 효율(팔찌·젬)은 캐릭터 응답의
+   * 팔찌 효율·젬 효율(L38·L39): 검색 응답과 같은 모델로 메모리에서 계산한다(공식 호출 없음). 장비가 빈 관측이면 모든 값이 null(저장값을 비움), 계산이
+   * 실패하거나 OK가 아니면 그 값만 null이다(B8: 관측 저장은 그대로). 실 효율(팔찌·젬)은 캐릭터 응답의
    * braceletEfficiency.real·arkGridEfficiency.real과 같은 서비스·같은 입력으로 내서 랭킹 값이 캐릭터 화면 값과 같다.
    */
   CharacterCardPort.Efficiency efficiency(
       CharacterDetails details, JsonNode krakenScoreInput, Instant observedAt) {
-    if (details.loadout().equipment().isEmpty()) return null;
+    // 장비가 비어 있는 관측도 그 시점의 전투정보다. 옛 효율이 랭킹에 남지 않게 값을 비운다(저장은 더 늦은 관측이 없을 때만).
+    if (details.loadout().equipment().isEmpty())
+      return new CharacterCardPort.Efficiency(null, null, null, null, null, null, null, null);
     var result = new CharacterResult(details, observedAt, null, krakenScoreInput);
     java.math.BigDecimal bracelet = null;
     String braceletVersion = null;
@@ -159,6 +181,21 @@ public class CharacterCardService {
         gemReal == null ? null : ArkGridRealEfficiency.RULE_VERSION);
   }
 
+  static CharacterCardPort.Efficiency withVerdict(
+      CharacterCardPort.Efficiency efficiency, List<String> shapeVerdict) {
+    if (efficiency == null) return null;
+    return new CharacterCardPort.Efficiency(
+        efficiency.braceletPct(),
+        efficiency.braceletRuleVersion(),
+        efficiency.arkGridGemPct(),
+        efficiency.arkGridRuleVersion(),
+        efficiency.braceletRealPct(),
+        efficiency.braceletRealRuleVersion(),
+        efficiency.arkGridRealPct(),
+        efficiency.arkGridRealRuleVersion(),
+        shapeVerdict);
+  }
+
   static CharacterCardPort.Observation observe(CharacterDetails details, Instant observedAt) {
     return observe(details, observedAt, null);
   }
@@ -204,6 +241,61 @@ public class CharacterCardService {
     } catch (DataAccessException | TransactionException exception) {
       metrics.cards(false);
       log.warn("카드 기록 저장에 실패했습니다. 예외 유형={}", exception.getClass().getSimpleName());
+    }
+  }
+
+  private static final List<String> ACCESSORY_SLOTS = List.of("목걸이", "귀걸이", "반지");
+
+  private static final java.util.regex.Pattern TRADE_ITEM_LEVEL =
+      java.util.regex.Pattern.compile("거래 제한 아이템 레벨\\s*([0-9][0-9,]{0,5})");
+
+  /**
+   * 장신구(목걸이·귀걸이·반지)의 연마 효과 줄. 장비를 관측하지 않았으면 null(저장된 줄을 바꾸지 않음). 공식 장신구 툴팁에는 '아이템 레벨 N' 줄이 없어 아이템
+   * 레벨은 거래 가능한 장신구의 '거래 제한 아이템 레벨 N' 줄에서 읽는다. 그 줄이 없는 장신구(거래 불가)는 null.
+   */
+  public static List<CharacterCardPort.PolishLine> polishLines(CharacterLoadout loadout) {
+    if (loadout.equipment().isEmpty()) return null;
+    var lines = new java.util.ArrayList<CharacterCardPort.PolishLine>();
+    for (var item : loadout.equipment()) {
+      if (item == null
+          || item.type() == null
+          || !ACCESSORY_SLOTS.contains(item.type())
+          || item.detail() == null) continue;
+      var detail = item.detail();
+      if (detail.polishEffects() == null) continue;
+      var itemLevel = detail.itemLevel() != null ? detail.itemLevel() : tradeItemLevel(detail);
+      for (var effect : detail.polishEffects()) {
+        if (effect == null || effect.name() == null || effect.value() == null) continue;
+        lines.add(
+            new CharacterCardPort.PolishLine(
+                item.type(),
+                itemLevel,
+                item.grade(),
+                effect.name().strip(),
+                effect.value().strip(),
+                effect.grade() == null ? null : effect.grade().name()));
+      }
+    }
+    return List.copyOf(lines);
+  }
+
+  private static Integer tradeItemLevel(CharacterLoadout.EquipmentDetail detail) {
+    if (detail.tradeLines() == null) return null;
+    for (var line : detail.tradeLines()) {
+      if (line == null) continue;
+      var matcher = TRADE_ITEM_LEVEL.matcher(line);
+      if (matcher.find()) return Integer.valueOf(matcher.group(1).replace(",", ""));
+    }
+    return null;
+  }
+
+  private void writePolishLines(
+      CharacterCardPort.Observation observation, List<CharacterCardPort.PolishLine> lines) {
+    try {
+      cards.recordPolishLines(
+          observation.serverName(), observation.characterName(), lines, observation.observedAt());
+    } catch (DataAccessException | TransactionException exception) {
+      log.warn("event=polish_lines_save_failed type={}", exception.getClass().getSimpleName());
     }
   }
 
@@ -286,4 +378,38 @@ public class CharacterCardService {
       int rosterCharacters,
       int observedCharacters,
       CardCollection.Result result) {}
+
+  /**
+   * 원정대 캐릭터마다 저장된 역할(DEALER·SUPPORT)을 붙인 목록. 역할은 관측 때 전투력 계산과 같은 CharacterPosition 판정으로 저장한 값이라 두
+   * 화면이 어긋나지 않는다. 서버마다 한 번 질의하고(공식 호출 없음), DB를 읽지 못하면 역할 없이 그대로(역할은 선택 정보라 응답을 막지 않는다). null이면
+   * null.
+   */
+  public List<com.loakraken.character.domain.CharacterSibling> withPositions(
+      List<com.loakraken.character.domain.CharacterSibling> siblings) {
+    if (siblings == null || siblings.isEmpty()) return siblings;
+    var byServer = new java.util.LinkedHashMap<String, LinkedHashSet<String>>();
+    for (var sibling : siblings)
+      if (sibling != null && sibling.serverName() != null && sibling.characterName() != null)
+        byServer
+            .computeIfAbsent(sibling.serverName(), key -> new LinkedHashSet<>())
+            .add(sibling.characterName());
+    var roles = new java.util.HashMap<String, java.util.Map<String, String>>();
+    try {
+      for (var entry : byServer.entrySet())
+        roles.put(entry.getKey(), cards.positions(entry.getKey(), entry.getValue()));
+    } catch (DataAccessException | TransactionException exception) {
+      log.warn("원정대 역할을 읽지 못했습니다. 예외 유형={}", exception.getClass().getSimpleName());
+      return siblings;
+    }
+    var result = new java.util.ArrayList<com.loakraken.character.domain.CharacterSibling>();
+    for (var sibling : siblings) {
+      if (sibling == null) {
+        result.add(null);
+        continue;
+      }
+      var byName = roles.get(sibling.serverName());
+      result.add(sibling.withPosition(byName == null ? null : byName.get(sibling.characterName())));
+    }
+    return result;
+  }
 }

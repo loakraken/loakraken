@@ -28,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 class ValkeyMarketCache implements MarketCache {
   private static final String OPTIONS_KEY = "market:v1:options";
   private static final String RELIC_BOOKS_KEY = "market:v1:relic-books";
+  private static final String RELIC_BOOK_ICONS_KEY = "market:v1:relic-book-icons";
   private static final String REFINING_MATERIALS_KEY = "market:v1:refining-materials";
 
   /** 뒤에 분류 코드를 붙인다(생활 90000·전투 용품 60000). */
@@ -60,11 +61,27 @@ class ValkeyMarketCache implements MarketCache {
         result ->
             result.source() == source
                 && result.search().equals(search)
-                && fresh(result.observedAt(), properties.pricesTtl()));
+                && fresh(result.observedAt(), pricesTtl(search)));
   }
 
   public void savePrices(MarketResult result) {
-    write(priceKey(result.source(), result.search()), result, properties.pricesTtl(), Kind.PRICES);
+    write(
+        priceKey(result.source(), result.search()),
+        result,
+        pricesTtl(result.search()),
+        Kind.PRICES);
+  }
+
+  /** 천천히 바뀌는 분류(아바타·장비 상자)는 가격 캐시를 길게 둔다(#11 공식 호출 예산). */
+  private Duration pricesTtl(MarketSearch search) {
+    return MarketTab.slowCategory(search.categoryCode())
+        ? properties.slowPricesTtl()
+        : properties.pricesTtl();
+  }
+
+  /** 천천히 바뀌는 탭은 탭 전체 스캔도 그 가격 캐시와 같은 시간 둔다. */
+  private Duration boardScanTtl(MarketTab tab) {
+    return tab.slowMoving() ? properties.slowPricesTtl() : properties.boardScanTtl();
   }
 
   public Optional<MarketOptionsResult> findOptions() {
@@ -140,11 +157,158 @@ class ValkeyMarketCache implements MarketCache {
         scan ->
             scan.tab() == tab
                 && Objects.equals(scan.tier(), tier)
-                && fresh(scan.observedAt(), properties.boardScanTtl()));
+                && fresh(scan.observedAt(), boardScanTtl(tab)));
   }
 
   public void saveBoardScan(MarketBoardScan scan) {
-    write(boardKey(scan.tab(), scan.tier()), scan, properties.boardScanTtl(), Kind.BOARD_SCAN);
+    write(boardKey(scan.tab(), scan.tier()), scan, boardScanTtl(scan.tab()), Kind.BOARD_SCAN);
+    // 아크 그리드 탭 기본 티어 스캔은 젬 교체 순위용 스냅숏으로도 둔다(보드 화면은 3분 그대로 새롭게, 순위는 예열 사이에 비지 않게).
+    if (scan.tab() == MarketTab.ARK_GRID
+        && Objects.equals(scan.tier(), MarketTab.ARK_GRID.defaultTier()))
+      write(ARK_GRID_GEM_SNAPSHOT_KEY, scan, ARK_GRID_GEM_SNAPSHOT_TTL, Kind.BOARD_SCAN);
+  }
+
+  /** 젬 교체 순위용 마지막 아크 그리드 탭 스캔(15분). 젬 순위 예열(10분마다)이 다음 예열까지 비지 않게 주기보다 길다. */
+  static final Duration ARK_GRID_GEM_SNAPSHOT_TTL = Duration.ofMinutes(15);
+
+  static final String ARK_GRID_GEM_SNAPSHOT_KEY = "market:v1:ark-grid-gem-snapshot";
+
+  @Override
+  public Optional<MarketBoardScan> findArkGridGemSnapshot() {
+    return read(
+        ARK_GRID_GEM_SNAPSHOT_KEY,
+        MarketBoardScan.class,
+        Kind.BOARD_SCAN,
+        scan ->
+            scan.tab() == MarketTab.ARK_GRID
+                && fresh(scan.observedAt(), ARK_GRID_GEM_SNAPSHOT_TTL));
+  }
+
+  /**
+   * 거래량 지도 TTL: 보드가 거슬러 찾는 7일 + 하루 여유. 돌림 탭(아바타)은 한 바퀴에 약 5일이라 그 사이 값을 날짜와 함께 보이려고 늘렸다(PM 11-13,
+   * 11-08의 ≤ 36시간에서 바꿈). 같은 공식 일별 거래량은 이미 일별 시세 표(market_price_daily)에 지우지 않고 남는다.
+   */
+  static final Duration VOLUME_TTL = Duration.ofDays(8);
+
+  /** 하루 공식 호출 카운터 TTL(그날 + 여유). */
+  static final Duration VOLUME_CALLS_TTL = Duration.ofHours(36);
+
+  /** 돌림 탭 위치 TTL. 한 바퀴보다 넉넉히. 없어지면 1페이지부터 다시 돈다. */
+  static final Duration VOLUME_CURSOR_TTL = Duration.ofDays(30);
+
+  private static String volumeKey(java.time.LocalDate day) {
+    return "market:v1:volume:" + day;
+  }
+
+  private static String volumeCallsKey(java.time.LocalDate day) {
+    return "market:v1:volume-calls:" + day;
+  }
+
+  @Override
+  public Map<Long, com.loakraken.market.domain.MarketVolume> findVolumes(
+      java.time.LocalDate day, Collection<Long> itemIds) {
+    if (itemIds.isEmpty()) return Map.of();
+    var ids = List.copyOf(itemIds);
+    try {
+      var values =
+          redis
+              .<String, String>opsForHash()
+              .multiGet(volumeKey(day), ids.stream().map(String::valueOf).toList());
+      var result = new LinkedHashMap<Long, com.loakraken.market.domain.MarketVolume>();
+      for (int i = 0; i < ids.size(); i++) {
+        var value = values.get(i);
+        if (value == null) continue;
+        var parts = value.split(",");
+        if (parts.length != 3) continue;
+        try {
+          result.put(
+              ids.get(i),
+              new com.loakraken.market.domain.MarketVolume(
+                  ids.get(i),
+                  java.time.LocalDate.parse(parts[0]),
+                  Long.parseLong(parts[1]),
+                  Long.parseLong(parts[2])));
+        } catch (RuntimeException ignored) {
+          // 모양이 다른 값은 없는 것으로 본다.
+        }
+      }
+      return result;
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.VOLUME, Outcome.READ_ERROR);
+      return Map.of();
+    }
+  }
+
+  @Override
+  public void saveVolumes(
+      java.time.LocalDate day, Collection<com.loakraken.market.domain.MarketVolume> volumes) {
+    if (volumes.isEmpty()) return;
+    var fields = new LinkedHashMap<String, String>();
+    for (var volume : volumes)
+      fields.put(
+          String.valueOf(volume.itemId()),
+          volume.volumeDate() + "," + volume.yesterday() + "," + volume.sevenDay());
+    try {
+      redis.opsForHash().putAll(volumeKey(day), fields);
+      redis.expire(volumeKey(day), VOLUME_TTL);
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.VOLUME, Outcome.WRITE_ERROR);
+    }
+  }
+
+  @Override
+  public long addVolumeCalls(java.time.LocalDate day, int calls) {
+    try {
+      Long count = redis.opsForValue().increment(volumeCallsKey(day), calls);
+      redis.expire(volumeCallsKey(day), VOLUME_CALLS_TTL);
+      return count == null ? Long.MAX_VALUE : count;
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.VOLUME, Outcome.WRITE_ERROR);
+      return Long.MAX_VALUE;
+    }
+  }
+
+  private static String volumeCursorKey(com.loakraken.market.domain.MarketTab tab) {
+    return "market:v1:volume-cursor:" + tab.name();
+  }
+
+  @Override
+  public Optional<com.loakraken.market.application.MarketVolumeCursor> findVolumeCursor(
+      com.loakraken.market.domain.MarketTab tab) {
+    try {
+      var value = redis.opsForValue().get(volumeCursorKey(tab));
+      if (value == null) return Optional.empty();
+      var parts = value.split(",");
+      // "page,date" 또는 "page,date,attempts"(페이지 재시도 수, 없으면 0)
+      if (parts.length != 2 && parts.length != 3) return Optional.empty();
+      return Optional.of(
+          new com.loakraken.market.application.MarketVolumeCursor(
+              Integer.parseInt(parts[0]),
+              java.time.LocalDate.parse(parts[1]),
+              parts.length == 3 ? Integer.parseInt(parts[2]) : 0));
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.VOLUME, Outcome.READ_ERROR);
+      return Optional.empty();
+    } catch (RuntimeException exception) {
+      // 모양이 다른 값은 없는 것으로 본다(1페이지부터).
+      return Optional.empty();
+    }
+  }
+
+  @Override
+  public void saveVolumeCursor(
+      com.loakraken.market.domain.MarketTab tab,
+      com.loakraken.market.application.MarketVolumeCursor cursor) {
+    try {
+      redis
+          .opsForValue()
+          .set(
+              volumeCursorKey(tab),
+              cursor.page() + "," + cursor.cycleStartedOn() + "," + cursor.attempts(),
+              VOLUME_CURSOR_TTL);
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.VOLUME, Outcome.WRITE_ERROR);
+    }
   }
 
   @Override
@@ -156,6 +320,31 @@ class ValkeyMarketCache implements MarketCache {
   @Override
   public void saveRelicBooks(RelicBookScan scan, Duration ttl) {
     write(RELIC_BOOKS_KEY, scan, ttl, Kind.RELIC_BOOKS);
+  }
+
+  /** 만료 없는 해시(volatile-lru에서 지워지지 않음). 읽지 못하면 빈 값. */
+  @Override
+  public java.util.Map<String, String> findRelicBookIcons() {
+    try {
+      var result = new java.util.HashMap<String, String>();
+      redis
+          .opsForHash()
+          .entries(RELIC_BOOK_ICONS_KEY)
+          .forEach((name, icon) -> result.put(name.toString(), icon.toString()));
+      return result;
+    } catch (DataAccessException exception) {
+      return java.util.Map.of();
+    }
+  }
+
+  @Override
+  public void saveRelicBookIcons(java.util.Map<String, String> icons) {
+    if (icons.isEmpty()) return;
+    try {
+      redis.opsForHash().putAll(RELIC_BOOK_ICONS_KEY, icons);
+    } catch (DataAccessException exception) {
+      // 아이콘 저장 실패는 시세에 영향이 없다(다음 스캔에서 다시 씀).
+    }
   }
 
   @Override

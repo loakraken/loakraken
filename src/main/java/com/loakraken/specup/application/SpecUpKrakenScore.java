@@ -7,12 +7,14 @@ import com.loakraken.character.domain.CharacterPosition;
 import com.loakraken.character.domain.CombatPowerRefineModel;
 import com.loakraken.character.domain.GemBaseAttack;
 import com.loakraken.character.domain.KrakenScoreEngine;
+import com.loakraken.character.domain.KrakenScoreSupport;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -56,10 +58,15 @@ public class SpecUpKrakenScore {
 
   /**
    * 캐릭터 하나의 계산 기준. unavailable이 있으면 모든 후보의 Δ점수는 null이고 KRAKEN 정렬은 효율 순으로 되돌린다. unavailable 값:
-   * DISABLED(점수 기능 꺼짐), INPUT_PENDING(점수 입력이 없는 이전 조회), ROLE_UNKNOWN, SUPPORTER_PENDING(서포터는 준비 중),
-   * SCORE_UNAVAILABLE(지금 점수를 낼 수 없음).
+   * DISABLED(점수 기능 꺼짐), INPUT_PENDING(점수 입력이 없는 이전 조회), ROLE_UNKNOWN, CHARACTER_DATA_UNREADABLE(점수
+   * 입력에 읽지 못한 칸), SCORE_UNAVAILABLE(점수가 음수·수 아님). support = 서포터 점수식(서폿 스펙 포인트)으로 계산했는가 — 비교 기준 B도
+   * 역할에 따라 점수 키만 바꾸고 후보는 같게 만든다.
    */
-  public record Context(JsonNode input, double before, String unavailable) {
+  public record Context(JsonNode input, double before, String unavailable, boolean support) {
+    Context(JsonNode input, double before, String unavailable) {
+      this(input, before, unavailable, false);
+    }
+
     boolean available() {
       return unavailable == null;
     }
@@ -70,22 +77,56 @@ public class SpecUpKrakenScore {
     }
   }
 
+  private com.loakraken.character.application.CombatPowerGuard guard;
+
+  /** 2부 대비 막기(계약 2026-11-28). 손으로 만든 시험 객체에는 없다(막지 않음). */
+  @org.springframework.beans.factory.annotation.Autowired
+  void guard(com.loakraken.character.application.CombatPowerGuard guard) {
+    this.guard = guard;
+  }
+
+  /** 막으면 점수 문맥이 없다(GAME_UPDATE_UNSUPPORTED): Δ점수 null, KRAKEN은 효율 순으로. 세기는 화면 입구에서 한 번만 한다. */
+  private boolean blocked(CharacterResult snapshot) {
+    return guard != null
+        && guard.isBlocked(
+            snapshot, com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP);
+  }
+
   Context context(CharacterResult snapshot) {
+    if (blocked(snapshot)) return new Context(null, Double.NaN, BLOCKED);
     if (!enabled) return new Context(null, Double.NaN, "DISABLED");
+    return internalContext(snapshot);
+  }
+
+  static final String BLOCKED =
+      com.loakraken.character.domain.CombatPowerReasons.GAME_UPDATE_UNSUPPORTED.code();
+
+  /**
+   * 점수 표시 스위치(kraken-score.enabled)와 상관없이 만든 점수 문맥. 화면에 점수를 보이지 않을 때도 비교 기준처럼 점수로 정하는 것(스톤 배치)에만
+   * 쓴다(PM 총괄 11-15).
+   */
+  Context internalContext(CharacterResult snapshot) {
+    if (blocked(snapshot)) return new Context(null, Double.NaN, BLOCKED);
     var input = snapshot.krakenScoreInput();
     if (input == null || !input.isObject()) return new Context(null, Double.NaN, "INPUT_PENDING");
     var details = snapshot.details();
     var position =
         CharacterPosition.judge(details.profile().className(), details.loadout().arkPassive());
     if (position.role() == null) return new Context(null, Double.NaN, "ROLE_UNKNOWN");
-    if (position.role() == CharacterPosition.Role.SUPPORT)
-      return new Context(null, Double.NaN, "SUPPORTER_PENDING");
-    // 점수 서비스와 같은 조건: 무기·아크 패시브가 비면 엔진 기본값으로 0점이 나온다.
+    // 서포터는 서포터 점수식(점수 API와 같은 KrakenScoreSupport.score). 후보·바꾸는 필드는 딜러와 같다(PM 총괄 10-25: 서포터 점수 기준
+    // 줄).
+    boolean support = position.role() == CharacterPosition.Role.SUPPORT;
+    // 점수 서비스와 같은 조건·같은 이유: 무기·아크 패시브가 비거나 읽지 못한 칸 표시가 있으면 엔진이 그 칸을 0이나 ×1로 계산한다 — 점수 값 문제
+    // (SCORE_UNAVAILABLE)가 아니라 캐릭터 정보를 읽지 못한 것(PM 총괄 11-30, 계산 검증 20:26).
     if (!com.loakraken.character.application.KrakenScoreService.scorable(input))
-      return new Context(null, Double.NaN, "SCORE_UNAVAILABLE");
-    double before = score(input);
-    if (!usable(before)) return new Context(null, Double.NaN, "SCORE_UNAVAILABLE");
-    return new Context(input, before, null);
+      return new Context(
+          null,
+          Double.NaN,
+          com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
+          support);
+    double before = score(input, support);
+    if (!usable(before)) return new Context(null, Double.NaN, "SCORE_UNAVAILABLE", support);
+    return new Context(input, before, null, support);
   }
 
   /**
@@ -98,12 +139,34 @@ public class SpecUpKrakenScore {
 
   record Stone(Map<String, Integer> levels) implements Edit {}
 
-  record Polish(String slot, List<String> option) implements Edit {}
+  /**
+   * 연마 교체: slot은 점수 입력의 부위, option은 목표 장신구의 점수 줄. index·current·lines는 전투력 계산용(장비 순번, 목표를 만든 지금 줄,
+   * 지금 줄 순서대로 바꿀 줄, null은 빠진 줄)이고 없으면 null(서포터 후보 등).
+   */
+  record Polish(
+      String slot, List<String> option, Integer index, List<String> current, List<String> lines)
+      implements Edit {
+    Polish(String slot, List<String> option) {
+      this(slot, option, null, null, null);
+    }
+  }
 
   /** 후보 하나를 적용한 Δ점수(반올림 전). 계산할 수 없으면 null. */
   Double delta(Context context, CharacterLoadout loadout, Change change) {
     if (context == null || !context.available() || change == null || change.kind() == null)
       return null;
+    // 빈 보석 칸 줄(겁화)은 추천 순서와 같은 채우기로 잰다: 넣을 스킬을 점수로 골라 그 Δ(계산 검증 12-01 W-SO P2, 목록과 추천 순서 첫 단계가 같게).
+    // 고를 근거가 없으면(딜 지분 프리셋 '데이터 없음') null이고 줄은 KRAKEN_SCORE_EMPTY_GEM_SLOT 이유를 그대로 준다.
+    if (change.kind()
+            == com.loakraken.character.application.CombatPowerSimulationService.Kind.GEM_LEVEL
+        && change.slot() != null
+        && change.level() != null
+        && emptyGemSlot(loadout, change.slot())) {
+      var scored =
+          chainedScored(
+              context, loadout, Map.of("GEM_LEVEL:" + change.slot(), List.of(change)), Map.of());
+      return scored == null ? null : scored.score() - context.before();
+    }
     var copy = (ObjectNode) context.input().deepCopy();
     boolean applied =
         switch (change.kind()) {
@@ -111,10 +174,114 @@ public class SpecUpKrakenScore {
           case ENGRAVING_LEVEL -> engraving(copy, change.name(), change.level());
           case EQUIPMENT_QUALITY -> quality(copy, change.quality());
           case EQUIPMENT_REFINE -> refine(copy, loadout, change.index(), change.refine());
+          // 목록 상급 재련 줄(일반 재련은 지금 그대로, 단계표 (재련, 지금 상급) → (재련, 목표 상급) Δ).
+          case EQUIPMENT_ADVANCED_REFINE ->
+              change.level() != null
+                  && refineTo(copy, loadout, change.index(), null, change.level());
           case ARM_GUARD -> armGuard(copy, loadout, change.level(), change.grade());
+          // 목록 코어 줄(PM 총괄 12-01): 점수 입력의 그 코어(공식 이름이 같은 행)의 포인트·등급만 바꾼다. 점수 표는 비교 기준처럼 구간
+          // 포인트(10·14·17~20)만 있다.
+          case ARK_GRID_CORE ->
+              arkGridCore(copy, loadout, change.slotIndex(), change.grade(), change.point());
           default -> false;
         };
     return rescore(context, copy, applied);
+  }
+
+  /**
+   * 코어 젬 교체 줄의 Δ크라켄 점수(반올림 전, PM 총괄 12-02 계획 (a) 2단계): 교체 끝 분포의 기대값. 끝마다 점수 입력의 그 코어 포인트와 공격력·추가
+   * 피해·보스 피해 젬 효과(레벨 합과 그 레벨의 툴팁 값)를 바꿔 다시 잰다. 같은 (코어, 포인트, 세 레벨)은 cache로 한 번만 잰다(같은 목록 만들기 안에서).
+   * 하나라도 잴 수 없으면 null.
+   */
+  Double coreSwapDelta(
+      Context context,
+      CharacterLoadout loadout,
+      int slotIndex,
+      String grade,
+      Map<CorePointPricing.Outcome, Double> outcomes,
+      Map<String, Double> cache) {
+    if (context == null || !context.available() || outcomes == null || outcomes.isEmpty())
+      return null;
+    double sum = 0;
+    for (var entry : outcomes.entrySet()) {
+      var outcome = entry.getKey();
+      var key =
+          slotIndex
+              + "|"
+              + outcome.point()
+              + "|"
+              + outcome.attack()
+              + "|"
+              + outcome.addDamage()
+              + "|"
+              + outcome.bossDamage();
+      double delta =
+          cache.computeIfAbsent(
+              key,
+              k -> {
+                var copy = (ObjectNode) context.input().deepCopy();
+                boolean applied =
+                    arkGridCore(copy, loadout, slotIndex, grade, outcome.point())
+                        && gemEffects(copy, outcome);
+                var value = rescore(context, copy, applied);
+                return value == null ? Double.NaN : value;
+              });
+      if (Double.isNaN(delta)) return null;
+      sum += entry.getValue() * delta;
+    }
+    return sum;
+  }
+
+  /**
+   * 점수 입력 arkGrid.gemEffects의 공격력·추가 피해·보스 피해를 그 레벨 합과 툴팁 값(⌊레벨 × 비율 × 100⌋ ÷ 100)으로 바꾼다. 없는 효과는
+   * 레벨이 있을 때만 더한다. arkGrid가 없으면 false.
+   */
+  static boolean gemEffects(ObjectNode input, CorePointPricing.Outcome outcome) {
+    if (!(input.get("arkGrid") instanceof ObjectNode grid)) return false;
+    ArrayNode effects =
+        grid.get("gemEffects") instanceof ArrayNode existing
+            ? existing
+            : grid.putArray("gemEffects");
+    setGemEffect(effects, "공격력", outcome.attack());
+    setGemEffect(effects, "추가 피해", outcome.addDamage());
+    setGemEffect(effects, "보스 피해", outcome.bossDamage());
+    return true;
+  }
+
+  private static void setGemEffect(ArrayNode effects, String name, int level) {
+    var value = com.loakraken.character.domain.ArkGridGemEffectValue.value(name, level);
+    for (var effect : effects)
+      if (effect instanceof ObjectNode node && name.equals(node.path("name").asString(""))) {
+        node.put("level", level);
+        node.put("effect", value);
+        return;
+      }
+    if (level > 0) {
+      var node = effects.addObject();
+      node.put("name", name);
+      node.put("level", level);
+      node.put("effect", value);
+    }
+  }
+
+  /** 점수 입력 arkGrid.core에서 slotIndex 코어(공식 이름으로 찾음)의 포인트·등급을 바꾼다. 찾지 못하면 false. */
+  static boolean arkGridCore(
+      ObjectNode input, CharacterLoadout loadout, Integer slotIndex, String grade, Integer point) {
+    if (slotIndex == null || point == null || loadout.arkGrid() == null) return false;
+    String name = null;
+    for (var slot : loadout.arkGrid().slots())
+      if (slot != null && slotIndex.equals(slot.index())) name = slot.name();
+    if (name == null) return false;
+    ObjectNode target = null;
+    for (var row : input.path("arkGrid").path("core"))
+      if (name.strip().equals(row.path("name").asString("").strip())) {
+        if (target != null) return false; // 같은 이름이 둘이면 어느 코어인지 모른다
+        target = (ObjectNode) row;
+      }
+    if (target == null) return false;
+    target.put("point", point);
+    if (grade != null) target.put("grade", grade);
+    return true;
   }
 
   /** 점수 입력에서 만든 후보 하나를 적용한 Δ점수(반올림 전). 계산할 수 없으면 null. */
@@ -130,15 +297,137 @@ public class SpecUpKrakenScore {
     return rescore(context, copy, applied);
   }
 
+  /**
+   * 추천 순서(sort=KRAKEN)의 점수(반올림 전): 처음 점수 입력에 칸마다 그 칸의 마지막 단계 변경을 모두 적용한 점수. 점수 입력 편집은 처음 장비 기준(목표
+   * 값으로 바꿈)이라 단계를 이어 붙이지 않고 매번 처음 입력에서 다시 적용한다(시뮬레이터 flatten(applied)와 같은 뜻). edits는 연마 교체 칸의 점수 입력
+   * 편집(그 칸의 POLISH 변경 대신). 하나라도 적용할 수 없거나 점수를 낼 수 없으면 null.
+   */
+  Double chainedScore(
+      Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, Edit> edits) {
+    var scored = chainedScored(context, loadout, slots, edits);
+    return scored == null ? null : scored.score();
+  }
+
+  /** chainedScore와 같고, 빈 보석 칸을 채운 단계가 있으면 점수가 가정한 스킬도 준다. */
+  Scored chainedScored(
+      Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, Edit> edits) {
+    return chainedScored(context, loadout, slots, edits, null);
+  }
+
+  /** chainedScored와 같고, fillMemo(한 추천 순서 안에서만)로 같은 채우기의 스킬 고르기를 다시 쓴다(fillGems). */
+  Scored chainedScored(
+      Context context,
+      CharacterLoadout loadout,
+      Map<String, List<Change>> slots,
+      Map<String, Edit> edits,
+      Map<String, List<Fill>> fillMemo) {
+    if (context == null || !context.available() || slots == null) return null;
+    var copy = (ObjectNode) context.input().deepCopy();
+    // 빈 보석 칸(지금 장비에 보석이 없는 칸)을 채우는 변경은 모아 마지막에 넣는다(넣을 스킬을 다른 변경을 적용한 뒤 점수로 고름).
+    var fills = new ArrayList<int[]>();
+    // 같은 장비의 일반 재련·상급 재련 변경은 모아 한 번에 적용한다(refineTo). 칸이 둘로 나뉘어 있어도 부위 stat은 하나다.
+    var refines = new LinkedHashMap<Integer, Integer[]>();
+    for (var changes : slots.values())
+      for (var change : changes)
+        if (change != null
+            && (change.kind()
+                    == com.loakraken.character.application.CombatPowerSimulationService.Kind
+                        .EQUIPMENT_REFINE
+                || change.kind()
+                    == com.loakraken.character.application.CombatPowerSimulationService.Kind
+                        .EQUIPMENT_ADVANCED_REFINE)) {
+          if (change.index() == null) return null;
+          var target = refines.computeIfAbsent(change.index(), index -> new Integer[2]);
+          if (change.kind()
+              == com.loakraken.character.application.CombatPowerSimulationService.Kind
+                  .EQUIPMENT_REFINE) {
+            if (change.refine() == null) return null;
+            target[0] = change.refine();
+          } else {
+            if (change.level() == null) return null;
+            target[1] = change.level();
+          }
+        }
+    for (var entry : refines.entrySet())
+      if (!refineTo(copy, loadout, entry.getKey(), entry.getValue()[0], entry.getValue()[1]))
+        return null;
+    for (var entry : slots.entrySet()) {
+      var edit = edits == null ? null : edits.get(entry.getKey());
+      var stone = new LinkedHashMap<String, Integer>();
+      for (var change : entry.getValue()) {
+        if (change == null || change.kind() == null) return null;
+        boolean applied =
+            switch (change.kind()) {
+              case GEM_LEVEL -> {
+                if (change.slot() != null
+                    && change.level() != null
+                    && emptyGemSlot(loadout, change.slot())) {
+                  fills.add(new int[] {change.slot(), change.level()});
+                  yield true;
+                }
+                yield gem(copy, loadout, change.slot(), change.level());
+              }
+              case ENGRAVING_LEVEL -> engraving(copy, change.name(), change.level());
+              case EQUIPMENT_QUALITY -> quality(copy, change.quality());
+              // 위에서 장비마다 함께 적용했다.
+              case EQUIPMENT_REFINE, EQUIPMENT_ADVANCED_REFINE -> true;
+              case ARM_GUARD -> armGuard(copy, loadout, change.level(), change.grade());
+              case STONE_ENGRAVING -> {
+                if (change.name() == null || change.level() == null) yield false;
+                stone.put(change.name(), change.level());
+                yield true;
+              }
+              case POLISH -> edit instanceof Polish;
+              case ARK_PASSIVE_POINT ->
+                  com.loakraken.character.application.CombatPowerSimulationService.karmaChange(
+                          change)
+                      && karma(copy, change.karmaLevel());
+              default -> false;
+            };
+        if (!applied) return null;
+      }
+      if (!stone.isEmpty() && !stone(copy, stone)) return null;
+      if (edit != null) {
+        boolean applied =
+            switch (edit) {
+              case Karma karma -> karma(copy, karma.level());
+              case Stone levels -> stone(copy, levels.levels());
+              case Polish polish -> polish(copy, polish.slot(), polish.option());
+            };
+        if (!applied) return null;
+      }
+    }
+    var chosen = new ArrayList<Fill>();
+    if (!fillGems(copy, fills, chosen, context.support(), fillMemo)) return null;
+    double score = score(copy, context.support());
+    return usable(score) ? new Scored(score, List.copyOf(chosen)) : null;
+  }
+
+  /** 보석 정보를 받았고 그 칸에 보석이 없다. */
+  static boolean emptyGemSlot(CharacterLoadout loadout, int slot) {
+    if (!com.loakraken.character.domain.CombatPowerGemModel.observed(loadout.gems())) return false;
+    for (var gem : loadout.gems().items())
+      if (gem != null && gem.slot() != null && gem.slot() == slot) return false;
+    return true;
+  }
+
   private Double rescore(Context context, ObjectNode copy, boolean applied) {
     if (!applied) return null;
-    double after = score(copy);
+    double after = score(copy, context.support());
     return usable(after) ? after - context.before() : null;
   }
 
-  private double score(JsonNode input) {
+  private double score(JsonNode input, boolean support) {
     try {
-      return KrakenScoreEngine.dealerScore(input, tables);
+      return support
+          ? KrakenScoreSupport.score(input, tables)
+          : KrakenScoreEngine.dealerScore(input, tables);
     } catch (RuntimeException exception) {
       return Double.NaN;
     }
@@ -213,6 +502,12 @@ public class SpecUpKrakenScore {
     if (target == null) return false;
     target.put("level", level);
     target.put("attackBonus", bonus.pct().doubleValue());
+    resortGems(input, rows);
+    return true;
+  }
+
+  /** 보석 행을 입력 매퍼 순서(딜 → 쿨, 레벨 높은 순, 같은 레벨은 원래 행 순서)로 다시 놓고 gem.attackBonus를 그 순서대로 다시 더한다. */
+  private static void resortGems(ObjectNode input, JsonNode rows) {
     var ordered = new ArrayList<JsonNode>();
     rows.forEach(ordered::add);
     // List.sort는 안정 정렬이라 같은 종류·레벨은 원래 행 순서가 남는다.
@@ -234,7 +529,199 @@ public class SpecUpKrakenScore {
     var gem = (ObjectNode) input.path("gem");
     gem.set("gems", sorted);
     gem.put("attackBonus", total);
+  }
+
+  /** 빈 칸을 채울 때 점수가 가정하는 스킬(칸 → 스킬, 딜 지분 스킬이 남지 않으면 기본 공격력만이라 null). */
+  public record Fill(int slot, int level, String skill) {}
+
+  /** 점수와 빈 칸 채우기에 가정한 스킬. */
+  public record Scored(double score, List<Fill> fills) {}
+
+  /** 빈 칸에 넣는 가상 보석의 스킬 이름(딜 지분 스킬이 남지 않을 때, 기본 공격력만). 지분 계산은 '없음'·valid=false를 무시한다. */
+  static final String NO_SKILL = "없음";
+
+  /**
+   * 빈 보석 칸 채우기(계산 검증 범위 기록 '크라켄 점수 빈 보석 칸 채우기 범위' 12-01, PM 총괄): 칸마다 4티어 겁화 level 보석 한 행을 넣는다. 스킬은
+   * 그 직업의 공식 보석 스킬 옵션 가운데 아직 유효한 피해 보석이 없는 스킬을 하나씩 넣어 보고 점수가 가장 큰 것(같으면 공식 옵션 순서). 남는 지분 스킬이 없으면 기본
+   * 공격력만('없음', valid=false). 레벨이 높은 칸부터 고른다. 딜 지분 프리셋이 없으면(보석·표 맞음이 없는 '데이터 없음') 고를 근거가 없어 false.
+   */
+  boolean fillGems(ObjectNode input, List<int[]> fills, List<Fill> chosen, boolean support) {
+    return fillGems(input, fills, chosen, support, null);
+  }
+
+  /**
+   * fillGems와 같고, memo가 있으면 같은 프리셋·같은 채우기 수의 고른 스킬 차례를 다시 쓴다(한 추천 순서 안에서, 레벨이 높은 칸부터 차례로). 보석 피해 몫은
+   * 지분 × 보석 피해라 레벨이 높은 칸부터 남은 지분이 가장 큰 스킬을 고르는 차례는 칸·레벨과 다른 단계 변경(각인·재련 등)에 따라 바뀌지 않는다. 후보는 지분 스킬과
+   * 넣으면 프리셋이 바뀔 수 있는 스킬만이고, 기본 공격력만 넣은 점수보다 커야 고른다(같으면 기본 공격력만, 계산 검증 12-01 P1·P2).
+   */
+  boolean fillGems(
+      ObjectNode input,
+      List<int[]> fills,
+      List<Fill> chosen,
+      boolean support,
+      Map<String, List<Fill>> memo) {
+    if (fills.isEmpty()) return true;
+    if (!input.path("gem").isObject()) return false;
+    if (support) return fillSupportGems(input, fills, chosen);
+    var preset = KrakenScoreEngine.preset(input, tables);
+    if (preset.fallback() && preset.value().isEmpty()) return false;
+    var ordered = new ArrayList<>(fills);
+    ordered.sort(
+        (a, b) -> a[1] != b[1] ? Integer.compare(b[1], a[1]) : Integer.compare(a[0], b[0]));
+    String key = null;
+    if (memo != null) {
+      key = preset.tag() + '|' + preset.value() + '|' + ordered.size();
+      var known = memo.get(key);
+      if (known != null) {
+        for (int i = 0; i < ordered.size(); i++) {
+          var fill = ordered.get(i);
+          var skill = known.get(i).skill();
+          var pct = fillPct(fill[1]);
+          if (pct == null) return false;
+          addGemRow(input, skill == null ? NO_SKILL : skill, fill[1], pct, skill != null);
+          chosen.add(new Fill(fill[0], fill[1], skill));
+        }
+        return true;
+      }
+    }
+    var className = input.path("profile").path("class").asString("");
+    var options = gemSkills == null ? List.<String>of() : gemSkills.apply(className);
+    var flips = presetGemSkills();
+    var picked = new ArrayList<Fill>();
+    for (var fill : ordered) {
+      var pct = fillPct(fill[1]);
+      if (pct == null) return false;
+      // 기준: 기본 공격력만('없음', 지분 없음). 스킬은 이보다 점수가 커야 고른다.
+      var base = (ObjectNode) input.deepCopy();
+      addGemRow(base, NO_SKILL, fill[1], pct, false);
+      double baseScore = score(base, support);
+      double bestScore = usable(baseScore) ? baseScore : Double.NEGATIVE_INFINITY;
+      String best = null;
+      // 지분 없는 스킬은 기본 공격력만과 같은 점수라 재지 않는다. 다만 프리셋이 '데이터 없음'(가진 피해 보석 몫을 똑같이 나눔)이면 넣은
+      // 스킬도 몫을 받으므로 그런 스킬 하나만 재 본다(어느 스킬이든 몫이 같음).
+      boolean plainTried = false;
+      for (var skill : options) {
+        if (heldDamageSkill(input, skill)) continue;
+        if (!preset.value().containsKey(skill) && !flips.contains(skill)) {
+          if (!preset.fallback() || plainTried) continue;
+          plainTried = true;
+        }
+        var trial = (ObjectNode) input.deepCopy();
+        addGemRow(trial, skill, fill[1], pct, true);
+        double value = score(trial, support);
+        if (usable(value) && value > bestScore) {
+          bestScore = value;
+          best = skill;
+        }
+      }
+      addGemRow(input, best == null ? NO_SKILL : best, fill[1], pct, best != null);
+      picked.add(new Fill(fill[0], fill[1], best));
+    }
+    chosen.addAll(picked);
+    if (key != null) memo.put(key, List.copyOf(picked));
     return true;
+  }
+
+  /**
+   * 서포터 빈 보석 칸 채우기(계산 검증 12-01 W-SO P1, PM 총괄 (a)): 서포터 점수식에는 딜 지분 프리셋이 없고, 피해 보석은 이름이 정해진 스킬(공증
+   * A·B, 아피강 묶음)의 레벨만 읽는다. 그래서 후보는 그 직업의 공식 보석 스킬 옵션 가운데 서포터 점수식이 읽는 스킬이고, 딜러처럼 하나씩 넣어 엔진 점수가 가장 큰
+   * 것을 고른다(기본 공격력만보다 커야, 같으면 공식 옵션 순서). 레벨이 높은 칸부터. 점수식의 값이 다른 단계(쿨 보석·신속 등 가동률)에 따라 바뀌므로 고른 차례를 다시
+   * 쓰지 않는다(후보가 직업마다 두셋이라 계산 시간이 작다).
+   */
+  private boolean fillSupportGems(ObjectNode input, List<int[]> fills, List<Fill> chosen) {
+    var ordered = new ArrayList<>(fills);
+    ordered.sort(
+        (a, b) -> a[1] != b[1] ? Integer.compare(b[1], a[1]) : Integer.compare(a[0], b[0]));
+    var className = input.path("profile").path("class").asString("");
+    var options = gemSkills == null ? List.<String>of() : gemSkills.apply(className);
+    var picked = new ArrayList<Fill>();
+    for (var fill : ordered) {
+      var pct = fillPct(fill[1]);
+      if (pct == null) return false;
+      var base = (ObjectNode) input.deepCopy();
+      addGemRow(base, NO_SKILL, fill[1], pct, false);
+      double baseScore = score(base, true);
+      double bestScore = usable(baseScore) ? baseScore : Double.NEGATIVE_INFINITY;
+      String best = null;
+      for (var skill : options) {
+        if (!KrakenScoreSupport.DAMAGE_GEM_SKILLS.contains(skill)) continue;
+        if (heldDamageSkill(input, skill)) continue;
+        var trial = (ObjectNode) input.deepCopy();
+        addGemRow(trial, skill, fill[1], pct, true);
+        double value = score(trial, true);
+        if (usable(value) && value > bestScore) {
+          bestScore = value;
+          best = skill;
+        }
+      }
+      addGemRow(input, best == null ? NO_SKILL : best, fill[1], pct, best != null);
+      picked.add(new Fill(fill[0], fill[1], best));
+    }
+    chosen.addAll(picked);
+    return true;
+  }
+
+  /** 딜 지분 표(WR)의 보석 조건에 나오는 스킬: 그 스킬 보석을 넣으면 다른 프리셋이 맞을 수 있다. */
+  private Set<String> presetGemSkills() {
+    var known = presetGemSkills;
+    if (known != null) return known;
+    var names = new java.util.HashSet<String>();
+    for (var preset : tables.tables().path("WR"))
+      for (var want : preset.path("gems"))
+        for (var entry : want.properties()) names.add(entry.getKey());
+    known = Set.copyOf(names);
+    presetGemSkills = known;
+    return known;
+  }
+
+  private volatile Set<String> presetGemSkills;
+
+  /** 이미 유효한 피해 보석이 있는 스킬(한 스킬에는 피해 보석 하나만 지분에 든다). */
+  private static boolean heldDamageSkill(ObjectNode input, String skill) {
+    for (var row : input.path("gem").path("gems"))
+      if (skill.equals(row.path("skill").asString(null))
+          && "damage".equals(row.path("type").asString(null))
+          && row.path("valid").asBoolean(false)) return true;
+    return false;
+  }
+
+  /** 4티어 겁화 level 보석의 기본 공격력 %(공식 확인 표). 표 밖이면 null. */
+  private static Double fillPct(int level) {
+    var value =
+        GemBaseAttack.of(
+            new CharacterLoadout.Gem(null, level + "레벨 겁화의 보석", null, level, "고대"), List.of());
+    return value == null ? null : value.pct().doubleValue();
+  }
+
+  private static void addGemRow(
+      ObjectNode input, String skill, int level, double pct, boolean valid) {
+    var rows = input.path("gem").path("gems");
+    var row = F.objectNode();
+    row.put("level", level);
+    row.put("type", "damage");
+    row.put("skill", skill);
+    row.put("attackBonus", pct);
+    row.put("valid", valid);
+    if (rows.isArray()) ((ArrayNode) rows).add(row);
+    else {
+      var created = F.arrayNode();
+      created.add(row);
+      ((ObjectNode) input.path("gem")).set("gems", created);
+    }
+    resortGems(input, input.path("gem").path("gems"));
+  }
+
+  /** 직업 → 공식 보석 스킬 옵션 가운데 겁화로 찾을 수 있는 스킬 이름(옵션 순서). 손으로 만든 시험 객체에는 없다(빈 칸 채우기에 스킬을 고르지 않음). */
+  private java.util.function.Function<String, List<String>> gemSkills;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gemSkillFilter(com.loakraken.market.application.GemSkillFilterService service) {
+    this.gemSkills = className -> service.skillNames(className, "겁화");
+  }
+
+  /** 시험용: 직업 → 스킬 이름. */
+  void gemSkills(java.util.function.Function<String, List<String>> gemSkills) {
+    this.gemSkills = gemSkills;
   }
 
   /** 각인 name의 레벨을 level로(등급·스톤 그대로). */
@@ -263,11 +750,25 @@ public class SpecUpKrakenScore {
    * 없는 칸(상급 재련이 있는 전율 등)은 계산하지 않는다.
    */
   boolean refine(ObjectNode input, CharacterLoadout loadout, Integer index, Integer target) {
-    if (index == null || target == null || index < 0 || index >= loadout.equipment().size())
-      return false;
+    if (target == null) return false;
+    return refineTo(input, loadout, index, target, null);
+  }
+
+  /**
+   * 일반 재련·상급 재련을 함께 목표 단계로(null이면 지금 단계 그대로): 그 부위 stat에 단계표 (지금 재련, 지금 상급) → (목표 재련, 목표 상급) Δ를 한
+   * 번에 더한다. 업화 단계표는 5 × 재련 + 상급 지수의 값이라 두 변경을 따로 더하면 맞지 않는다(코드 리뷰 #1029 P2: 추천 순서 KRAKEN이 상급 재련을
+   * 고르게). 단계표가 없는 칸이면 계산하지 않는다.
+   */
+  boolean refineTo(
+      ObjectNode input,
+      CharacterLoadout loadout,
+      Integer index,
+      Integer targetRefine,
+      Integer targetAdvanced) {
+    if (index == null || index < 0 || index >= loadout.equipment().size()) return false;
     var item = loadout.equipment().get(index);
     if (item == null || item.detail() == null || item.detail().refineLevel() == null) return false;
-    var key = PARTS.get(item.type());
+    var key = item.type() == null ? null : PARTS.get(item.type());
     var grade = SpecUpService.refineGrade(item.name());
     if (key == null || grade == null) return false;
     var family =
@@ -279,7 +780,13 @@ public class SpecUpKrakenScore {
     var from =
         CombatPowerRefineModel.stat(
             refine, item.type(), family, item.detail().refineLevel(), advanced);
-    var to = CombatPowerRefineModel.stat(refine, item.type(), family, target, advanced);
+    var to =
+        CombatPowerRefineModel.stat(
+            refine,
+            item.type(),
+            family,
+            targetRefine == null ? item.detail().refineLevel() : targetRefine,
+            targetAdvanced == null ? advanced : targetAdvanced);
     var part = input.path("armory").path("equipment").path(key);
     if (from == null || to == null || !part.path("stat").isNumber()) return false;
     ((ObjectNode) part).put("stat", part.path("stat").asDouble() + to.subtract(from).doubleValue());
@@ -322,14 +829,18 @@ public class SpecUpKrakenScore {
   static final List<String> ARM_GUARD_GRADES = List.of("영웅", "전설", "유물", "고대");
 
   /**
-   * 목표 단계의 팔 보호구 등급: 지금 등급의 최대 단계(armGuardGradeRange 끝)를 넘으면 다음 등급(승급), 아니면 지금 등급. 모르는 등급이면 null.
+   * 목표 단계의 팔 보호구 등급: 지금 등급의 최대 단계(armGuardGradeRange 끝)를 넘으면 다음 등급(승급), 목표가 그 등급의 끝도 넘으면 그다음 등급까지
+   * 이어서 올린다(여러 단계 줄, 예: 유물 +15 → +21은 고대). 모르는 등급이거나 마지막 등급을 넘으면 null.
    */
   String armGuardGrade(String current, int target) {
     int at = ARM_GUARD_GRADES.indexOf(current);
-    var range = refine.armGuardGradeRange().get(current);
-    if (at < 0 || range == null || range.size() < 2) return null;
-    if (target <= range.get(1)) return current;
-    return at + 1 < ARM_GUARD_GRADES.size() ? ARM_GUARD_GRADES.get(at + 1) : null;
+    if (at < 0) return null;
+    for (; at < ARM_GUARD_GRADES.size(); at++) {
+      var range = refine.armGuardGradeRange().get(ARM_GUARD_GRADES.get(at));
+      if (range == null || range.size() < 2) return null;
+      if (target <= range.get(1)) return ARM_GUARD_GRADES.get(at);
+    }
+    return null;
   }
 
   static CharacterLoadout.Equipment armGuardItem(CharacterLoadout loadout) {

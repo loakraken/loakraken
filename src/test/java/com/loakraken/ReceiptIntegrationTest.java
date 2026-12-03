@@ -38,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "receipt.enabled=true")
+    properties = {"receipt.enabled=true", "receipt.max-fetch=8"})
 class ReceiptIntegrationTest {
   private static final String SERVER = "영수증테스트서버";
   private static final String MAIN = "영수증본캐";
@@ -49,8 +49,13 @@ class ReceiptIntegrationTest {
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MaterialUnitPriceService materials;
   @MockitoBean MarketAuctionService auctions;
+  @Autowired io.micrometer.core.instrument.MeterRegistry registry;
   private final JsonMapper mapper = new JsonMapper();
   private final List<String> names = new ArrayList<>();
+
+  private double skipped(String reason) {
+    return registry.counter("loakraken.receipt.fetch.skipped", "reason", reason).count();
+  }
 
   @BeforeEach
   void 준비() {
@@ -97,16 +102,19 @@ class ReceiptIntegrationTest {
   void 정리() {
     var keys = redis.keys("character:v*영수증*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
+    var inputs = redis.keys("receipt:v1:input:*영수증*");
+    if (inputs != null && !inputs.isEmpty()) redis.delete(inputs);
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
   }
 
   @Test
   void 한_요청에_8명까지_받고_나머지는_PENDING이며_다시_요청하면_이어서_채운다() throws Exception {
+    double capSkipped = skipped("cap");
     var first = get("/api/v1/characters/receipt?characterName=" + encode(MAIN));
     assertThat(first.statusCode()).as(first.body()).isEqualTo(200);
     var data = mapper.readTree(first.body()).path("data");
     assertThat(data.path("ruleVersion").asText()).isEqualTo("receipt-v2");
-    assertThat(data.path("refiningRuleVersion").asText()).isEqualTo("t4-refining-v3");
+    assertThat(data.path("refiningRuleVersion").asText()).isEqualTo("t4-refining-v4");
     assertThat(data.at("/coverage/rosterCharacters").asInt()).isEqualTo(10);
     assertThat(data.at("/coverage/ready").asInt()).isEqualTo(8);
     assertThat(data.at("/coverage/pending").asInt()).isEqualTo(2);
@@ -130,11 +138,16 @@ class ReceiptIntegrationTest {
     assertThat(data.path("priceObservedAt").asText()).isEqualTo("2026-10-09T07:59:30Z");
     // 2명이 대기라 합계는 일부만 센 값이다. 받은 캐릭터는 산정 대상을 모두 셌다.
     assertThat(data.at("/total/status").asText()).isEqualTo("PARTIAL");
+    // 성장 실링은 골드로 바꾸지 않고 합계 아래에 수량으로(받은 캐릭터 부위의 합, 2026-10-25).
+    assertThat(data.at("/total/nonGold/0/name").asText()).isEqualTo("실링");
+    assertThat(data.at("/total/nonGold/0/amount").decimalValue()).isPositive();
     assertThat(main.path("complete").asBoolean()).isTrue();
     assertThat(data.at("/equipment/characters/9/complete").isNull()).isTrue();
     assertThat(data.path("notIncluded").toString()).contains("ARK_GRID_GEM", "VERIFYING");
     assertThat(data.path("assumptions").size()).isGreaterThan(0);
     verify(detailsPort, times(8)).fetchArmory(anyString());
+    // 상한으로 넘긴 2명은 이유 cap으로 센다(칸 부족·멈춤이 아님).
+    assertThat(skipped("cap") - capSkipped).isEqualTo(2);
     ApiContractFixture.write("character-receipt.json", first.body());
     // 다른 사이트 이름·간접 표현 금지(#261).
     SiteNames.assertAbsent(first.body());
@@ -146,16 +159,36 @@ class ReceiptIntegrationTest {
     assertThat(again.at("/total/status").asText()).isEqualTo("COMPLETE");
     // 앞의 8명은 캐시를 쓰고 남은 2명만 새로 받는다.
     verify(detailsPort, times(10)).fetchArmory(anyString());
+    assertThat(skipped("cap") - capSkipped).isEqualTo(2);
 
     // 기본은 책 포함(#279, PM 총괄 10-11 결정), false를 명시하면 책 제외.
-    assertThat(data.at("/assumptions/0").asText()).contains("책 효과는 항상 적용된다고 가정합니다");
+    assertThat(data.at("/assumptions/0").asText()).contains("책 효과는 항상 적용된다고 가정해요");
     var withoutBook =
         mapper
             .readTree(
                 get("/api/v1/characters/receipt?assumeBook=false&characterName=" + encode(MAIN))
                     .body())
             .path("data");
-    assertThat(withoutBook.at("/assumptions/0").asText()).contains("넣지 않습니다");
+    assertThat(withoutBook.at("/assumptions/0").asText()).contains("넣지 않아요");
+  }
+
+  @Test
+  void 받다가_공식_한도로_멈추면_그_캐릭터와_뒤_캐릭터를_모두_stopped로_센다() throws Exception {
+    double stoppedBefore = skipped("stopped");
+    double capBefore = skipped("cap");
+    // 본캐·부캐1·부캐2는 받고, 부캐3에서 공식 한도. 부캐3과 뒤 6명(부캐4~9)이 PENDING이다.
+    when(detailsPort.fetchArmory("영수증부캐3"))
+        .thenThrow(
+            new com.loakraken.common.api.BusinessException(
+                com.loakraken.common.lostark.LostArkErrorCode.LOST_ARK_RATE_LIMITED));
+    var response = get("/api/v1/characters/receipt?characterName=" + encode(MAIN));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    var data = mapper.readTree(response.body()).path("data");
+    assertThat(data.at("/coverage/ready").asInt()).isEqualTo(3);
+    assertThat(data.at("/coverage/pending").asInt()).isEqualTo(7);
+    verify(detailsPort, times(4)).fetchArmory(anyString());
+    assertThat(skipped("stopped") - stoppedBefore).isEqualTo(7);
+    assertThat(skipped("cap") - capBefore).isZero();
   }
 
   @Test
@@ -187,6 +220,8 @@ class ReceiptIntegrationTest {
     assertThat(data.at("/coverage/pending").asInt()).isZero();
     assertThat(data.at("/total/gold").decimalValue()).isZero();
     assertThat(data.at("/total/status").asText()).isEqualTo("UNAVAILABLE");
+    assertThat(data.at("/total/nonGold").isArray()).isTrue();
+    assertThat(data.at("/total/nonGold").size()).isZero();
     assertThat(data.at("/equipment/characters/0/complete").asBoolean()).isFalse();
     assertThat(data.at("/equipment/characters/0/excluded").toString())
         .contains("PRICE_UNAVAILABLE");

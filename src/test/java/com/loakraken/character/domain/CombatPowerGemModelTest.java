@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 보석 B단계(#243) 근거 고정(내부 검증 기록). 기준 캐릭터(공식 전투력 4,052.77, 4티어 6레벨 11칸, 스톤 레벨 보너스 1.50%, 완갑 +13 추가 효과
+ * 보석 B단계(#243) 근거 고정(내부 검증 기록). 표본 A(공식 전투력 4,052.77, 4티어 6레벨 11칸, 스톤 레벨 보너스 1.50%, 완갑 +13 추가 효과
  * 1.00%)을 비교 기준 시뮬레이터에 넣은 값 두 건을 재현한다. 캐릭터 데이터는 같은 형식의 합성 값이다. 계산 검증 표본(#244, 5명 30건)도 기대값으로 쓴다.
  */
 class CombatPowerGemModelTest {
@@ -27,7 +27,7 @@ class CombatPowerGemModelTest {
   void 교차_검증_표본_5명_30건과_0_01_안에서_같다() throws Exception {
     JsonNode root;
     try (var input =
-        new ClassPathResource("verification/combat-power/ref-a-gem-deltas-2026-10-10.json")
+        new ClassPathResource("verification/combat-power/baseline-a-gem-deltas-2026-10-10.json")
             .getInputStream()) {
       root = new JsonMapper().readTree(input);
     }
@@ -61,7 +61,7 @@ class CombatPowerGemModelTest {
   }
 
   @Test
-  void 기준_캐릭터_보석_1칸_6에서_7은_4083_29다() {
+  void 표본_A_보석_1칸_6에서_7은_4083_29다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));
     assertThat(model.unsupportedReason()).isNull();
     assertThat(model.otherBaseAttackPct()).isEqualByComparingTo("2.50");
@@ -69,7 +69,7 @@ class CombatPowerGemModelTest {
   }
 
   @Test
-  void 기준_캐릭터_보석_11칸_6에서_7은_4400_93이다() {
+  void 표본_A_보석_11칸_6에서_7은_4400_93이다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));
     var all = new HashMap<Integer, Integer>();
     for (int slot = 0; slot < 11; slot++) all.put(slot, 7);
@@ -86,7 +86,7 @@ class CombatPowerGemModelTest {
   @Test
   void 기본_공격력_수치가_없는_레벨로는_바꾸지_않는다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));
-    assertThat(model.cannotSet(0, 5)).isEqualTo("5레벨 보석의 기본 공격력 수치를 아직 확인하지 않았습니다.");
+    assertThat(model.cannotSet(0, 5)).isEqualTo("5레벨 보석의 기본 공격력 수치를 아직 확인하지 않았어요.");
     assertThat(model.cannotSet(0, 8)).isNull();
     assertThat(model.ratio(Map.of(0, 5))).isNull();
   }
@@ -95,7 +95,7 @@ class CombatPowerGemModelTest {
   void 공식_표기가_계수표와_다르면_계산하지_않는다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.50", extraLines()));
     assertThat(model.unsupportedReason())
-        .isEqualTo("보석 0번의 기본 공격력 표기(0.50%)가 계수표(0.45%)와 달라 계산하지 않습니다.");
+        .isEqualTo("보석 1번의 기본 공격력 표기(0.50%)가 계수표(0.45%)와 달라 계산하지 않아요.");
     assertThat(model.ratio(Map.of())).isNull();
   }
 
@@ -107,7 +107,7 @@ class CombatPowerGemModelTest {
             "목걸이", "테스트 목걸이", new CharacterLoadout.EffectGroup("연마 효과", List.of("기본 공격력 +0.80%"))));
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", lines));
     assertThat(model.unsupportedReason())
-        .isEqualTo("확인하지 않은 기본 공격력 % 출처(「기본 공격력 +0.80%」)가 있어 보석 변화는 계산하지 않습니다.");
+        .isEqualTo("확인하지 않은 기본 공격력 % 효과(「기본 공격력 +0.80%」)가 있어 보석 변화는 계산하지 않아요.");
   }
 
   @Test
@@ -123,7 +123,7 @@ class CombatPowerGemModelTest {
       var loadout = new CharacterLoadout(extraLines(), null, gems, null, null, null, List.of());
       assertThat(CombatPowerGemModel.observed(gems)).isFalse();
       var model = CombatPowerGemModel.of(COEFFICIENTS, loadout);
-      assertThat(model.unsupportedReason()).isEqualTo("보석 정보를 받지 못했습니다.");
+      assertThat(model.unsupportedReason()).isEqualTo("보석 정보를 받지 못했어요.");
       assertThat(model.ratio(Map.of(0, 10))).isNull();
     }
     // 공식 보석 0개 응답(Gems: null, Effects 있음)은 받은 것이다.
@@ -161,8 +161,9 @@ class CombatPowerGemModelTest {
                 .setScale(2, RoundingMode.HALF_UP));
     assertThat(model.baseAttackPct(Map.of(0, 10, 4, 6))).isEqualByComparingTo("4.15");
     assertThat(model.slotBaseAttackPct(3, 8)).isEqualByComparingTo("0.80");
-    assertThat(model.cannotSet(0, 5)).isEqualTo("5레벨 보석의 기본 공격력 수치를 아직 확인하지 않았습니다.");
-    assertThat(model.cannotSet(11, 6)).isEqualTo("보석 11번 칸은 없습니다.");
+    assertThat(model.cannotSet(0, 5)).isEqualTo("5레벨 보석의 기본 공격력 수치를 아직 확인하지 않았어요.");
+    // 칸은 0~10(11개)이라 요청 칸 11은 사람이 세는 12번째 칸이다.
+    assertThat(model.cannotSet(11, 6)).isEqualTo("보석 12번 칸은 없어요.");
     assertThat(model.ratio(Map.of(11, 6))).isNull();
   }
 
@@ -198,7 +199,7 @@ class CombatPowerGemModelTest {
             new CharacterLoadout.GemEffects("", List.of()));
     var loadout = new CharacterLoadout(extraLines(), null, gems, null, null, null, List.of());
     assertThat(CombatPowerGemModel.of(COEFFICIENTS, loadout).unsupportedReason())
-        .isEqualTo("3티어 보석 계수는 아직 확인하지 않았습니다.");
+        .isEqualTo("3티어 보석 계수는 아직 확인하지 않았어요.");
   }
 
   private static BigDecimal value(CombatPowerGemModel.Model model, Map<Integer, Integer> levels) {
@@ -211,6 +212,27 @@ class CombatPowerGemModelTest {
         .multiply(model.ratio(levels))
         .divide(model.ratio(Map.of()), MathContext.DECIMAL64)
         .setScale(2, RoundingMode.HALF_UP);
+  }
+
+  @Test
+  void 보석_레벨을_읽지_못하면_빈_칸처럼_넘기지_않고_계산하지_않는다() {
+    // 코드 리뷰 10-25: 레벨이 빈 보석을 빈 칸처럼 건너뛰어 그 보석이 빠진 값으로 OK가 나왔다.
+    var base = loadout(6, "0.45", extraLines());
+    var gems = new ArrayList<>(base.gems().items());
+    var first = gems.getFirst();
+    gems.set(
+        0, new CharacterLoadout.Gem(first.slot(), first.name(), first.icon(), null, first.grade()));
+    var broken =
+        new CharacterLoadout(
+            base.equipment(),
+            null,
+            new CharacterLoadout.Gems(gems, base.gems().effects()),
+            null,
+            null,
+            null,
+            List.of());
+    var model = CombatPowerGemModel.of(COEFFICIENTS, broken);
+    assertThat(model.unsupportedReason()).contains("레벨을 읽지 못했어요");
   }
 
   private static CharacterLoadout loadout(

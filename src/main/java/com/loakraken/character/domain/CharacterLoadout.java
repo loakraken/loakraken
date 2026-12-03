@@ -37,11 +37,40 @@ public record CharacterLoadout(
       String grade,
       Boolean isSet,
       Boolean isInner,
-      List<String> effects) {
+      List<String> effects,
+      List<AvatarTendency> tendencies,
+      Boolean effectsDisabled) {
     public Avatar {
       effects = effects == null ? List.of() : List.copyOf(effects);
+      tendencies = tendencies == null ? List.of() : List.copyOf(tendencies);
+    }
+
+    public Avatar(
+        String type,
+        String name,
+        String icon,
+        String grade,
+        Boolean isSet,
+        Boolean isInner,
+        List<String> effects,
+        List<AvatarTendency> tendencies) {
+      this(type, name, icon, grade, isSet, isInner, effects, tendencies, null);
+    }
+
+    public Avatar(
+        String type,
+        String name,
+        String icon,
+        String grade,
+        Boolean isSet,
+        Boolean isInner,
+        List<String> effects) {
+      this(type, name, icon, grade, isSet, isInner, effects, List.of());
     }
   }
+
+  /** 아바타 한 벌이 주는 성향 점수(지성·담력·매력·친절). 캐릭터 성향 합계의 일부다. */
+  public record AvatarTendency(String type, Integer point) {}
 
   public record Collectible(
       String type, String icon, Integer point, Integer maxPoint, List<CollectibleItem> items) {
@@ -76,10 +105,12 @@ public record CharacterLoadout(
       String category,
       List<String> titleLines,
       List<String> infoLines,
-      List<TripodOption> tripodOptions) {
+      List<TripodOption> tripodOptions,
+      Integer skillType) {
     /**
      * titleLines: 공식 Tooltip 제목 줄(스킬 종류·재사용 대기시간·분류, #299). infoLines: 현재 레벨 정보 줄(PvE·스킬 레벨·마나·부위
-     * 파괴·무력화·공격 타입·슈퍼아머 등 원문 순서). 이전 캐시면 빈 목록.
+     * 파괴·무력화·공격 타입·슈퍼아머 등 원문 순서). 이전 캐시면 빈 목록. skillType: 공식 SkillType 코드 그대로(관측: 0 일반, 1 각성기,
+     * 100·101 초각성 두 종류). 모르는 값도 그대로 두고, 이전 캐시면 null.
      */
     public Skill {
       tripods = tripods == null ? List.of() : List.copyOf(tripods);
@@ -87,6 +118,39 @@ public record CharacterLoadout(
       titleLines = titleLines == null ? List.of() : List.copyOf(titleLines);
       infoLines = infoLines == null ? List.of() : List.copyOf(infoLines);
       tripodOptions = tripodOptions == null ? List.of() : List.copyOf(tripodOptions);
+    }
+
+    public Skill(
+        String name,
+        String icon,
+        Integer level,
+        String type,
+        Integer partBreakLevel,
+        Boolean counter,
+        List<Tripod> tripods,
+        Rune rune,
+        List<SkillGemEffect> gemEffects,
+        AttackType attackType,
+        String category,
+        List<String> titleLines,
+        List<String> infoLines,
+        List<TripodOption> tripodOptions) {
+      this(
+          name,
+          icon,
+          level,
+          type,
+          partBreakLevel,
+          counter,
+          tripods,
+          rune,
+          gemEffects,
+          attackType,
+          category,
+          titleLines,
+          infoLines,
+          tripodOptions,
+          null);
     }
 
     public Skill(

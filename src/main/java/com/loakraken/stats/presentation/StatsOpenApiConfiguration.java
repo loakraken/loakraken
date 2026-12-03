@@ -19,10 +19,14 @@ class StatsOpenApiConfiguration {
               StatsResponses.StatsBestCombatPowerResponse.class,
               StatsResponses.StatsServersResponse.class,
               StatsResponses.StatsDistributionResponse.class,
+              StatsResponses.StatsGemLevelsResponse.class,
+              StatsResponses.StatsLevelCombatPowerResponse.class,
               StatsResponses.StatsSnapshotsResponse.class,
+              StatsResponses.StatsClassShareTrendResponse.class,
               StatsResponses.StatsRankingResponse.class,
               StatsResponses.StatsEfficiencyRankingResponse.class,
-              StatsResponses.StatsCharacterRankResponse.class))
+              StatsResponses.StatsCharacterRankResponse.class,
+              StatsResponses.StatsRankHistoryResponse.class))
         ResponseContracts.apply(type, schemas);
     };
   }

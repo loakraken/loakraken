@@ -7,6 +7,10 @@ server:
     mime-types: application/json
     min-response-size: 2KB
 
+# 요청 본문 크기 상한(413 REQUEST_TOO_LARGE). 앞단 프록시 상한보다 작게 둔다.
+http:
+  max-request-body: ${HTTP_MAX_REQUEST_BODY:64KB}
+
 spring:
   application:
     name: loakraken
@@ -45,6 +49,10 @@ lostark:
     # 비우면 API 키 SHA-256 앞 12자. 운영·스테이징은 명시합니다.
     key-id: ${LOSTARK_GATE_KEY_ID:}
     command-timeout: ${LOSTARK_GATE_COMMAND_TIMEOUT:100ms}
+  # 사용자 공식 API 키(BYOK). 기본 꺼짐. 켜도 web(X-Forwarded-For를 믿는 프록시와 같은 주소)이 보낸 헤더만 받습니다.
+  byok:
+    enabled: ${BYOK_ENABLED:false}
+    trusted-peer: ${BYOK_TRUSTED_PEER:${server.tomcat.remoteip.internal-proxies:}}
   # 클라이언트별 분당 한도(#108). official은 요청이 실제로 일으킨 공식 호출 수입니다.
   client-limit:
     enabled: ${CLIENT_LIMIT_ENABLED:true}
@@ -63,10 +71,17 @@ lostark:
     material-search-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH:15}
     # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산 90의 40%, 수집기·예열 사용과 따로 셈)
     material-search-all-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:36}
-    # 모든 검색봇 표시 요청이 함께 일으킬 수 있는 분당 공식 호출 수(봇 주소별 한도와 별도)
+    # 크롤러로 확인된 검색봇 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(봇 주소별 한도와 별도)
     bot-official-per-minute: ${CLIENT_LIMIT_BOT_OFFICIAL:20}
-    # 검색봇 표시 요청 한 주소의 분당 공식 호출 수(전체 상한보다 작게)
+    # 검색봇 표시가 붙었지만 크롤러로 확인되지 않은 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(확인된 봇 합계와 따로, 봇 주소별 한도보다 커야 함 — 기본 5면 6 이상)
+    unverified-bot-official-per-minute: ${CLIENT_LIMIT_UNVERIFIED_BOT_OFFICIAL:20}
+    # 검색봇 표시 요청 한 주소의 분당 공식 호출 수(확인된 봇·확인되지 않은 표시 요청 모두, 두 합계 상한보다 작게)
     bot-address-official-per-minute: ${CLIENT_LIMIT_BOT_ADDRESS_OFFICIAL:5}
+  # 검색봇 표시 요청의 주소 확인(역방향 DNS + 정방향 확인). 확인되지 않은 주소는 요청 칸을 사람 칸으로 세고, 공식 호출은 더 좁게 센다(client-limit 위 설명).
+  crawler-verify:
+    # 공식 문서가 든 크롤러 역방향 이름 도메인(쉼표로 구분). 클라우드 고객 이름(googleusercontent.com 등)은 넣지 않는다.
+    suffixes: ${CRAWLER_VERIFY_SUFFIXES:googlebot.com,google.com,search.msn.com,applebot.apple.com}
+    timeout: ${CRAWLER_VERIFY_TIMEOUT:300ms}
 
 character:
   snapshots:
@@ -82,12 +97,17 @@ market:
     options-ttl: ${MARKET_OPTIONS_CACHE_TTL:10m}
     history-ttl: ${MARKET_HISTORY_CACHE_TTL:10m}
     board-scan-ttl: ${MARKET_BOARD_SCAN_CACHE_TTL:3m}
+    # 천천히 바뀌는 탭(아바타·장비 상자)의 가격·탭 스캔 캐시(#11, PM 공식 호출 예산 승인).
+    slow-prices-ttl: ${MARKET_SLOW_PRICES_CACHE_TTL:5m}
   warmup:
     enabled: ${MARKET_WARMUP_ENABLED:false}
     interval: ${MARKET_WARMUP_INTERVAL:9m}
     # 홈 요약·시세 기본 탭(board?tab=REFINING) 강제 갱신 주기. 가격 캐시 TTL과 같게 둡니다(#154).
     board-interval: ${MARKET_WARMUP_BOARD_INTERVAL:30s}
-    # 예열 전체(이력·보드·각인서)의 분당 공식 호출 상한입니다.
+    # 젬 교체 순위 예열(아크 그리드 탭 전체 스캔, 2쪽): 젬 순위 스위치(GEM_RANKING_ENABLED)가 켜져 있을 때만. 젬 순위 스냅숏은 15분.
+    # 아래 분당 상한에는 들지 않는다(주기마다 약 2번이고 공유 예산의 사용자 몫(reserve)을 남기는 판정으로 묶임).
+    ark-grid-interval: ${MARKET_WARMUP_ARK_GRID_INTERVAL:10m}
+    # 예열(이력·보드·각인서·재련 재료·생활 재료)의 분당 공식 호출 상한입니다. 젬 교체 순위 예열은 따로(위).
     max-calls-per-minute: ${MARKET_WARMUP_MAX_CALLS_PER_MINUTE:15}
     # 유물 각인서 시세(L30, 스펙업 각인서 비용). 캐시 TTL은 주기 × 3입니다.
     relic-books:
@@ -99,6 +119,23 @@ market:
       enabled: ${MARKET_WARMUP_REFINING_MATERIALS_ENABLED:false}
       interval: ${MARKET_WARMUP_REFINING_MATERIALS_INTERVAL:10m}
       max-pages-per-tab: ${MARKET_WARMUP_REFINING_MATERIALS_MAX_PAGES:5}
+    # 보석 시세 표 20칸(스펙업 보석 비용). interval마다 한 바퀴, 1분마다 오래된 칸부터 ceil(20 ÷ 분)칸(10분 = 분당 2회).
+    gems:
+      enabled: ${MARKET_WARMUP_GEMS_ENABLED:false}
+      interval: ${MARKET_WARMUP_GEMS_INTERVAL:10m}
+    # 장신구 시세 표 기본 필터 24칸(일별 최저가 빈 날 없애기, #985). 1분 틱마다 interval보다 오래된 칸 하나(분당 공식 호출 최대 1회).
+    accessories:
+      enabled: ${MARKET_WARMUP_ACCESSORIES_ENABLED:false}
+      interval: ${MARKET_WARMUP_ACCESSORIES_INTERVAL:60m}
+  # 거래량 정렬용 거래량 채우기. 하루(KST) 한 바퀴, 탭 기본 티어 스캔 품목의 상세 이력에서 완료일 거래량을 Valkey(TTL 8일)에 둔다.
+  # 재련 재료 → 재련 추가 → 각인서 → 생활 → 아크 그리드 → 무기 진화 → 전투 용품 → 요리 → 아바타(돌림: 남은 몫만큼 날마다 이어 받음) 순서.
+  # 이 작업만의 상한: 분당 15·하루 2,000 공식 호출(사용자 몫 40을 남기는 관문 판정은 그대로). 리더 임대로 한 인스턴스만 돈다.
+  volume-warmup:
+    enabled: ${MARKET_VOLUME_WARMUP_ENABLED:false}
+    interval: ${MARKET_VOLUME_WARMUP_INTERVAL:60s}
+    initial-delay: ${MARKET_VOLUME_WARMUP_INITIAL_DELAY:2m}
+    max-calls-per-minute: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE:15}
+    max-calls-per-day: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY:2000}
   # 악세 경매 검색기(N13). 기능 몫은 모든 사용자 합 분당 공식 호출 수, reserve는 사용자 경로 몫(docs/accessory-auction-search.md).
   auction-search:
     quota-per-minute: ${MARKET_AUCTION_SEARCH_QUOTA:20}
@@ -140,6 +177,19 @@ stats:
     enabled: ${STATS_SEED_ENABLED:false}
     names: ${STATS_SEED_NAMES:}
     file: ${STATS_SEED_FILE:}
+  # 전체 인구 주간 스냅샷(통계 묶음 B5): 기동 2분 뒤와 매일 cron에 보고, 없거나 7일 지났으면 새로 만든다(공식 호출 없음). 웹 전체 인구 탭과 함께 켠다.
+  population-snapshot:
+    enabled: ${STATS_POPULATION_SNAPSHOT_ENABLED:false}
+    cron: ${STATS_POPULATION_SNAPSHOT_CRON:0 10 5 * * *}
+  # 칭호 장착 확인 일별 스냅숏(칭호 통계 날짜 비교): 기동 2분 뒤와 매일 cron에, 오늘 것이 없으면 만든다(공식 호출 없음, 365일 보관). 기본 꺼짐.
+  title-snapshot:
+    enabled: ${STATS_TITLE_SNAPSHOT_ENABLED:false}
+    cron: ${STATS_TITLE_SNAPSHOT_CRON:0 20 5 * * *}
+  # 랭킹·통계 일별 스냅숏(일일 배치 ②, 순위 변화·직업 비율 추이): 매일 03:10(KST), 실패하면 10분마다 05:00까지 다시(하루 5번). 공식 호출 없음.
+  # 순위 35일·직업 비율 365일 보관. 기본 꺼짐, 운영은 api에만 켠다.
+  daily-snapshot:
+    enabled: ${STATS_DAILY_SNAPSHOT_ENABLED:false}
+    cron: ${STATS_DAILY_SNAPSHOT_CRON:0 10 3 * * *}
 
 # 수집품(내실) 랭킹(#295): 웹 화면이 준비될 때까지 기본 꺼짐
 ranking:
@@ -172,13 +222,98 @@ gem:
 crit-speed:
   enabled: ${CRIT_SPEED_ENABLED:false}
 
+# 2부 대비 막기(계약 2026-11-28): 모두 기본 꺼짐이고 요청마다 읽는다. 원본 형태 검사는 늘 돌고 세기만 한다(loakraken.raw_shape_guard).
+# enforce: 조회 때 남긴 판정에 HARD 규칙이 있으면 전투력·스펙업 화면이 GAME_UPDATE_UNSUPPORTED(숫자 없음). 효율 랭킹에서도 뺀다.
+# kill.*: 그 화면을 원문과 상관없이 같은 이유로 막는다(card = 검색 카드 효율·실 효율·크라켄 점수 + 효율 랭킹).
+combat-power:
+  raw-shape-guard:
+    enforce: ${RAW_SHAPE_GUARD_ENFORCE:false}
+  kill:
+    simulator: ${CP_KILL_SIMULATOR:false}
+    card: ${CP_KILL_CARD:false}
+    spec-up: ${CP_KILL_SPEC_UP:false}
+    gem-ranking: ${CP_KILL_GEM_RANKING:false}
+    crit-speed: ${CP_KILL_CRIT_SPEED:false}
+    receipt: ${CP_KILL_RECEIPT:false}
+
 # 전투력 시뮬레이터 API: 계산식(실측 대조) 확정 전까지 기본 꺼짐
 combat-power-sim:
   enabled: ${COMBAT_POWER_SIM_ENABLED:false}
+  # 젬 교체 순위(M49 2단계, POST /api/v1/characters/combat-power/gem-ranking): 웹 화면이 붙을 때 켠다. 꺼져 있으면 404.
+  gem-ranking:
+    enabled: ${GEM_RANKING_ENABLED:false}
+    # 인스턴스 계산 자리. 주소당 하나라 2 이상으로 둔다(1이면 한 주소가 자리를 모두 쥘 수 있음).
+    max-concurrent: ${GEM_RANKING_MAX_CONCURRENT:2}
+  # 아바타 등급 편집(AVATAR_GRADE): 기본 끔. 꺼져 있으면 options의 avatarParts·avatarTargetGrades와 검색 응답 avatarGrades는 빈 목록이고
+  # AVATAR_GRADE 줄은 UNSUPPORTED(400 아님). 웹 계약 동기화 뒤 켠다.
+  avatar-grade:
+    enabled: ${COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED:false}
 
 # 스펙업 가이드(#315): 꺼져 있으면 SPEC_UP_DISABLED(404). 시뮬레이터 계산식 검증 뒤 켠다.
 spec-up:
   enabled: ${SPEC_UP_ENABLED:false}
+  # 시작 때 추천 순서 예열(PM 총괄 12-01): 준비 완료 뒤 낮은 우선순위 스레드 하나가 묶음 캐릭터로 추천 순서를 몇 번 계산해 계산 코드를 데운다(공식 호출·캐시·DB
+  # 없음). 막 뜬 서버의 첫 요청이 시간 상한에 잘리지 않게. timeout이 지나면 다음 계산을 시작하지 않는다. 결과는 로그 event=spec_up_warmup.
+  warmup:
+    enabled: ${SPEC_UP_WARMUP_ENABLED:true}
+    timeout: ${SPEC_UP_WARMUP_TIMEOUT:15s}
+    # 보석·재련 시세 캐시가 비어 있던 채로 돌았으면(첫 배포·캐시 초기화 뒤) 이만큼 기다렸다가 한 번만 다시 돈다. 0이면 다시 돌지 않는다.
+    retry-delay: ${SPEC_UP_WARMUP_RETRY_DELAY:90s}
+  # 추천 순서 sort=KRAKEN('점수 효율', 크라켄 점수로 고름): 기본 끔. 켜면 스펙업 목록·추천 순서에 supportOrderAvailable이 true가 되어 웹이 순서
+  # 버튼을 보인다. 크라켄 점수(kraken-score.enabled)가 켜져 있어야 한다. 계산 검증 켠 재실행·QA 뒤 켠다(PM 총괄 v0.3.19 W-SO).
+  support-order:
+    enabled: ${SPEC_UP_SUPPORT_ORDER_ENABLED:false}
+  # 게임 업데이트로 없어지는 시스템의 단계 종류를 목록·추천 순서·목표 경로에서 뺀다(쉼표 목록, 기본 빈 값 = 지금과 같음, 캐시 키도 그대로).
+  # 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL. 깨달음 포인트(ARK_PASSIVE_POINT)는 빠지지 않는다.
+  # 모르는 값은 무시하고 시작 때 경고 로그(event=spec_up_removed_kinds_ignored) 한 줄.
+  removed-kinds: ${SPEC_UP_REMOVED_KINDS:}
+  # 연마 교체 비용의 시세 칸을 요청에서 채우는가(요청마다 최대 5칸, 사용자 요청 한도 안). 꺼져 있으면 캐시된 칸만 쓰고 없으면 비용 미확정.
+  polish-price-fill:
+    enabled: ${SPEC_UP_POLISH_PRICE_FILL_ENABLED:false}
+  # 팔 보호구(완갑) 재련 줄: 기본 켬. 끄면 목록과 줄 상세에서 완갑 줄을 뺀다(되돌리기 없이 숨김).
+  arm-guard:
+    enabled: ${SPEC_UP_ARM_GUARD_ENABLED:true}
+  # 스펙업 목록·줄 상세를 새로 만드는 동시 수(인스턴스). 0이면 처리기 수의 절반(최소 1). 같은 입력의 목록은 60초 캐시, 주소마다 하나.
+  list:
+    max-concurrent: ${SPEC_UP_LIST_MAX_CONCURRENT:0}
+  # 상급 재련 기대 비용(#1081): 기본 끔(요청마다 읽음). 꺼져 있으면 상급 재련 줄·단계 비용은 미확정(#1081 전과 같음)이고 기대 비용 풀이를 하지 않는다.
+  # 계산 검증 판정(연결 단계 상태)과 요청 시간 측정 뒤 켠다.
+  advanced-refine-cost:
+    enabled: ${SPEC_UP_ADVANCED_REFINE_COST_ENABLED:false}
+  # 연마 교체 줄의 Δ전투력: 기본 끔. 켜면 딜러 연마 교체 줄(1680 고대)에 Δ크라켄 점수와 같은 목표 장신구로 Δ전투력을 낸다(계산 검증 판정 뒤 켬).
+  polish-cp:
+    enabled: ${SPEC_UP_POLISH_CP_ENABLED:false}
+  # 어빌리티 스톤 줄의 Δ전투력: 기본 끔. 켜면 스톤 줄에 추천 순서와 같은 변경(스톤 각인 둘)으로 Δ전투력을 낸다(계산 검증 판정 뒤 켬).
+  stone-cp:
+    enabled: ${SPEC_UP_STONE_CP_ENABLED:false}
+  # 깨달음 카르마(추천 순서 (f)): 기본 끔. 켜면 딜러 카르마 줄에 Δ전투력(레벨마다 무기 공격력 +0.1%, W 항)을 내고, 추천 순서·목표 경로에 카르마
+  # 단계를 넣는다(서포터는 크라켄 점수 추천 순서에서만, 전투력 없음). 계산 검증 판정 뒤 켬.
+  karma-cp:
+    enabled: ${SPEC_UP_KARMA_CP_ENABLED:false}
+  # 방어구 재련·상급 재련·완갑 전투력 문(#1036): 기본 끔. 켜면 공식 전투력이 장비로 지은 딜러 전투력과 0.10% 안인 딜러만 방어구 단계 전투력을 계산하고,
+  # 그 밖은 ARMOR_CP_RESIDUAL_HIGH로 닫는다(시뮬레이터·스펙업 목록·추천 순서). web ARMOR_CP_SIM과 같이 켠다(계산 검증 판정 + PM OK 뒤,
+  # 둘 다 함께).
+  armor-cp-gate:
+    enabled: ${SPEC_UP_ARMOR_CP_GATE_ENABLED:false}
+  # 추천 순서·목표 경로의 연마 단계: 기본 끔. 켜면 딜러 연마 교체 줄을 단계 후보로 넣는다(빠진 줄은 시뮬레이터 POLISH option NONE). 웹이 NONE을
+  # 표시·다시 재기까지 처리한 뒤, 계산 검증 판정 뒤 켬.
+  polish-path:
+    enabled: ${SPEC_UP_POLISH_PATH_ENABLED:false}
+
+# 재련 계획 숨결 OPTIMAL(#754): 화면이 붙을 때(v0.3.4)까지 꺼짐. 꺼져 있으면 breath=OPTIMAL은 400. 캐시에 없는 단계 풀이는 동시에
+# max-concurrent-solves개까지(넘으면 바로 429).
+refining:
+  optimal:
+    enabled: ${REFINING_OPTIMAL_ENABLED:false}
+    max-concurrent-solves: ${REFINING_OPTIMAL_MAX_CONCURRENT_SOLVES:2}
+  # 상급 재련 기대 비용 API(POST /api/v1/refining/advanced-plans): 웹 화면이 붙을 때 켠다. 꺼져 있으면 400.
+  advanced:
+    enabled: ${REFINING_ADVANCED_ENABLED:false}
+  # 특수 재련 돌파석 가치(M42, POST /api/v1/refining/special-stone-values): 웹 화면이 붙을 때 켠다. 꺼져 있으면 404.
+  special-stone:
+    enabled: ${REFINING_SPECIAL_STONE_ENABLED:false}
+    # 사용자 가격이 있는 요청의 풀이 자리 수(공유 OPTIMAL 자리와 따로). 차면 429 REFINING_SOLVE_BUSY.
+    user-price-solves: ${REFINING_SPECIAL_STONE_USER_PRICE_SOLVES:1}
 
 home:
   cache:
@@ -190,6 +325,12 @@ shop-notice:
   enabled: ${SHOP_NOTICE_ENABLED:false}
   cron: ${SHOP_NOTICE_CRON:0 10 10 * * *}
   slack-webhook-file: ${SHOP_NOTICE_SLACK_WEBHOOK_FILE:}
+
+# 공식 소식 감시(일일 배치 ③): 홈 소식이 공지·이벤트를 새로 받을 때 처음 보는 것을 기록하고 로그·지표로 알린다. 30분마다 안전 확인(캐시가 지났을 때만
+# 공식 호출 2회). 본문은 읽지 않는다. 기본 꺼짐, 운영은 api에만 켠다. PART2 말(경보)·UPDATE 말(정기 업데이트, 경보 없음)·상점 말은 설정으로 바꾼다.
+official-watch:
+  enabled: ${OFFICIAL_WATCH_ENABLED:false}
+  interval: ${OFFICIAL_WATCH_INTERVAL:30m}
 
 management:
   metrics:

@@ -181,7 +181,7 @@ public final class KrakenScoreEngine {
         (equipment + accessories + bracelet + index) * (1 + avatar / 100 + pet / 100));
   }
 
-  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+([\\d,]+)");
+  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+(\\d[\\d,]*)");
 
   private static double braceletStats(JsonNode e) {
     double sum = 0;
@@ -283,7 +283,7 @@ public final class KrakenScoreEngine {
     return l + evolution.path("karmaRank").asDouble(0) * .01;
   }
 
-  private static final Pattern NECKLACE_ADD = Pattern.compile("^추가 피해 \\+([\\d.]+)");
+  private static final Pattern NECKLACE_ADD = Pattern.compile("^추가 피해 \\+(\\d+(?:\\.\\d+)?)");
 
   /** 추피: (무기 품질 + 목걸이 첫 '추가 피해' 줄 + 젬 추가 피해 + 혼돈의 해 코어 : 안정적인 공격) ÷ 100 + 1. */
   private static double additionalDamage(JsonNode e) {
@@ -578,41 +578,52 @@ public final class KrakenScoreEngine {
     var secondClass = e.path("profile").path("secondClass").asString("");
     boolean support = e.path("profile").path("supportCheck").asBoolean(false);
     // 원본은 코어·보석이 없으면 빈 목록을 넘기므로 늘 표를 훑는다(빈 노드를 돌면 항목 0개).
+    // 계산 시간(스펙업 추천 순서가 점수를 수천 번 냄): 입력의 코어 이름 → 가장 큰 포인트, 보석 (스킬, 종류)를 한 번만 모으고, 표는 한 번 읽어 둔다. 맞춤
+    // 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
     {
-      for (var preset : tables.get("WR")) {
-        boolean hasCores = preset.path("cores").size() > 0;
+      var corePoints = new java.util.HashMap<String, Double>();
+      // NaN 포인트는 어떤 최소와도 맞지 않으므로(원본 비교가 false) 다른 같은 이름 코어의 포인트를 가리지 않게 뺀다.
+      for (var core : cores) {
+        double point = core.path("point").asDouble();
+        if (Double.isNaN(point)) continue;
+        corePoints.merge(coreName(core.path("name").asString("")), point, Math::max);
+      }
+      var gemKeys = new java.util.HashSet<GemWant>();
+      for (var gem : gems) {
+        var skill = gem.path("skill").asString(null);
+        var type = gem.path("type").asString(null);
+        if (skill != null && type != null) gemKeys.add(new GemWant(skill, type));
+      }
+      Boolean quick = null;
+      for (var preset : presetTable(tables)) {
         boolean coresMatch = true;
-        for (var want : preset.path("cores")) {
-          var entry = want.properties().iterator().next();
-          var wantName = coreName(entry.getKey());
-          double min = entry.getValue().asDouble();
-          boolean found = false;
-          for (var core : cores)
-            if (coreName(core.path("name").asString("")).equals(wantName)
-                && core.path("point").asDouble() >= min) found = true;
-          if (!found) coresMatch = false;
+        for (var want : preset.cores()) {
+          var point = corePoints.get(want.name());
+          if (point == null || !(point >= want.min())) {
+            coresMatch = false;
+            break;
+          }
         }
-        boolean hasGems = preset.path("gems").size() > 0;
         boolean gemsMatch = true;
-        for (var want : preset.path("gems")) {
-          var entry = want.properties().iterator().next();
-          boolean found = false;
-          for (var gem : gems)
-            if (entry.getKey().equals(gem.path("skill").asString(null))
-                && entry.getValue().asString("").equals(gem.path("type").asString(null)))
-              found = true;
-          if (!found) gemsMatch = false;
-        }
+        for (var want : preset.gems())
+          if (!gemKeys.contains(want)) {
+            gemsMatch = false;
+            break;
+          }
+        boolean hasCores = !preset.cores().isEmpty();
+        boolean hasGems = !preset.gems().isEmpty();
         boolean matches =
             hasCores && hasGems && coresMatch && gemsMatch
                 || hasCores && !hasGems && coresMatch
                 || !hasCores && hasGems && gemsMatch;
-        var tag = preset.path("tag").asString("");
-        boolean tagOk =
-            tag.equals("333 전탄")
-                ? quickReady(skills)
-                : !tag.equals("333 전탄B") || !quickReady(skills);
-        if (matches && tagOk) return new Preset(tag, shares(preset.path("value")), false);
+        if (!matches) continue;
+        var tag = preset.tag();
+        boolean tagOk = true;
+        if (tag.equals("333 전탄") || tag.equals("333 전탄B")) {
+          if (quick == null) quick = quickReady(skills);
+          tagOk = tag.equals("333 전탄") ? quick : !quick;
+        }
+        if (tagOk) return new Preset(tag, shares(preset.value()), false);
       }
     }
     var byClass = tables.get("xV").path(secondClass);
@@ -629,6 +640,46 @@ public final class KrakenScoreEngine {
       for (var gem : damage) value.merge(gem.path("skill").asString(""), a, Double::sum);
     }
     return new Preset("데이터 없음", value, true);
+  }
+
+  /** 딜 지분 표(WR) 한 줄을 읽어 둔 것: 코어 조건(이름 정리 뒤, 최소 포인트), 보석 조건(스킬, 종류), 태그, 값. 조건마다 원본처럼 첫 키만 본다. */
+  private record PresetRow(List<CoreWant> cores, List<GemWant> gems, String tag, JsonNode value) {}
+
+  private record CoreWant(String name, double min) {}
+
+  private record GemWant(String skill, String type) {}
+
+  private record ParsedPresets(JsonNode source, List<PresetRow> rows) {}
+
+  /** 마지막으로 읽은 표(운영은 표 하나). 다른 표면 다시 읽는다(같은 노드인지 동일성으로 본다). */
+  private static volatile ParsedPresets parsedPresets;
+
+  private static List<PresetRow> presetTable(Tables tables) {
+    var source = tables.get("WR");
+    var parsed = parsedPresets;
+    if (parsed != null && parsed.source() == source) return parsed.rows();
+    var rows = new ArrayList<PresetRow>();
+    for (var preset : source) {
+      var cores = new ArrayList<CoreWant>();
+      for (var want : preset.path("cores")) {
+        var entry = want.properties().iterator().next();
+        cores.add(new CoreWant(coreName(entry.getKey()), entry.getValue().asDouble()));
+      }
+      var gems = new ArrayList<GemWant>();
+      for (var want : preset.path("gems")) {
+        var entry = want.properties().iterator().next();
+        gems.add(new GemWant(entry.getKey(), entry.getValue().asString("")));
+      }
+      rows.add(
+          new PresetRow(
+              List.copyOf(cores),
+              List.copyOf(gems),
+              preset.path("tag").asString(""),
+              preset.path("value")));
+    }
+    var result = List.copyOf(rows);
+    parsedPresets = new ParsedPresets(source, result);
+    return result;
   }
 
   private static String coreName(String name) {

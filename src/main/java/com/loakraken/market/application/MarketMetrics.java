@@ -38,6 +38,15 @@ public class MarketMetrics {
     registry.counter("loakraken.market.gem_filter", "event", event).increment();
   }
 
+  /**
+   * 스펙업 연마 시세(#741) 사건: cache_hit(캐시된 칸), filled(공식 검색 1회로 채움), fill_off(채우기 스위치 꺼짐), lock_busy(다른
+   * 채우기가 잠금을 잡음), no_budget(이 요청의 채우기 몫을 다 씀), official_failed(공식 호출 한도·장애), unsupported(경매장 옵션으로
+   * 나타낼 수 없는 줄). 값은 이 일곱 개뿐이다.
+   */
+  public void polishFill(String event) {
+    registry.counter("loakraken.market.polish_fill", "event", event).increment();
+  }
+
   public enum Kind {
     PRICES,
     OPTIONS,
@@ -46,7 +55,53 @@ public class MarketMetrics {
     RELIC_BOOKS,
     REFINING_MATERIALS,
     LIFE_MATERIALS,
-    AUCTION_SEARCH
+    AUCTION_SEARCH,
+    VOLUME
+  }
+
+  /**
+   * 거래소 일별 시세 저장(market_price_daily) 사건: saved(품목 저장 끝남, 바뀐 행이 0이어도), dropped(넘기기 큐 가득), failed(품목
+   * 저장 실패), skipped_variant_key(같은 변형 칸), skipped_name_length(이름 128자 초과), skipped_value(가격·거래량이 칸에
+   * 맞지 않음). 값은 이 여섯 개뿐이다.
+   */
+  public void dailyRecord(String event) {
+    registry.counter("loakraken.market.daily_record", "event", event).increment();
+  }
+
+  /**
+   * 공식 거래소 품목 상세에서 상한 밖이라 버린 값 수(보안 11-16 (b)): reason = variants(변형 수 초과)·rows(줄 수
+   * 초과)·price(음수·scale·정수 자리)·date(지난 30일 밖)·trade_count(음수). 고정 집합. 0이 아니면 상위 응답이 고장 났거나 바뀐 것이다.
+   */
+  public void upstreamValue(String reason, int count) {
+    if (count > 0)
+      registry
+          .counter("loakraken.market.upstream_value_dropped", "reason", reason)
+          .increment(count);
+  }
+
+  /** 거래소 일별 시세 저장에서 실제로 넣거나 바꾼 행 수(같은 값 다시 받기는 0). '쌓이고 있나'에 답한다. */
+  public void dailyRows(int rows) {
+    if (rows > 0) registry.counter("loakraken.market.daily_record.rows").increment(rows);
+  }
+
+  /**
+   * 거래량 채우기 작업(시세 거래량 정렬) 사건: filled(공식 상세 1번으로 한 품목 채움), not_found(상세에 맞는 묶음 없음),
+   * official_failed(공식 호출 실패·한도), minute_cap(분당 상한), daily_cap(하루 상한), gate_reject(공유 예산 여유 없음),
+   * rotation_retry(돌림 페이지에 실패한 품목이 있어 다음 주기에 다시 받음), rotation_gave_up(세 번 받아도 실패가 남아 넘김). 값은 이 여덟
+   * 개로 고정이다.
+   */
+  /**
+   * 시세 기간 읽기 장애. target = item(거래소, outcome=fallback: 공식 14일로 답함) 또는 auction(경매장 칸, outcome=failed:
+   * 503). 값은 이 두 쌍뿐이다.
+   */
+  public void rangeRead(String target, String outcome) {
+    registry
+        .counter("loakraken.market.range_read", "target", target, "outcome", outcome)
+        .increment();
+  }
+
+  public void volumeWarmup(String event) {
+    registry.counter("loakraken.market.volume_warmup", "event", event).increment();
   }
 
   public enum Outcome {

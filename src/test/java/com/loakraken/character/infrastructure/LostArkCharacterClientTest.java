@@ -13,6 +13,8 @@ import com.loakraken.common.lostark.LostArkConfiguration;
 import com.loakraken.common.lostark.LostArkMetrics;
 import com.loakraken.common.lostark.LostArkProperties;
 import com.loakraken.common.lostark.LostArkRequestGate;
+import com.loakraken.common.lostark.UserKeyGate;
+import com.loakraken.common.lostark.UserKeyTestSupport;
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.InetSocketAddress;
@@ -36,6 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
 class LostArkCharacterClientTest {
   private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
   private final LostArkMetrics metrics = new LostArkMetrics(registry);
+  private RawShapeGuardRecorder shapeGuard =
+      new RawShapeGuardRecorder(registry, new org.springframework.core.env.StandardEnvironment());
   private HttpServer server;
   private ExecutorService executor;
   private final AtomicInteger requests = new AtomicInteger();
@@ -92,8 +96,12 @@ class LostArkCharacterClientTest {
       assertThat(id.getTags())
           .allMatch(
               tag ->
-                  java.util.Set.of("endpoint", "outcome", "event", "origin")
+                  java.util.Set.of("endpoint", "outcome", "event", "origin", "rule")
                       .contains(tag.getKey()));
+      // 원본 형태 검사 태그 값은 고정 목록뿐(이름·원문 없음).
+      assertThat(id.getTags())
+          .filteredOn(tag -> tag.getKey().equals("rule"))
+          .allMatch(tag -> tag.getValue().matches("ALL|H[1-7]|W[1-3]|D1"));
     }
     server.stop(0);
     executor.close();
@@ -177,6 +185,9 @@ class LostArkCharacterClientTest {
         .isEqualTo(com.loakraken.character.domain.CharacterLoadout.GemEffectKind.DAMAGE);
     assertThat(loadout.skills().get(1).counter()).isNull();
     assertThat(loadout.skills().get(1).rune()).isNull();
+    // 공식 SkillType 코드는 그대로 둔다(0 일반, 1 각성기).
+    assertThat(skill.skillType()).isEqualTo(0);
+    assertThat(loadout.skills().get(1).skillType()).isEqualTo(1);
     var helmet = loadout.equipment().get(1).detail();
     assertThat(helmet.refineLevel()).isEqualTo(19);
     assertThat(helmet.quality()).isEqualTo(95);
@@ -199,6 +210,31 @@ class LostArkCharacterClientTest {
     assertThat(mapper.readValue(cacheJson, CharacterResult.class)).isEqualTo(result);
     var response = mapper.writeValueAsString(CharacterResponse.from(result));
     ApiContractFixture.write("character-full.json", response);
+    assertThat(response).contains("\"skillType\":0").contains("\"skillType\":1");
+    // 필드가 생기기 전 캐시(최대 5분)는 skillType 없이 읽혀 null이다.
+    var oldCache =
+        mapper.readValue(cacheJson.replaceAll(",\"skillType\":\\d+", ""), CharacterResult.class);
+    assertThat(oldCache.details().loadout().skills()).allMatch(s -> s.skillType() == null);
+    // 덧입기 표시 줄: 읽은 툴팁에 줄이 없으면 false, 툴팁을 읽지 못하면 null(모름). 응답 overlay도 같은 값.
+    var avatarsJson = mapper.readTree(response).at("/avatars");
+    assertThat(avatarsJson.at("/0/overlay").isBoolean()).isTrue();
+    assertThat(avatarsJson.at("/0/overlay").booleanValue()).isFalse();
+    assertThat(avatarsJson.at("/1/overlay").isNull()).isTrue();
+    // 표시 줄 필드가 생기기 전 캐시(최대 5분)는 effectsDisabled 없이 읽혀 null → 계산은 예전 규칙, 응답 overlay도 null.
+    var beforeMarker =
+        mapper.readValue(
+            cacheJson.replaceAll(",\"effectsDisabled\":(true|false|null)", ""),
+            CharacterResult.class);
+    assertThat(cacheJson).contains("\"effectsDisabled\":false");
+    assertThat(beforeMarker.details().loadout().avatars())
+        .isNotEmpty()
+        .allMatch(a -> a.effectsDisabled() == null);
+    assertThat(
+            mapper
+                .readTree(mapper.writeValueAsString(CharacterResponse.from(beforeMarker)))
+                .at("/avatars/0/overlay")
+                .isNull())
+        .isTrue();
     assertThat(response)
         .contains(
             "테스트 무기",
@@ -473,7 +509,200 @@ class LostArkCharacterClientTest {
     assertThat(client.fetch("모험가").details().profile().characterName()).isEqualTo("모험가");
   }
 
+  @Test
+  void 사용자_키가_있으면_그_키로_부르고_서버_예산을_쓰지_않는다() {
+    var gate = UserKeyTestSupport.gate(metrics);
+    var client = client("server-token", Duration.ofSeconds(2), gate);
+    UserKeyTestSupport.withKey("user.key.marker", () -> client.fetch("모험가"));
+    assertThat(authorization).isEqualTo("Bearer user.key.marker");
+    assertThat(registry.get("loakraken.lostark.calls").tag("origin", "user_key").counter().count())
+        .isEqualTo(2);
+    assertThat(registry.find("loakraken.lostark.calls").tag("origin", "user").counter()).isNull();
+    // 키 문맥 밖은 지금처럼 서버 키다.
+    client.fetch("모험가");
+    assertThat(authorization).isEqualTo("Bearer server-token");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"401,USER_KEY_INVALID", "403,USER_KEY_INVALID", "429,USER_KEY_RATE_LIMITED"})
+  void 사용자_키가_거절되면_서버_키로_다시_부르지_않는다(int official, String code) {
+    var client = client("server-token", Duration.ofSeconds(2), UserKeyTestSupport.gate(metrics));
+    status = official;
+    assertThatThrownBy(
+            () -> UserKeyTestSupport.withKey("user.key.marker", () -> client.fetch("모험가")))
+        .isInstanceOfSatisfying(
+            com.loakraken.common.api.BusinessException.class,
+            exception -> assertThat(exception.errorCode().code()).isEqualTo(code));
+    assertThat(requests.get()).isOne();
+    assertThat(authorization).isEqualTo("Bearer user.key.marker");
+  }
+
+  /**
+   * 공식 캐릭터 응답 본문은 4 MiB까지(#995 리뷰 뒤속, 거래소와 같은 방식). 정상 본문을 공백으로 늘려 딱 상한이면 읽고, 한 바이트 넘으면 끝까지 읽지 않고
+   * LOST_ARK_API_ERROR.
+   */
+  @Test
+  void 본문이_상한을_넘으면_오류고_딱_상한이면_읽는다() {
+    int cap = 4 * 1024 * 1024;
+    var normal = body;
+    int pad = cap - normal.getBytes(StandardCharsets.UTF_8).length;
+    body = normal.substring(0, 1) + " ".repeat(pad) + normal.substring(1);
+    assertThat(body.getBytes(StandardCharsets.UTF_8)).hasSize(cap);
+    assertThat(client("test", Duration.ofSeconds(2)).fetch("모험가").details().profile().itemLevel())
+        .isEqualByComparingTo("1700.50");
+    body = normal.substring(0, 1) + " ".repeat(pad + 1) + normal.substring(1);
+    assertError(client("test", Duration.ofSeconds(2)), CharacterErrorCode.LOST_ARK_API_ERROR);
+  }
+
+  @Test
+  void 원본_형태_검사는_조회마다_규칙_묶음만_센다() {
+    // 기본 본문은 장비 칸이 없는 최소 본문이라 H1(장비 없음)로 센다. 조회 자체는 그대로 성공한다.
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+    client("test", Duration.ofSeconds(2)).fetchArmory("모험가");
+
+    assertThat(fetched.details().profile().itemLevel()).isEqualByComparingTo("1700.50");
+    // 판정(HARD id)은 조회 결과에 실려 캐시까지 간다. 막을지는 읽을 때 정한다.
+    assertThat(fetched.shapeVerdict()).containsExactly("H1_NO_EQUIPMENT");
+    assertThat(
+            registry
+                .counter(RawShapeGuardRecorder.METER, "rule", "ALL", "outcome", "checked")
+                .count())
+        .isEqualTo(2.0);
+    assertThat(
+            registry.counter(RawShapeGuardRecorder.METER, "rule", "H1", "outcome", "fail").count())
+        .isEqualTo(2.0);
+    assertThat(registry.find(RawShapeGuardRecorder.METER).counters())
+        .extracting(c -> c.getId().getTag("rule"))
+        .containsExactlyInAnyOrder("ALL", "H1");
+  }
+
+  /** 기본 최소 본문에 칸 하나를 더한다. */
+  private void withField(String field) {
+    var base = body.strip();
+    body = "{" + field + "," + base.substring(1);
+  }
+
+  /**
+   * 2부 대비 관대한 읽기(PM 총괄 12-01): 정해 둔 칸이 바뀐 형태(빈 문자열·다른 종류)로 오면 검색 전체를 실패시키지 않고 그 칸만 비워 읽는다. 판정에 D1을
+   * 붙여 계산 화면이 모두 막히게 하고, 지표 rule=D1을 하나 센다.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\"ArkPassive\":\"\"",
+        "\"ArkPassive\":{\"IsArkPassive\":true,\"Points\":\"\",\"Effects\":[]}",
+        "\"ArkPassive\":{\"Points\":[],\"Effects\":{}}",
+        "\"ArmoryEquipment\":{}",
+        "\"ArmoryEquipment\":[{\"Type\":\"무기\",\"Name\":\"무기\",\"Tooltip\":{\"Element_000\":{}}}]",
+        "\"ArmoryEngraving\":\"\"",
+        "\"ArmoryEngraving\":{\"ArkPassiveEffects\":\"\"}",
+        "\"ArkGrid\":[]",
+        "\"ArkGrid\":{\"Slots\":\"\",\"Effects\":[]}"
+      })
+  void 바뀐_형태의_칸은_비우고_읽어_판정에_D1을_붙인다(String field) {
+    withField(field);
+
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    assertThat(fetched.details().profile().itemLevel()).isEqualByComparingTo("1700.50");
+    assertThat(fetched.shapeVerdict()).contains("D1_DEGRADED_FIELD");
+    // 원문은 받은 그대로 남긴다(형태 검사·덤프가 바뀐 모양을 본다).
+    assertThat(fetched.armoryJson()).isEqualTo(body);
+    assertThat(
+            registry.counter(RawShapeGuardRecorder.METER, "rule", "D1", "outcome", "fail").count())
+        .isEqualTo(1.0);
+  }
+
+  /** 보안 12-01: 비운 칸은 조회마다 경고 한 줄에 모은다(목록 항목마다 줄을 늘리지 않음). 고정 경로·모양·횟수만 남긴다. */
+  @Test
+  @org.junit.jupiter.api.extension.ExtendWith(
+      org.springframework.boot.test.system.OutputCaptureExtension.class)
+  void 비운_칸은_조회마다_한_줄로_모은다(org.springframework.boot.test.system.CapturedOutput output) {
+    withField(
+        "\"ArkPassive\":\"\",\"ArmoryEquipment\":["
+            + "{\"Type\":\"무기\",\"Name\":\"무기\",\"Tooltip\":{\"a\":1}},"
+            + "{\"Type\":\"투구\",\"Name\":\"투구\",\"Tooltip\":{\"b\":2}}]");
+
+    client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    var lines =
+        output
+            .getOut()
+            .lines()
+            .filter(line -> line.contains("event=armory_field_degraded"))
+            .toList();
+    assertThat(lines).hasSize(1);
+    assertThat(lines.getFirst())
+        .contains("fields=[ArkPassive:empty_string*1,ArmoryEquipment[].Tooltip:wrong_type*2]")
+        .doesNotContain("모험가", "\"a\"");
+  }
+
+  @Test
+  void 빈_문자열_아크_패시브는_없음으로_읽는다() {
+    withField("\"ArkPassive\":\"\"");
+
+    var loadout = client("test", Duration.ofSeconds(2)).fetch("모험가").details().loadout();
+
+    assertThat(loadout.arkPassive()).isNull();
+  }
+
+  @Test
+  void 정수인_실수는_정수로_읽고_D1을_붙인다() {
+    withField(
+        "\"ArkPassive\":{\"Points\":[{\"Name\":\"진화\",\"Value\":140.0,\"Description\":\"\"}],"
+            + "\"Effects\":[]},\"ArmoryEngraving\":{\"ArkPassiveEffects\":"
+            + "[{\"Name\":\"원한\",\"Grade\":\"유물\",\"Level\":4.0,\"AbilityStoneLevel\":0.0}]}");
+
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    assertThat(fetched.details().loadout().arkPassive().points().getFirst().value()).isEqualTo(140);
+    var engraving = fetched.details().loadout().engravings().arkPassiveEffects().getFirst();
+    assertThat(engraving.level()).isEqualTo(4);
+    assertThat(engraving.abilityStoneLevel()).isZero();
+    assertThat(fetched.shapeVerdict()).contains("D1_DEGRADED_FIELD");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        // 소수가 남는 실수는 정수로 만들지 않는다.
+        "\"ArkPassive\":{\"Points\":[{\"Name\":\"진화\",\"Value\":0.5}]}",
+        // 정해 둔 칸 밖은 오늘처럼 실패한다.
+        "\"ArmoryGem\":\"\"",
+        "\"ArmoryCard\":[]"
+      })
+  void 소수가_남는_실수나_목록_밖의_칸은_오늘처럼_외부_응답_오류다(String field) {
+    withField(field);
+    assertError(client("test", Duration.ofSeconds(2)), CharacterErrorCode.LOST_ARK_API_ERROR);
+    assertThat(registry.find(RawShapeGuardRecorder.METER).tag("rule", "D1").counter()).isNull();
+  }
+
+  @Test
+  void 원본_형태_검사가_실패해도_조회와_점수_입력은_그대로_간다() {
+    shapeGuard =
+        new RawShapeGuardRecorder(
+            registry, new org.springframework.core.env.StandardEnvironment()) {
+          @Override
+          com.loakraken.character.domain.RawShapeGuard.Verdict record(
+              tools.jackson.databind.JsonNode armory) {
+            throw new IllegalStateException("guard down");
+          }
+        };
+
+    var fetched = client("test", Duration.ofSeconds(2)).fetch("모험가");
+
+    assertThat(fetched.details().profile().itemLevel()).isEqualByComparingTo("1700.50");
+    assertThat(fetched.krakenScoreInput()).isNotNull();
+    // 검사하지 못하면 판정은 null(막지 않음).
+    assertThat(fetched.shapeVerdict()).isNull();
+    assertThat(registry.find(RawShapeGuardRecorder.METER).counters()).isEmpty();
+  }
+
   private LostArkCharacterClient client(String key, Duration timeout) {
+    return client(key, timeout, null);
+  }
+
+  private LostArkCharacterClient client(String key, Duration timeout, UserKeyGate userKeys) {
     var properties =
         new LostArkProperties(
             URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
@@ -487,9 +716,18 @@ class LostArkCharacterClientTest {
         new LostArkConfiguration().lostArkRestClient(properties),
         properties,
         new LostArkRequestGate(Clock.systemUTC(), properties, metrics),
-        new JsonMapper(),
+        // 앱 설정과 같이 실수를 정수로 받지 않는다(application.yaml accept-float-as-int: false).
+        JsonMapper.builder()
+            .disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .build(),
         metrics,
-        new StaticListableBeanFactory().getBeanProvider(ArmoryRawDump.class));
+        new StaticListableBeanFactory().getBeanProvider(ArmoryRawDump.class),
+        (userKeys == null
+                ? new StaticListableBeanFactory()
+                : new StaticListableBeanFactory(java.util.Map.of("userKeyGate", userKeys)))
+            .getBeanProvider(UserKeyGate.class),
+        new StaticListableBeanFactory(java.util.Map.of("rawShapeGuardRecorder", shapeGuard))
+            .getBeanProvider(RawShapeGuardRecorder.class));
   }
 
   private void assertError(LostArkCharacterClient client, CharacterErrorCode code) {

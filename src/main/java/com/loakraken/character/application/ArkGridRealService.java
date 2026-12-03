@@ -33,16 +33,25 @@ public class ArkGridRealService {
   public ArkGridRealEfficiency compute(CharacterDetails details, JsonNode input) {
     if (input == null || !input.isObject())
       return ArkGridRealEfficiency.unsupported(
-          INPUT_PENDING, "점수 입력이 없는 이전 조회 결과라 계산하지 않았습니다(다시 조회하면 계산).");
+          INPUT_PENDING, "점수 입력이 없는 이전 조회 결과라 계산하지 않았어요(다시 조회하면 계산).");
     if (input.path("arkGrid").path("core").isEmpty())
-      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "아크 그리드 코어가 없어 계산하지 않았습니다.");
+      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "아크 그리드 코어가 없어 계산하지 않았어요.");
     var position =
         CharacterPosition.judge(details.profile().className(), details.loadout().arkPassive());
     if (position.role() == null)
-      return ArkGridRealEfficiency.unsupported(ROLE_UNKNOWN, "딜러·서포터를 판정하지 못해 계산하지 않았습니다.");
-    if (!input.path("armory").path("equipment").path("weapon").path("stat").isNumber()
-        || !input.path("arkPassive").path("evolution").isObject())
-      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "무기나 아크 패시브 정보가 없어 계산하지 않았습니다.");
+      return ArkGridRealEfficiency.unsupported(ROLE_UNKNOWN, "딜러·서포터를 판정하지 못해 계산하지 않았어요.");
+    // 읽지 못한 부분만 이름 붙여 CHARACTER_DATA_UNREADABLE로(PM 총괄 11-30, #1180 코드 리뷰 P3).
+    var unreadable = KrakenScoreService.unreadableParts(input);
+    if (!unreadable.isEmpty())
+      return ArkGridRealEfficiency.unsupported(
+          com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
+          KrakenScoreService.unreadableSentence(unreadable));
+    // 젬 효과 수치가 비면 엔진이 0으로 계산해 그 옵션이 0%로 나온다 — 그 값을 내지 않는다(코드 리뷰 10-25).
+    for (var effect : input.path("arkGrid").path("gemEffects"))
+      if (!effect.path("effect").isNumber())
+        return ArkGridRealEfficiency.unsupported(
+            com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
+            "젬 효과 수치를 읽지 못해 계산하지 않았어요.");
     ToDoubleFunction<JsonNode> score =
         position.role() == CharacterPosition.Role.SUPPORT
             ? e -> KrakenScoreSupport.gemScore(e, tables)
@@ -92,7 +101,7 @@ public class ArkGridRealService {
     } catch (RuntimeException exception) {
       // 예상 못 한 입력 모양 — 조회는 막지 않고 실효율만 비운다(로그에 캐릭터 이름 없음).
       log.warn("event=ark_grid_real_failed type={}", exception.getClass().getSimpleName());
-      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "실 효율을 계산하지 못했습니다.");
+      return ArkGridRealEfficiency.unsupported(UNAVAILABLE, "실 효율을 계산하지 못했어요.");
     }
   }
 

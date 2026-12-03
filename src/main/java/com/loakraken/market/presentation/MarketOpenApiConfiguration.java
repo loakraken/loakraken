@@ -17,13 +17,16 @@ class MarketOpenApiConfiguration {
       ResponseContracts.apply(
           MarketItemHistoryResponse.class, document.getComponents().getSchemas());
       ResponseContracts.apply(MarketBoardResponse.class, document.getComponents().getSchemas());
+      ResponseContracts.apply(
+          MarketItemPricesResponse.class, document.getComponents().getSchemas());
       ResponseContracts.apply(MarketTabsResponse.class, document.getComponents().getSchemas());
       for (var type :
           java.util.List.of(
               AuctionResponses.AuctionGemBoardResponse.class,
               AuctionResponses.AuctionAccessoryBoardResponse.class,
               AuctionResponses.AuctionListingsResponse.class,
-              AuctionResponses.AuctionGemSkillsResponse.class))
+              AuctionResponses.AuctionGemSkillsResponse.class,
+              AuctionResponses.AuctionCellHistoryResponse.class))
         ResponseContracts.apply(type, document.getComponents().getSchemas());
     };
   }

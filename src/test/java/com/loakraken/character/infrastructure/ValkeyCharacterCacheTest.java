@@ -58,10 +58,43 @@ class ValkeyCharacterCacheTest {
     assertThat(registry.getMeters())
         .allSatisfy(
             meter -> {
-              assertThat(meter.getId().getTags()).hasSize(1);
-              assertThat(meter.getId().getTags().getFirst().getKey()).isEqualTo("outcome");
+              // 태그는 결과(outcome)와 키 종류(kind)뿐이다. 캐릭터 이름·키 값은 넣지 않는다.
+              assertThat(meter.getId().getTags())
+                  .extracting(io.micrometer.core.instrument.Tag::getKey)
+                  .containsExactlyInAnyOrder("outcome", "kind");
+              assertThat(meter.getId().getTag("kind")).isEqualTo("summary");
               assertThat(meter.getId().toString()).doesNotContain("비공개테스트명", "다른테스트명", "test-key");
             });
+  }
+
+  /**
+   * 읽기 길마다 키 종류를 kind 태그로 남긴다(PM 총괄 12-01, 다음 날 /character 화면 summary 적중률 읽기). 값은
+   * summary·armory·siblings·missing의 닫힌 집합이고 모르는 키 끝은 other다. 동작(적중·미적중 판정)은 그대로다.
+   */
+  @Test
+  void 읽기_길마다_키_종류를_남긴다() {
+    when(values.get(anyString())).thenReturn(null);
+    when(redis.hasKey(anyString())).thenReturn(true);
+    assertThat(cache.find("모험가")).isEmpty();
+    assertThat(cache.findArmory("모험가")).isEmpty();
+    assertThat(cache.findSiblings("모험가")).isEmpty();
+    assertThat(cache.isMissing("모험가")).isTrue();
+    assertThat(count("miss", "summary")).isEqualTo(1);
+    assertThat(count("miss", "armory")).isEqualTo(1);
+    assertThat(count("miss", "siblings")).isEqualTo(1);
+    assertThat(count("not_found_hit", "missing")).isEqualTo(1);
+
+    cache.save("모험가", result());
+    cache.saveArmory("모험가", result());
+    assertThat(count("write_success", "summary")).isEqualTo(1);
+    assertThat(count("write_success", "armory")).isEqualTo(1);
+
+    assertThat(ValkeyCharacterCache.kind("character:v11:모험가:summary")).isEqualTo("summary");
+    assertThat(ValkeyCharacterCache.kind("키끝없음")).isEqualTo("other");
+    // 태그 값은 닫힌 집합: 모르는 종류는 other로 남는다(캐릭터 이름 같은 값이 태그가 되지 않게).
+    new CharacterMetrics(registry).cache("모험가", CharacterMetrics.CacheOutcome.HIT);
+    assertThat(count("hit", "other")).isEqualTo(1);
+    assertThat(registry.find("loakraken.cache.operations").tag("kind", "모험가").counter()).isNull();
   }
 
   @Test
@@ -107,7 +140,19 @@ class ValkeyCharacterCacheTest {
   }
 
   private double count(String outcome) {
-    return registry.get("loakraken.cache.operations").tag("outcome", outcome).counter().count();
+    return registry.find("loakraken.cache.operations").tag("outcome", outcome).counters().stream()
+        .mapToDouble(io.micrometer.core.instrument.Counter::count)
+        .sum();
+  }
+
+  private double count(String outcome, String kind) {
+    var counter =
+        registry
+            .find("loakraken.cache.operations")
+            .tag("outcome", outcome)
+            .tag("kind", kind)
+            .counter();
+    return counter == null ? 0 : counter.count();
   }
 
   private CharacterResult result() {

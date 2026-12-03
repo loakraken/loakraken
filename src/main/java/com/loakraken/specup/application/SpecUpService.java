@@ -164,6 +164,14 @@ public class SpecUpService {
   }
 
   /**
+   * 아바타 등급 줄(spec-up.avatar-grade.enabled, 기본 끔, PM 총괄 12-04). 켜면 아바타 부위마다 더 높은 등급(영웅·전설)을 목표로 한 줄씩
+   * 낸다. 시뮬레이터 아바타 등급 스위치(combat-power-sim.avatar-grade.enabled)도 켜져 있어야 줄이 생긴다. 요청마다 읽는다.
+   */
+  boolean avatarGradeRowsEnabled() {
+    return environment.getProperty("spec-up.avatar-grade.enabled", Boolean.class, false);
+  }
+
+  /**
    * 깨달음 카르마 줄의 Δ전투력(spec-up.karma-cp.enabled, 기본 끔, PM 총괄 11-15 (f)). 켜면 딜러 카르마 줄에 레벨마다 무기 공격력
    * +0.1%(W 항)로 전투력을 낸다. 서포터는 비교 기준과 식이 달라 점수만.
    */
@@ -979,6 +987,7 @@ public class SpecUpService {
     var refinePrices = withFree(materials.cached(), free);
     refines(loadout, refinePrices, pricesAt, planned);
     if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);
+    if (avatarGradeRowsEnabled()) avatarGrades(snapshot, planned);
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
@@ -1231,7 +1240,8 @@ public class SpecUpService {
                 + (polishPathEnabled() ? "pp" : "-")
                 + (supportOrderEnabled() ? "so" : "-")
                 + (simulator.armorGateEnabled() ? "acg" : "-")
-                + (polishPriceFill ? "pf" : "-"))
+                + (polishPriceFill ? "pf" : "-")
+                + (avatarGradeRowsEnabled() ? "av" : "-"))
         + removedKinds().signature()
         + (corePointPricing == null ? "" : corePointPricing.signature())
         + (free == null || free.isEmpty()
@@ -2591,6 +2601,75 @@ public class SpecUpService {
     }
     if (planned.size() == before && unsupported)
       planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
+  }
+
+  /** 아바타 부위 요청 값 → 줄 이름(공식 아바타 Type). */
+  private static final Map<String, String> AVATAR_TARGETS =
+      Map.of(
+          "WEAPON", "무기 아바타",
+          "HEAD", "머리 아바타",
+          "TOP", "상의 아바타",
+          "BOTTOM", "하의 아바타");
+
+  private static final Map<String, String> AVATAR_GRADE_LABELS =
+      Map.of("NONE", "없음", "RARE", "희귀", "HERO", "영웅", "LEGENDARY", "전설");
+
+  /** 지금 등급보다 높은 목표 등급(낮은 것부터). 전설·읽지 못함은 없다. */
+  static List<String> avatarTargetGrades(String current) {
+    return switch (current) {
+      case "NONE", "RARE" -> List.of("HERO", "LEGENDARY");
+      case "HERO" -> List.of("LEGENDARY");
+      default -> List.of();
+    };
+  }
+
+  /**
+   * 아바타 등급 줄(PM 총괄 12-04): 부위(무기·머리·상의·하의)마다 지금 등급(툴팁 주스탯 %, 시뮬레이터 avatarGrades와 같음)보다 높은 영웅·전설을
+   * 목표로 한 줄씩. 전투력은 시뮬레이터 AVATAR_GRADE(같은 부위·등급)로 잰다. 한벌 아바타 부위는 상의·하의를 함께 바꿔 한 부위 줄로 나타낼 수 없어 내지
+   * 않는다. 비용은 미확정(AVATAR_COST_UNCONFIRMED)이라 효율 순위 밖이고, 목록에만 있고 추천 순서·목표 경로에는 넣지 않는다. 시뮬레이터 아바타 스위치가
+   * 꺼져 있으면 줄이 없다.
+   */
+  private void avatarGrades(CharacterResult snapshot, List<Planned> planned) {
+    for (var part : simulator.avatarGrades(snapshot)) {
+      if (part.onePiece()) continue;
+      var target = AVATAR_TARGETS.get(part.part());
+      if (target == null) continue;
+      for (var grade : avatarTargetGrades(part.grade()))
+        planned.add(
+            new Planned(
+                "AVATAR_GRADE:" + part.part() + ":" + grade,
+                Kind.AVATAR_GRADE.name(),
+                target,
+                AVATAR_GRADE_LABELS.get(part.grade()),
+                AVATAR_GRADE_LABELS.get(grade),
+                null,
+                null,
+                null,
+                new Change(
+                    Kind.AVATAR_GRADE,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    grade,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    part.part()),
+                SpecUpCost.AVATAR_COST_UNCONFIRMED,
+                null,
+                null,
+                null,
+                null));
+    }
   }
 
   /** 연마 교체 줄의 비용(비교 기준 B: 목표 조합 시세 − 지금 조합 시세(거래 가능할 때)). 계산할 수 없으면 미확정, 채우는 중이면 PENDING. */

@@ -775,6 +775,14 @@ public class SpecUpService {
     this.guard = guard;
   }
 
+  /** 아바타 등급 줄 비용(PM 총괄 12-04). 없으면(시험 객체) 아바타 줄은 비용 미확정 그대로. 저장소만 읽는다(공식 호출 0). */
+  private com.loakraken.market.application.AvatarPriceService avatarPrices;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void avatarPrices(com.loakraken.market.application.AvatarPriceService prices) {
+    this.avatarPrices = prices;
+  }
+
   /** 코어 줄 비용(PM 총괄 12-01). 없으면(시험 객체) 코어 줄은 비용 미확정 그대로. */
   private CorePointPricing corePointPricing;
 
@@ -1241,7 +1249,12 @@ public class SpecUpService {
                 + (supportOrderEnabled() ? "so" : "-")
                 + (simulator.armorGateEnabled() ? "acg" : "-")
                 + (polishPriceFill ? "pf" : "-")
-                + (avatarGradeRowsEnabled() ? "av" : "-"))
+                + (avatarGradeRowsEnabled()
+                    ? "av"
+                        + (avatarPrices == null
+                            ? ""
+                            : "[" + avatarPrices.signature(profile.className()) + "]")
+                    : "-"))
         + removedKinds().signature()
         + (corePointPricing == null ? "" : corePointPricing.signature())
         + (free == null || free.isEmpty()
@@ -2630,6 +2643,7 @@ public class SpecUpService {
    * 꺼져 있으면 줄이 없다.
    */
   private void avatarGrades(CharacterResult snapshot, List<Planned> planned) {
+    var className = snapshot.details().profile().className();
     for (var part : simulator.avatarGrades(snapshot)) {
       if (part.onePiece()) continue;
       var target = AVATAR_TARGETS.get(part.part());
@@ -2664,12 +2678,28 @@ public class SpecUpService {
                     null,
                     null,
                     part.part()),
-                SpecUpCost.AVATAR_COST_UNCONFIRMED,
+                avatarCost(className, part.part(), grade),
                 null,
                 null,
                 null,
                 null));
     }
+  }
+
+  /**
+   * 아바타 줄 비용(PM 총괄·보안·계산 검증 12-04): 예열이 채운 거래소 아바타 칸 시세만 읽는다(공식 호출 0). 6시간 안의 값이면 즉시 구매
+   * 최저가(AVATAR_BUY), 매물 없음이면 AVATAR_NO_LISTING, 없거나 오래됐으면 PRICE_PENDING(그 칸을 원함으로 남김), 정해진 직업 목록
+   * 밖이면 미확정.
+   */
+  private SpecUpCost avatarCost(String className, String part, String grade) {
+    if (avatarPrices == null) return SpecUpCost.AVATAR_COST_UNCONFIRMED;
+    var lookup = avatarPrices.lookup(className, part, grade);
+    return switch (lookup.status()) {
+      case OK -> SpecUpCost.avatarBuy(lookup.price(), lookup.observedAt());
+      case NO_LISTING -> SpecUpCost.AVATAR_NO_LISTING;
+      case PENDING -> SpecUpCost.AVATAR_PRICE_PENDING;
+      case UNCONFIRMED -> SpecUpCost.AVATAR_COST_UNCONFIRMED;
+    };
   }
 
   /** 연마 교체 줄의 비용(비교 기준 B: 목표 조합 시세 − 지금 조합 시세(거래 가능할 때)). 계산할 수 없으면 미확정, 채우는 중이면 PENDING. */

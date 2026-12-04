@@ -37,6 +37,9 @@ class PostgresCharacterSnapshotRepository implements CharacterSnapshotPort {
         combat_power = EXCLUDED.combat_power,
         best_combat_power = CASE WHEN characters.last_observed_era = EXCLUDED.last_observed_era
           THEN GREATEST(characters.best_combat_power, EXCLUDED.combat_power) ELSE EXCLUDED.combat_power END,
+      """
+                    + GameEraSql.RESET_ON_ERA_CHANGE
+                    + """
         last_observed_era = EXCLUDED.last_observed_era,
         last_synced_at = EXCLUDED.last_synced_at
       WHERE characters.last_synced_at <= EXCLUDED.last_synced_at

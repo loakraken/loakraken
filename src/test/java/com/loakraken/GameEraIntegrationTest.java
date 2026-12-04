@@ -104,8 +104,16 @@ class GameEraIntegrationTest {
     var id = insert("시기가", "3000.00", 1, now.minus(1, ChronoUnit.DAYS));
     best(id, "5000.00");
     observation(id, 1, "1690", "3000.00", now.minus(1, ChronoUnit.DAYS));
+    // 개편 전 장비 관측 값(젬·팔찌·젬 효율·원본 형태·포지션).
+    armoryValues(id, now.minus(1, ChronoUnit.DAYS));
 
     history.record(profile("시기가", "3000.00"), now);
+    // 프로필만 읽은 기록이라 장비 관측 값은 새로 오지 않는다: 시기가 바뀐 첫 기록에서 비운다(계산 검증 #1325 지적).
+    assertThat(armoryColumns(id)).containsOnlyNulls();
+    // 같은 시기의 장비 관측이 다시 채우면, 같은 시기의 프로필 기록은 그 값을 그대로 둔다.
+    armoryValues(id, now.plusSeconds(30));
+    history.record(profile("시기가", "3000.00"), now.plusSeconds(40));
+    assertThat(armoryColumns(id)).doesNotContainNull();
 
     var row =
         jdbc.sql(
@@ -355,6 +363,39 @@ class GameEraIntegrationTest {
         .param("era", era)
         .update();
     return id;
+  }
+
+  private void armoryValues(UUID id, Instant at) {
+    jdbc.sql(
+            """
+        UPDATE characters SET gem_mean_level = 6.00, bracelet_efficiency_pct = 14.42,
+          bracelet_rule_version = 'b', ark_grid_gem_pct = 4.27, ark_grid_rule_version = 'g',
+          bracelet_real_pct = 12.00, bracelet_real_rule_version = 'br', ark_grid_real_pct = 3.00,
+          ark_grid_real_rule_version = 'gr', shape_verdict = '', efficiency_observed_at = :at,
+          position = 'DEALER', position_observed_at = :at
+        WHERE character_id = :id
+        """)
+        .param("at", at.atOffset(ZoneOffset.UTC))
+        .param("id", id)
+        .update();
+  }
+
+  private List<Object> armoryColumns(UUID id) {
+    return jdbc.sql(
+            """
+        SELECT gem_mean_level, bracelet_efficiency_pct, bracelet_rule_version, ark_grid_gem_pct,
+          ark_grid_rule_version, bracelet_real_pct, bracelet_real_rule_version, ark_grid_real_pct,
+          ark_grid_real_rule_version, shape_verdict, efficiency_observed_at, position, position_observed_at
+        FROM characters WHERE character_id = :id
+        """)
+        .param("id", id)
+        .query(
+            (r, i) -> {
+              var values = new ArrayList<Object>();
+              for (int c = 1; c <= 13; c++) values.add(r.getObject(c));
+              return (List<Object>) values;
+            })
+        .single();
   }
 
   private void best(UUID id, String combatPower) {

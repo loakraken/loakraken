@@ -34,6 +34,7 @@ class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
     var now = era.current();
     // UPSERT가 캐릭터 행을 잠가 같은 캐릭터의 최신 관측 비교와 추가를 직렬화한다.
     // 최고 전투력은 같은 시기 안에서만 GREATEST다. 시기가 바뀐 뒤 첫 관측은 그 값으로 바꾼다(개편 전 값과 섞지 않음, 계산 검증 12-04).
+    // 프로필만으로는 장비 관측 값(젬·효율·포지션)이 새로 오지 않으므로, 시기가 바뀐 첫 기록에서 비운다(GameEraSql, 다음 장비 관측이 채움).
     var characterId =
         jdbc.sql(
                 """
@@ -44,6 +45,9 @@ class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
         combat_power = EXCLUDED.combat_power,
         best_combat_power = CASE WHEN characters.last_observed_era = EXCLUDED.last_observed_era
           THEN GREATEST(characters.best_combat_power, EXCLUDED.combat_power) ELSE EXCLUDED.combat_power END,
+      """
+                    + GameEraSql.RESET_ON_ERA_CHANGE
+                    + """
         last_observed_era = EXCLUDED.last_observed_era,
         expedition_level = COALESCE(EXCLUDED.expedition_level, characters.expedition_level),
         guild_name = EXCLUDED.guild_name, guild_member_grade = EXCLUDED.guild_member_grade,

@@ -1360,6 +1360,11 @@ public class StatsQueryService {
               stats.efficiencyRanking(conditions, conditions.since(now), columns, offset, size);
           var meta = meta(conditions, result.total(), now);
           boolean ready = meta.sampleStatus() == SampleStatus.READY;
+          // 카드 끄기로 통째로 비운 랭킹은 보통의 빈 랭킹(표본 모으는 중)과 가를 수 있게 이유를 준다(PM 총괄 12-04). 꺼져 있거나 막기만 켜진 때는 없다.
+          String unavailable =
+              columns.shapeFilter() == StatsPort.ShapeFilter.ALL
+                  ? com.loakraken.character.application.CombatPowerGuard.code()
+                  : null;
           return new EfficiencyRankingResult(
               meta,
               kind,
@@ -1384,7 +1389,8 @@ public class StatsQueryService {
                             top == null ? null : Tier.of(top),
                             row.imageUrl());
                       })
-                  .toList());
+                  .toList(),
+              unavailable);
         });
   }
 
@@ -1995,13 +2001,17 @@ public class StatsQueryService {
       Tier tier,
       String imageUrl) {}
 
+  /**
+   * @param unavailableReasonCode 2부 대비 끄기로 비운 랭킹이면 GAME_UPDATE_UNSUPPORTED, 아니면 null
+   */
   public record EfficiencyRankingResult(
       Meta meta,
       StatsPort.EfficiencyKind kind,
       String ruleVersion,
       int page,
       int size,
-      List<EfficiencyRankedCharacter> rows)
+      List<EfficiencyRankedCharacter> rows,
+      String unavailableReasonCode)
       implements ListsCharacters {
     @Override
     public List<StatsPort.Named> listedCharacters() {

@@ -625,7 +625,16 @@ public final class StatsResponses {
       int page,
       int size,
       @Schema(description = "효율 높은 순. 전체 순위 대상 수는 meta.population")
-          List<StatsEfficiencyRankedCharacterResponse> rows) {
+          List<StatsEfficiencyRankedCharacterResponse> rows,
+      @Schema(
+              description =
+                  "2부 대비 끄기 스위치로 이 랭킹을 계산하지 않을 때만: GAME_UPDATE_UNSUPPORTED(전투력 화면의 reasonCode와 같은 코드). 이때 rows는 비고 meta.population은 0입니다. 보통의 빈 랭킹(표본 모으는 중)과 가르는 데 씁니다. 스위치가 꺼져 있으면 빠집니다(응답이 예전과 같음)",
+              example = "GAME_UPDATE_UNSUPPORTED")
+          @NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String unavailableReasonCode) {
     static final String POPULATION = "캐릭터 검색으로 장비를 관측해 효율을 계산한 캐릭터만 순위에 들어갑니다.";
 
     static StatsEfficiencyRankingResponse from(StatsQueryService.EfficiencyRankingResult result) {
@@ -652,7 +661,8 @@ public final class StatsResponses {
                           row.topPercent(),
                           row.tier() == null ? null : row.tier().name(),
                           row.imageUrl()))
-              .toList());
+              .toList(),
+          result.unavailableReasonCode());
     }
   }
 

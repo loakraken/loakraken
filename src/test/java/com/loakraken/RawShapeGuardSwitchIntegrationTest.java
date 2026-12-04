@@ -233,6 +233,29 @@ class RawShapeGuardSwitchIntegrationTest {
     assertThat(blocked.path("delta").isNull()).isTrue();
   }
 
+  /**
+   * 카드 끄기(combat-power.kill.card)는 효율 랭킹(팔찌·젬)을 통째로 비운다. 이때 보통의 빈 랭킹(표본 모으는 중)과 가를 수 있게
+   * unavailableReasonCode = GAME_UPDATE_UNSUPPORTED를 준다(PM 총괄 12-04 P1). 스위치가 꺼져 있거나 막기만 켜져 있으면(행을
+   * 하나씩 거름) 이 필드는 없다(지금 응답과 같은 모양).
+   */
+  @Test
+  void 카드_끄기로_비운_효율_랭킹은_이유를_내고_꺼져_있으면_필드가_없다() throws Exception {
+    for (var path : List.of("/api/v1/rankings/bracelets", "/api/v1/rankings/ark-grid-gems")) {
+      environment.getPropertySources().remove(SWITCHES);
+      var open = ok(get(path));
+      assertThat(open.has("unavailableReasonCode")).as(path).isFalse();
+
+      switches(Map.of("combat-power.raw-shape-guard.enforce", "true"));
+      assertThat(ok(get(path)).has("unavailableReasonCode")).as(path).isFalse();
+
+      switches(Map.of("combat-power.kill.card", "true"));
+      var killed = ok(get(path));
+      assertThat(killed.path("unavailableReasonCode").asText()).as(path).isEqualTo(CODE);
+      assertThat(killed.path("rows")).as(path).isEmpty();
+      assertThat(killed.at("/meta/population").asLong()).as(path).isZero();
+    }
+  }
+
   /** 전투력·스펙업 화면 응답(data) 모음. */
   private Map<String, JsonNode> surfaces(java.math.BigInteger target) throws Exception {
     var result = new java.util.LinkedHashMap<String, JsonNode>();

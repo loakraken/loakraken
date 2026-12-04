@@ -123,6 +123,14 @@ services:
       RANK_HISTORY: "${RANK_HISTORY:-}"
       # 스펙업 목록 아바타 등급 줄(web #2314) — api 짝 SPEC_UP_AVATAR_GRADE_ENABLED(+ COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED).
       SPEC_UP_AVATAR_GRADE: "${SPEC_UP_AVATAR_GRADE:-}"
+      # 스펙업 목록 짝 셋(web #2330). 셋 다 정확히 on일 때만 켜짐(비우면 꺼짐 = 지금 화면). 짝마다 따로 켤 수 있다.
+      # 켜는 순서: api 쪽이 켜진 뒤 → 계산 검증 → web 스위치(PM 총괄 말로). 아바타 둘은 SPEC_UP_AVATAR_GRADE도 on이어야 보인다.
+      # SPEC_UP_AVATAR_COST(api #1315): api MARKET_WARMUP_AVATAR_PRICES_ENABLED(+ 아바타 줄 스위치 둘)가 켜져 시세가 찬 뒤.
+      SPEC_UP_AVATAR_COST: "${SPEC_UP_AVATAR_COST:-}"
+      # SPEC_UP_AVATAR_SCORE(api #1319): api 스위치 따로 없음, 아바타 줄 스위치 둘(SPEC_UP_AVATAR_GRADE_ENABLED · COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED)이 켜진 뒤.
+      SPEC_UP_AVATAR_SCORE: "${SPEC_UP_AVATAR_SCORE:-}"
+      # SPEC_UP_SUPPORT_CORE_COST(api #1321): api 스위치 따로 없음, #1321이 든 api가 운영에 나간 뒤.
+      SPEC_UP_SUPPORT_CORE_COST: "${SPEC_UP_SUPPORT_CORE_COST:-}"
       # 2부 날 '기록이 다시 채워지는 중' 한 줄(/rankings · /stats, web #2319). 정확히 on일 때만 보임(비우면 꺼짐).
       # api GAME_ERA=2와 같은 단계에서 on, 약 1주 뒤 off.
       ERA_FILLING_NOTICE: "${ERA_FILLING_NOTICE:-}"

@@ -13,8 +13,23 @@ public class CharacterMetrics {
     this.registry = registry;
   }
 
-  public void cache(CacheOutcome outcome) {
-    registry.counter("loakraken.cache.operations", "outcome", tag(outcome)).increment();
+  /**
+   * 캐릭터 캐시 동작 수(loakraken.cache.operations{outcome, kind}). kind는 캐시 키
+   * 종류(summary·armory·siblings·missing, 모르면 other)라 값이 다섯뿐이다(#1185 view 태그처럼). /character 화면의
+   * summary 적중률을 따로 보려고 붙였다(PM 총괄 12-01).
+   */
+  public void cache(String kind, CacheOutcome outcome) {
+    registry
+        .counter("loakraken.cache.operations", "outcome", tag(outcome), "kind", cacheKind(kind))
+        .increment();
+  }
+
+  /** 캐시 키 종류 태그의 닫힌 집합. 그 밖의 값은 other. */
+  static final java.util.Set<String> CACHE_KINDS =
+      java.util.Set.of("summary", "armory", "siblings", "missing");
+
+  static String cacheKind(String kind) {
+    return kind != null && CACHE_KINDS.contains(kind) ? kind : "other";
   }
 
   public void search(boolean success) {

@@ -436,6 +436,12 @@ public class ClassBuildsController {
                               hidden(core.names().hidden()),
                               nameCells(core.names().cells())))
                   .toList(),
+              new ClassBuildCoreComboSection(
+                  details.coreCombos().known(),
+                  hidden(details.coreCombos().hidden()),
+                  cells(
+                      details.coreCombos(),
+                      cell -> new ClassBuildCoreComboCell(cell.key(), cell.count(), cell.share()))),
               names(details.skills()),
               details.skillDetails().stream()
                   .map(
@@ -570,9 +576,25 @@ public class ClassBuildsController {
           String status,
       @Schema(description = "질서·혼돈 × 해·달·별 6칸(이 순서). COLLECTING이면 빈 목록")
           List<ClassBuildCoreSection> arkGridCores,
+      @Schema(
+              description =
+                  "코어 조합: 6칸 코어 이름(arkGridCores와 같은 칸 순서)이 모두 같은 캐릭터 수. 등급은 보지 않는다. 5명 미만 조합은 cells에 없고 hidden에 합쳐진다. 기타(상위 칸 밖) = known − cells count 합. COLLECTING이면 빈 칸")
+          ClassBuildCoreComboSection arkGridCoreCombos,
       @Schema(description = "스킬별 채용(레벨 2 이상) 캐릭터 수(여러 스킬에 셈)") ClassBuildNameSection skills,
       @Schema(description = "skills.cells에 든 스킬마다 트라이포드·룬 분포(skills.cells 순서)")
           List<ClassBuildSkillDetail> skillDetails) {}
+
+  @Schema(description = "known: 코어를 읽은 v2 표본 수(조합의 분모)")
+  public record ClassBuildCoreComboSection(
+      long known, ClassBuildHidden hidden, List<ClassBuildCoreComboCell> cells) {}
+
+  public record ClassBuildCoreComboCell(
+      @Schema(
+              description = "6칸 코어 이름(질서 해·달·별, 혼돈 해·달·별 순). 빈 칸은 null",
+              example = "[\"질서의 해 코어 : 예시\", null, null, null, null, null]")
+          List<String> cores,
+      long count,
+      @Schema(description = "known 대비 %, 소수 둘째 자리") BigDecimal share) {}
 
   @Schema(description = "코어 한 칸. cells.name은 코어 이름, known은 그 칸 코어 이름을 읽은 캐릭터 수")
   public record ClassBuildCoreSection(
@@ -607,7 +629,31 @@ public class ClassBuildsController {
         ResponseContracts.apply(
             ClassBuildCellsResponse.class, document.getComponents().getSchemas());
         ResponseContracts.apply(ClassBuildTopResponse.class, document.getComponents().getSchemas());
+        nullableCoreItems(document.getComponents().getSchemas());
       };
+    }
+
+    /**
+     * 코어 조합 칸의 cores는 빈 칸이 null이다. 목록 항목을 문자열 또는 null로 적는다(웹이 계약으로 응답을 검사함, 코드 리뷰 #1283 P2). 필드 단위
+     * NullableResponse로는 항목을 바꿀 수 없어 여기서 고친다.
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"}) // Swagger 모델 API가 raw Schema 맵을 반환한다.
+    static void nullableCoreItems(
+        java.util.Map<String, io.swagger.v3.oas.models.media.Schema> schemas) {
+      var cell = schemas.get("ClassBuildCoreComboCell");
+      if (cell == null)
+        throw new IllegalStateException("응답 스키마를 찾을 수 없습니다: ClassBuildCoreComboCell");
+      var cores = (io.swagger.v3.oas.models.media.Schema<?>) cell.getProperties().get("cores");
+      if (cores == null || cores.getItems() == null)
+        throw new IllegalStateException("응답 필드 스키마를 찾을 수 없습니다: cores");
+      var nameType = new io.swagger.v3.oas.models.media.Schema<>();
+      nameType.setTypes(java.util.Set.of("string"));
+      var nullType = new io.swagger.v3.oas.models.media.Schema<>();
+      nullType.setTypes(java.util.Set.of("null"));
+      var item = new io.swagger.v3.oas.models.media.ComposedSchema();
+      item.addAnyOfItem(nameType);
+      item.addAnyOfItem(nullType);
+      cores.setItems(item);
     }
   }
 }

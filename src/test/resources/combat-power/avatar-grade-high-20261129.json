@@ -1,14 +1,14 @@
 {
   "ArmoryProfile": {
     "CharacterImage": null,
-    "ExpeditionLevel": 353,
-    "TownLevel": 70,
+    "ExpeditionLevel": 100,
+    "TownLevel": 1,
     "TownName": "영지",
     "Title": null,
-    "GuildMemberGrade": "일반 길드원",
+    "GuildMemberGrade": "길드원",
     "GuildName": "길드",
     "UsingSkillPoint": 480,
-    "TotalSkillPoint": 483,
+    "TotalSkillPoint": 480,
     "Stats": [
       {
         "Type": "치명",
@@ -97,33 +97,31 @@
     "Tendencies": [
       {
         "Type": "지성",
-        "Point": 651,
+        "Point": 500,
         "MaxPoint": 1000
       },
       {
         "Type": "담력",
-        "Point": 666,
+        "Point": 500,
         "MaxPoint": 1000
       },
       {
         "Type": "매력",
-        "Point": 576,
+        "Point": 500,
         "MaxPoint": 1000
       },
       {
         "Type": "친절",
-        "Point": 587,
+        "Point": 500,
         "MaxPoint": 1000
       }
     ],
     "CombatPower": "7,433.54",
     "Decorations": {
       "Symbol": null,
-      "Emblems": [
-        "https://cdn-lostark.game.onstove.com/efui_iconatlas/playerinfodecobrooch/playerinfodecobrooch_97.png"
-      ]
+      "Emblems": []
     },
-    "HonorPoint": 59,
+    "HonorPoint": 0,
     "ServerName": "서버",
     "CharacterName": "아바타고전투력",
     "CharacterLevel": 70,

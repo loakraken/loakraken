@@ -29,7 +29,7 @@ class CombatPowerEquipmentModelTest {
     JsonNode root;
     try (var input =
         new ClassPathResource(
-                "verification/combat-power/ref-a-equip-engraving-deltas-2026-10-10.json")
+                "verification/combat-power/baseline-a-equip-engraving-deltas-2026-10-10.json")
             .getInputStream()) {
       root = new JsonMapper().readTree(input);
     }
@@ -78,7 +78,7 @@ class CombatPowerEquipmentModelTest {
 
   @Test
   void 공식_각인_설명값이_계수표와_같은지_본다() {
-    // 기준 캐릭터 공식 설명(2026-10-10): 원한 L0 S2 21.75%, 아드레날린 L3 S3 1.73%·18.50%, 돌격대장 L0 40.00%.
+    // 표본 A 공식 설명(2026-10-10): 원한 L0 S2 21.75%, 아드레날린 L3 S3 1.73%·18.50%, 돌격대장 L0 40.00%.
     assertThat(matches(0, 2, "원한", "보스 및 레이드 몬스터에게 주는 피해가 21.75% 증가하지만, 받는 피해가 20.00% 증가한다."))
         .isTrue();
     assertThat(
@@ -187,7 +187,7 @@ class CombatPowerEquipmentModelTest {
     }
     // #344 표본의 기여 0(두 출처) 가운데 실드 관통은 공략 표와 달라 빠지고, 나머지 8종은 배수 1이다.
     try (var in =
-        new ClassPathResource("verification/combat-power/ref-a-engraving-cp-2026-10-11.json")
+        new ClassPathResource("verification/combat-power/baseline-a-engraving-cp-2026-10-11.json")
             .getInputStream()) {
       var sample = new JsonMapper().readTree(in);
       for (var name : sample.path("zeroContribution").path("twoSources")) {
@@ -195,7 +195,7 @@ class CombatPowerEquipmentModelTest {
         if ("실드 관통".equals(name.asText())) assertThat(factor).isNull();
         else assertThat(factor).as(name.asText()).isEqualByComparingTo("1");
       }
-      for (var name : sample.path("zeroContribution").path("refAOnly"))
+      for (var name : sample.path("zeroContribution").path("baselineAOnly"))
         assertThat(CombatPowerEquipmentModel.supportsEngraving(COEFFICIENTS, name.asText()))
             .isFalse();
     }

@@ -90,7 +90,9 @@ class SpecUpIntegrationTest {
     // 추천 순서 KRAKEN 스위치(spec-up.support-order.enabled)가 꺼져 있으면 false.
     assertThat(data.path("supportOrderAvailable").asBoolean(true)).isFalse();
     // 보석은 단계별 후보(8→9, 8→10)가 각각 나오고, 빈 칸 10개는 가장 앞 빈 칸(1번) 하나로 6~10레벨, 무기 품질(90 → 100)도 계산한다.
-    assertThat(data.path("total").asInt()).isEqualTo(8);
+    // 아크 그리드 코어(유물 질서의 해 17P)는 다음 구간 18·19·20P 줄이 전투력을 내고 비용은 미확정(PM 총괄 12-01).
+    // total은 정렬 키(효율)가 있는 순위 후보만(F1, PM 총괄 12-02): 보석 7줄. 품질·코어 셋(비용 모름)은 순위 뒤 꼬리에 늘 붙는다(종류 순).
+    assertThat(data.path("total").asInt()).isEqualTo(7);
     var candidates = data.path("candidates");
     // 효율 순: 빈 칸 6·7·8·9·10레벨(24.68·24.56·4.93·2.23·0.83) → 보석 8→9(0.39) → 8→10(0.18) → 품질(비용 모름).
     assertThat(
@@ -165,9 +167,19 @@ class SpecUpIntegrationTest {
     assertThat(quality.at("/cost/status").asText()).isEqualTo("UNKNOWN");
     assertThat(quality.at("/cost/code").asText()).isEqualTo("QUALITY_COST_UNCONFIRMED");
     assertThat(quality.path("combatPowerPer10kGold").isNull()).isTrue();
+    // 코어 줄은 비용 모름이라 품질 뒤에 Δ 큰 순(20 → 19 → 18P)이고 효율이 없다.
+    assertThat(
+            java.util.stream.IntStream.range(8, 11)
+                .mapToObj(i -> candidates.get(i).path("id").asText())
+                .toList())
+        .containsExactly("ARK_GRID_CORE:0:20", "ARK_GRID_CORE:0:19", "ARK_GRID_CORE:0:18");
+    for (int i = 8; i < 11; i++) {
+      assertThat(candidates.get(i).at("/cost/code").asText()).isEqualTo("CORE_COST_UNCONFIRMED");
+      assertThat(candidates.get(i).path("combatPowerPer10kGold").isNull()).isTrue();
+    }
     // 나머지는 UNSUPPORTED이고, 같은 코드는 같은 문장이다.
     var codes = new ArrayList<String>();
-    for (int i = 8; i < candidates.size(); i++) {
+    for (int i = 11; i < candidates.size(); i++) {
       var candidate = candidates.get(i);
       assertThat(candidate.path("status").asText()).isEqualTo("UNSUPPORTED");
       assertThat(candidate.path("deltaCombatPower").isNull()).isTrue();
@@ -180,7 +192,6 @@ class SpecUpIntegrationTest {
             "EQUIPMENT_REFINE:0:21=MODEL_UNCONFIRMED",
             "BRACELET_EFFECT=MODEL_UNCONFIRMED",
             "POLISH=MODEL_UNCONFIRMED",
-            "ARK_GRID_CORE=MODEL_UNCONFIRMED",
             "ARK_PASSIVE_POINT=MODEL_UNCONFIRMED",
             "KARMA_LEVEL=MODEL_UNCONFIRMED",
             "ABILITY_STONE=MODEL_UNCONFIRMED");
@@ -576,8 +587,9 @@ class SpecUpIntegrationTest {
             .path("data");
     assertThat(data.path("sort").asText()).isEqualTo("DELTA");
     assertThat(data.path("limit").asInt()).isEqualTo(1);
-    assertThat(data.path("total").asInt()).isEqualTo(8);
-    assertThat(data.path("candidates").size()).isEqualTo(all - 7);
+    // OK 11개(코어 줄 셋 포함) 가운데 limit 1개만 남고 UNSUPPORTED는 모두 남는다.
+    assertThat(data.path("total").asInt()).isEqualTo(11);
+    assertThat(data.path("candidates").size()).isEqualTo(all - 10);
     // Δ 순이라 빈 칸 10레벨(248.50)이 먼저 남는다.
     assertThat(data.at("/candidates/0/id").asText()).isEqualTo("GEM_LEVEL:1:10");
   }
@@ -861,7 +873,9 @@ class SpecUpIntegrationTest {
     var first = steps.get(0);
     assertThat(first.path("order").asInt()).isEqualTo(1);
     assertThat(first.path("candidateId").asText()).isEqualTo("GEM_LEVEL:10:6");
-    assertThat(first.path("target").asText()).isEqualTo("보석 10번 · 빈 칸");
+    // 화면 이름은 사람이 세는 1부터(칸 10 → '보석 11번', 프론트2 12-01). id·change.slot은 0부터 그대로.
+    assertThat(first.path("target").asText()).isEqualTo("보석 11번 · 빈 칸");
+    assertThat(first.at("/change/slot").asInt()).isEqualTo(10);
     assertThat(first.path("from").asText()).isEqualTo("빈 칸");
     assertThat(first.path("to").asText()).isEqualTo("6레벨 겁화");
     assertThat(first.path("deltaCombatPower").decimalValue()).isEqualByComparingTo("148.05");

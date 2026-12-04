@@ -34,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 어빌리티 스톤 줄 Δ전투력(spec-up.stone-cp.enabled 켬): 추천 순서(목표 경로)와 같은 변경(STONE_ENGRAVING 둘, 목표 레벨)이라 같은
- * 캐릭터에 그 두 변경을 시뮬레이터에 넣은 Δ와 같아야 한다. 기준 캐릭터 원문(l01). 공식 호출 0.
+ * 캐릭터에 그 두 변경을 시뮬레이터에 넣은 Δ와 같아야 한다. 표본 A 원문(l01). 공식 호출 0.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(

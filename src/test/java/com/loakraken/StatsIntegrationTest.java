@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1175,6 +1177,234 @@ class StatsIntegrationTest {
     var other = data("/api/v1/stats/summary?activeDays=7&server=" + encode(SERVER));
     assertThat(other.at("/meta/population").asLong()).isZero();
     assertThat(other.at("/meta/sampleStatus").asText()).isEqualTo("COLLECTING");
+  }
+
+  /**
+   * 랭킹 직업군 필터(PM 총괄 12-01): className을 여러 번 주면 그 직업들 안에서 순위. 직업 하나는 지금과 같은 응답(conditions에
+   * classNames 없음), 순서만 다른 요청은 같은 캐시, 모르는 직업·직업 각인과 함께면 400.
+   */
+  @Test
+  void 랭킹은_직업을_여러_개_받아_그_직업들_안에서_순위를_매긴다() throws Exception {
+    int cp = 3000;
+    for (var cls : List.of("바드", "도화가", "블레이드"))
+      for (int i = 0; i < 2; i++)
+        insert(
+            "직업군" + cls + i,
+            cls,
+            new BigDecimal(1700 + i),
+            new BigDecimal(cp += 10),
+            null,
+            null,
+            null,
+            now.minus(1, ChronoUnit.DAYS));
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    var single = get(base + "&className=" + encode("바드"));
+    assertThat(single.statusCode()).isEqualTo(200);
+    assertThat(single.body()).doesNotContain("classNames");
+    var singleData = mapper.readTree(single.body()).path("data");
+    assertThat(singleData.at("/meta/conditions/className").asText()).isEqualTo("바드");
+    // 응답 조건 칸은 지금과 같은 아홉 개뿐이다.
+    var fields = new ArrayList<String>();
+    for (var entry : singleData.at("/meta/conditions").properties()) fields.add(entry.getKey());
+    assertThat(fields)
+        .containsExactly(
+            "server",
+            "role",
+            "className",
+            "activeDays",
+            "itemLevelMin",
+            "itemLevelMax",
+            "combatPowerMin",
+            "combatPowerMax",
+            "representativeOnly");
+    assertThat(singleData.path("rows")).hasSize(2);
+
+    var many = data(base + "&className=" + encode("바드") + "&className=" + encode("도화가"));
+    assertThat(many.at("/meta/conditions/className").isNull()).isTrue();
+    assertThat(many.at("/meta/conditions/classNames").toString()).isEqualTo("[\"도화가\",\"바드\"]");
+    assertThat(many.at("/meta/population").asLong()).isEqualTo(4);
+    var classes = new ArrayList<String>();
+    var ranks = new ArrayList<Integer>();
+    for (var row : many.path("rows")) {
+      classes.add(row.path("className").asText());
+      ranks.add(row.path("rank").asInt());
+    }
+    assertThat(classes).containsExactly("도화가", "도화가", "바드", "바드");
+    assertThat(ranks).containsExactly(1, 2, 3, 4);
+    // 순서만 다른 요청은 같은 조건(같은 캐시 — 집계 시각까지 같다).
+    var reversed = data(base + "&className=" + encode("도화가") + "&className=" + encode("바드"));
+    assertThat(reversed).isEqualTo(many);
+
+    // 둘 이상일 때 모르는 직업, 직업 각인과 함께, 너무 많은 값은 400.
+    var unknown = get(base + "&className=" + encode("바드") + "&className=" + encode(MAIN_CLASS));
+    assertThat(unknown.statusCode()).isEqualTo(400);
+    var engraving =
+        get(
+            base
+                + "&className="
+                + encode("바드")
+                + "&className="
+                + encode("도화가")
+                + "&classEngraving="
+                + encode("절실한 구원"));
+    assertThat(engraving.statusCode()).isEqualTo(400);
+    var tooMany = new StringBuilder(base);
+    for (int i = 0; i < 65; i++) tooMany.append("&className=").append(encode("바드"));
+    assertThat(get(tooMany.toString()).statusCode()).isEqualTo(400);
+    // 직업 하나는 지금처럼 모르는 직업이어도 빈 순위(200)다.
+    assertThat(get(base + "&className=" + encode(MAIN_CLASS)).statusCode()).isEqualTo(200);
+  }
+
+  /**
+   * 랭킹 길드 필터(PM 총괄 12-01): guild는 server와 함께만(아니면 400), 대소문자 없이 맞추고, 행에 guildName이 붙는다. guild를 주지
+   * 않은 요청은 지금과 같은 응답(조건·행 칸 그대로).
+   */
+  @Test
+  void 랭킹은_서버와_함께_길드를_받아_그_길드_캐릭터만_순위를_매긴다() throws Exception {
+    for (int i = 0; i < 3; i++)
+      insert(
+          "길드필터캐" + i,
+          MAIN_CLASS,
+          new BigDecimal(1700 + i),
+          new BigDecimal(3000 + 10 * i),
+          null,
+          null,
+          null,
+          now.minus(1, ChronoUnit.DAYS));
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN ('길드필터캐0', '길드필터캐2')")
+        .update();
+    jdbc.sql("UPDATE characters SET guild_name = 'Other' WHERE character_name = '길드필터캐1'").update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+
+    // 길드 없이: 조건·행 칸이 지금과 같다(guild·guildName이 없다).
+    var plain = get(base);
+    assertThat(plain.statusCode()).isEqualTo(200);
+    assertThat(plain.body()).doesNotContain("guild");
+    var plainData = mapper.readTree(plain.body()).path("data");
+    var rowFields = new ArrayList<String>();
+    for (var entry : plainData.at("/rows/0").properties()) rowFields.add(entry.getKey());
+    assertThat(rowFields)
+        .containsExactly(
+            "rank",
+            "characterName",
+            "serverName",
+            "className",
+            "position",
+            "itemLevel",
+            "combatPower",
+            "topPercent",
+            "tier",
+            "bestCombatPower",
+            "arkPassivePoints",
+            "classEngraving",
+            "estherWeapon",
+            "imageUrl");
+    assertThat(plainData.at("/meta/population").asLong()).isEqualTo(3);
+
+    // 대소문자 없이 그 길드만, 행마다 guildName.
+    var guild = data(base + "&guild=" + encode("kraken"));
+    assertThat(guild.at("/meta/population").asLong()).isEqualTo(2);
+    assertThat(guild.at("/meta/conditions/guild").asText()).isEqualTo("kraken");
+    var names = new ArrayList<String>();
+    for (var row : guild.path("rows")) {
+      names.add(row.path("characterName").asText());
+      assertThat(row.path("guildName").asText()).isEqualTo("Kraken");
+    }
+    assertThat(names).containsExactly("길드필터캐2", "길드필터캐0");
+
+    // 서버 없이 길드만 주면 400.
+    assertThat(get("/api/v1/rankings?guild=" + encode("Kraken")).statusCode()).isEqualTo(400);
+  }
+
+  /**
+   * 랭킹 역할 필터(M19, PM 총괄 12-02): role은 원정대 목록 역할과 같은 관측 역할(characters.position, #1201)로 거른다. 직업 여러
+   * 개·길드와 함께 쓰면 세 조건을 모두 맞는 캐릭터만 순위에 든다. 역할을 모르는(기록 없는) 캐릭터는 role을 주면 빠진다. 모르는 값은 400이고 응답 모양은
+   * 그대로다.
+   */
+  @Test
+  void 랭킹_역할_필터는_직업_여러_개와_길드와_함께_맞는_캐릭터만_순위를_매긴다() throws Exception {
+    var day = now.minus(1, ChronoUnit.DAYS);
+    insert(
+        "역할필터바폿1",
+        "바드",
+        new BigDecimal("1720"),
+        new BigDecimal("3100"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바폿2",
+        "바드",
+        new BigDecimal("1710"),
+        new BigDecimal("3000"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert(
+        "역할필터바딜", "바드", new BigDecimal("1730"), new BigDecimal("3200"), "DEALER", null, null, day);
+    insert(
+        "역할필터도폿",
+        "도화가",
+        new BigDecimal("1715"),
+        new BigDecimal("3050"),
+        "SUPPORT",
+        null,
+        null,
+        day);
+    insert("역할필터모름", "도화가", new BigDecimal("1740"), new BigDecimal("3300"), null, null, null, day);
+    insert(
+        "역할필터딜",
+        MAIN_CLASS,
+        new BigDecimal("1750"),
+        new BigDecimal("3400"),
+        "DEALER",
+        null,
+        null,
+        day);
+    jdbc.sql(
+            "UPDATE characters SET guild_name = 'Kraken' WHERE character_name IN"
+                + " ('역할필터바폿1', '역할필터바딜', '역할필터도폿', '역할필터모름', '역할필터딜')")
+        .update();
+    var base = "/api/v1/rankings?size=10&server=" + encode(SERVER);
+    var classes = "&className=" + encode("바드") + "&className=" + encode("도화가");
+
+    // 역할만: 서포터 셋(기록 없는 캐릭터는 빠진다).
+    var supports = data(base + "&role=SUPPORT");
+    assertThat(names(supports)).containsExactly("역할필터바폿1", "역할필터도폿", "역할필터바폿2");
+    assertThat(supports.at("/meta/conditions/role").asText()).isEqualTo("SUPPORT");
+
+    // 역할 + 직업 둘 + 길드: 길드 Kraken의 바드·도화가 서포터만.
+    var all = data(base + "&role=SUPPORT" + classes + "&guild=" + encode("kraken"));
+    assertThat(names(all)).containsExactly("역할필터바폿1", "역할필터도폿");
+    assertThat(all.at("/meta/population").asLong()).isEqualTo(2);
+    for (var row : all.path("rows")) assertThat(row.path("position").asText()).isEqualTo("SUPPORT");
+
+    // 딜러 + 같은 직업·길드: 바드 딜러 하나(도화가 기록 없음은 빠진다).
+    var dealers = data(base + "&role=DEALER" + classes + "&guild=" + encode("Kraken"));
+    assertThat(names(dealers)).containsExactly("역할필터바딜");
+
+    // 역할 없이 같은 직업·길드: 기록 없는 캐릭터도 든다(지금과 같음).
+    assertThat(names(data(base + classes + "&guild=" + encode("Kraken"))))
+        .containsExactly("역할필터모름", "역할필터바딜", "역할필터바폿1", "역할필터도폿");
+
+    // 모르는 값은 400(다른 필터와 같음).
+    for (var bad : List.of("TANK", "딜러")) {
+      var response = get(base + "&role=" + encode(bad));
+      assertThat(response.statusCode()).as(bad).isEqualTo(400);
+      assertThat(mapper.readTree(response.body()).path("code").asText())
+          .as(bad)
+          .isEqualTo("INVALID_REQUEST");
+    }
+  }
+
+  private static List<String> names(JsonNode data) {
+    var result = new ArrayList<String>();
+    for (var row : data.path("rows")) result.add(row.path("characterName").asText());
+    return result;
   }
 
   @ParameterizedTest

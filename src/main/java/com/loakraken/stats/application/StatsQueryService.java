@@ -144,7 +144,8 @@ public class StatsQueryService {
     requireKnownFix(conditions, braceletMin, fix);
     var effectiveBracelet = braceletMin(conditions, braceletMin);
     return cached(
-        "class-builds-v2:"
+        // v3: details에 코어 조합(arkGridCoreCombos)이 더해졌다. 예전 캐시 값에는 없어 새 키로 센다(ruleVersion은 그대로).
+        "class-builds-v3:"
             + (detailMinSample == StatsRules.MIN_SAMPLE ? "" : "dmin=" + detailMinSample + ":")
             + key(conditions)
             + ":"
@@ -1091,7 +1092,8 @@ public class StatsQueryService {
                             row.bestCombatPower(),
                             row.arkPassive(),
                             row.estherWeapon(),
-                            row.imageUrl());
+                            row.imageUrl(),
+                            conditions.guild() == null ? null : row.guildName());
                       })
                   .toList(),
               classEngraving,
@@ -1622,7 +1624,9 @@ public class StatsQueryService {
       BigDecimal bestCombatPower,
       StatsPort.ArkPassiveSummary arkPassive,
       StatsPort.EstherWeapon estherWeapon,
-      String imageUrl) {}
+      String imageUrl,
+      /** 길드 필터를 줬을 때만 그 캐릭터의 길드 이름. 그 밖에는 null(응답에서 빠짐). */
+      String guildName) {}
 
   /** 수집품 랭킹 결과(#295). unit은 ROSTER·CHARACTER(응답에서는 문자열). */
   public record CollectibleRankingResult(

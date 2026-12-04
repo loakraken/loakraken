@@ -597,6 +597,12 @@ class OpenApiIntegrationTest {
                     "/paths/~1api~1v1~1markets~1auctions~1accessories~1search/post/responses/503/description")
                 .asText())
         .contains("MARKET_SEARCH_BUSY");
+    // 즐겨찾기 묶음 시세 설명의 새 스캔 수는 코드 상한과 같아야 한다.
+    assertThat(document.at("/paths/~1api~1v1~1markets~1items~1prices/post/description").asText())
+        .contains(
+            "요청당 "
+                + com.loakraken.market.application.MarketBoardService.MAX_COLD_GROUPS
+                + "개까지만 새로 스캔");
     var search = document.at("/paths/~1api~1v1~1characters~1search/get/parameters");
     assertThat(search.toString()).contains("includeSiblings");
     assertThat(document.at("/paths/~1api~1v1~1characters~1history/get/responses").has("503"))
@@ -1198,7 +1204,23 @@ class OpenApiIntegrationTest {
     assertThat(schemas.at("/ClassBuildsResponse/required").toString()).contains("details");
     assertThat(schemas.at("/ClassBuildDetails/required").toString())
         .contains(
-            "detailedSamples", "coverage", "status", "arkGridCores", "skills", "skillDetails");
+            "detailedSamples",
+            "coverage",
+            "status",
+            "arkGridCores",
+            "arkGridCoreCombos",
+            "skills",
+            "skillDetails");
+    // 코어 조합(PM 총괄 12-02): 칸의 cores는 6칸 이름 목록(빈 칸 null).
+    assertThat(schemas.at("/ClassBuildCoreComboSection/required").toString())
+        .contains("known", "hidden", "cells");
+    assertThat(schemas.at("/ClassBuildCoreComboCell/required").toString())
+        .contains("cores", "count", "share");
+    // 빈 칸은 null이라 항목은 문자열 또는 null이다(코드 리뷰 #1283 P2: 웹이 계약으로 응답을 검사함).
+    var coreItems = schemas.at("/ClassBuildCoreComboCell/properties/cores/items/anyOf");
+    assertThat(coreItems.size()).isEqualTo(2);
+    assertThat(coreItems.at("/0/type").asText()).isEqualTo("string");
+    assertThat(coreItems.at("/1/type").asText()).isEqualTo("null");
     assertThat(schemas.at("/ClassBuildDetails/properties/coverage/anyOf/1/type").asText())
         .isEqualTo("null");
     assertThat(schemas.at("/ClassBuildCoreSection/required").toString())

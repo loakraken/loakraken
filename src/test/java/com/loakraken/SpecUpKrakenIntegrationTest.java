@@ -41,7 +41,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 스펙업 KRAKEN 정렬: 기준 캐릭터 원문(l01, 레퍼런스 결과 표와 같은 시각)으로 Δ크라켄 점수·10만 골드당 정렬·작열 제외·각인 다단계 줄을 실제 앱 경로로 본다.
+ * 스펙업 KRAKEN 정렬: 표본 A 원문(l01, 레퍼런스 결과 표와 같은 시각)으로 Δ크라켄 점수·10만 골드당 정렬·작열 제외·각인 다단계 줄을 실제 앱 경로로 본다.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(
@@ -442,11 +442,11 @@ class SpecUpKrakenIntegrationTest {
   }
 
   /**
-   * 빈 보석 칸 줄(PM 총괄 11-21 (a)): 전투력은 칸과 상관없는 기본 공격력이라 내지만, 크라켄 점수는 새 보석을 넣을 스킬이 정해지지 않아 매기지 않는다. 그
-   * 이유 코드·문장을 정렬과 상관없이 준다. 보석이 있는 칸 줄에는 없다. 기준 딜러 원문(l01)에서 보석 하나를 빼 빈 칸을 만든다.
+   * 빈 보석 칸 줄(PM 총괄 11-21 (a) → 계산 검증 12-01 W-SO P2): 크라켄 점수는 추천 순서와 같은 채우기(넣을 스킬을 점수로 고름)로 잰 Δ를 정렬과
+   * 상관없이 주고, 점수를 매기지 않은 이유는 없다(목록과 추천 순서가 같은 값). 기준 딜러 원문(l01)에서 보석 하나를 빼 빈 칸을 만든다.
    */
   @Test
-  void 빈_보석_칸_줄은_점수를_매기지_않은_이유를_준다() throws Exception {
+  void 빈_보석_칸_줄도_추천_순서와_같은_채우기로_점수를_준다() throws Exception {
     when(auctions.cachedGems()).thenReturn(gemCells());
     var raw =
         (tools.jackson.databind.node.ObjectNode)
@@ -466,12 +466,11 @@ class SpecUpKrakenIntegrationTest {
         if (!"GEM_LEVEL".equals(candidate.path("kind").asText())) continue;
         if (candidate.path("emptySlot").asBoolean(false)) {
           empty++;
-          assertThat(candidate.path("deltaKrakenScore").isNull()).as(sort).isTrue();
-          assertThat(candidate.path("krakenScoreReasonCode").asText())
-              .as(sort)
-              .isEqualTo("KRAKEN_SCORE_EMPTY_GEM_SLOT");
-          assertThat(candidate.path("krakenScoreReason").asText())
-              .isEqualTo("빈 보석 칸은 넣을 스킬이 정해지지 않아 크라켄 점수를 매기지 않아요.");
+          assertThat(candidate.path("deltaKrakenScore").decimalValue())
+              .as(sort + " " + candidate.path("id").asText())
+              .isPositive();
+          assertThat(candidate.path("krakenScoreReasonCode").isNull()).as(sort).isTrue();
+          assertThat(candidate.path("krakenScoreReason").isNull()).as(sort).isTrue();
         } else {
           assertThat(candidate.path("krakenScoreReasonCode").isNull())
               .as(candidate.path("id").asText())

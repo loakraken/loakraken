@@ -121,12 +121,12 @@ class CritOwnStateTableTest {
             "해방 스킬 코어 3개 소모 가정",
             "해방 스킬 코어 3개 소모 가정(치명타 피해)",
             "고대의 힘(일반·고대의 정령 스킬)",
-            "깨어난 잠재력(둔갑 스킬)")) map.put(label, "CATEGORY");
+            "깨어난 잠재력(둔갑 스킬)",
+            "선봉장의 함성(진격 태세 랜스 스킬)")) map.put(label, "CATEGORY");
     // 바깥 가정(스킬별 값에 넣지 않음)
     for (var label :
         List.of(
             "포격 출력 강화(포격 스킬)",
-            "선봉장의 함성(진격 태세 랜스 스킬)",
             CritSpeedCalculation.WEAK_POINT_DUPLICATE,
             "백어택",
             "치명 펫",

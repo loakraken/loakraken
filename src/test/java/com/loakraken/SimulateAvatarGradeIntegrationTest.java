@@ -183,8 +183,8 @@ class SimulateAvatarGradeIntegrationTest {
   }
 
   /**
-   * 실제 원문(중립 이름)에서 적용 중인 전설 상의 툴팁의 '+2.00%'만 지우면, 아바타 등급 편집은 등급 이름(전설)으로 채우지 않고 어느 부위든 계산하지 않는다(계산
-   * 검증 §4f, PM 총괄 20:56). 다른 종류가 쓰는 mS는 지금 규칙(등급 표로 채움)이라 그대로 1.09.
+   * 공식 응답 모양의 원문(중립 이름)에서 적용 중인 전설 상의 툴팁의 '+2.00%'만 지우면, 아바타 등급 편집은 등급 이름(전설)으로 채우지 않고 어느 부위든 계산하지
+   * 않는다(계산 검증 §4f, PM 총괄 20:56). 다른 종류가 쓰는 mS는 지금 규칙(등급 표로 채움)이라 그대로 1.09.
    */
   @Test
   void 적용_중인_아바타의_툴팁_퍼센트가_없으면_등급_이름으로_채우지_않는다() throws Exception {
@@ -206,7 +206,10 @@ class SimulateAvatarGradeIntegrationTest {
     }
   }
 
-  /** 실제 원문(중립 이름)에서 완갑의 '기본 공격력 +N' 숫자만 지우면 F를 0으로 보지 않고 계산하지 않는다(코드 리뷰 #1169 P2, PM 총괄 21:21). */
+  /**
+   * 공식 응답 모양의 원문(중립 이름)에서 완갑의 '기본 공격력 +N' 숫자만 지우면 F를 0으로 보지 않고 계산하지 않는다(코드 리뷰 #1169 P2, PM 총괄
+   * 21:21).
+   */
   @Test
   void 팔_보호구_기본_공격력을_읽지_못하면_F를_0으로_보지_않는다() throws Exception {
     var raw = resource("combat-power/avatar-grade-mid-20261129.json");
@@ -340,8 +343,8 @@ class SimulateAvatarGradeIntegrationTest {
   }
 
   /**
-   * 점수 입력의 정수 칸이 넘치면 그 칸은 읽지 못한 것(0이 아님)이라 점수를 내지 않는다: 칸마다 실제 원문(l01)의 숫자 한 개만 바꿔 실제 검색으로 확인한다(코드
-   * 리뷰 #1181 P1, PM 총괄 11-30). 기준은 팔찌 실 효율 OK, 바꾸면 UNSUPPORTED이고 검색은 200.
+   * 점수 입력의 정수 칸이 넘치면 그 칸은 읽지 못한 것(0이 아님)이라 점수를 내지 않는다: 칸마다 공식 응답 모양의 원문(l01)의 숫자 한 개만 바꿔 실제 검색으로
+   * 확인한다(코드 리뷰 #1181 P1, PM 총괄 11-30). 기준은 팔찌 실 효율 OK, 바꾸면 UNSUPPORTED이고 검색은 200.
    */
   @Test
   void 점수_입력의_정수가_넘치면_칸마다_점수를_내지_않는다() throws Exception {
@@ -593,12 +596,12 @@ class SimulateAvatarGradeIntegrationTest {
   }
 
   /**
-   * 실제 공식 원문 하나(2026-11-29, 이름·길드·서버 중립화, 툴팁·검사 필드는 그대로): 전투력 3,657.80, B 196,413·F 3,690·q 8.45%,
+   * 공식 응답 모양의 원문 하나(이름·길드·서버·프로필 부가 값 중립화, 툴팁·검사 필드는 그대로): 전투력 3,657.80, B 196,413·F 3,690·q 8.45%,
    * 적용 중인 아바타 네 부위 전설 2%, 겉 영웅 1% 넷은 덧입기 표시 줄이 있어 0(세면 전체 바꾸기가 3,593.81로 틀림). 기대값은 계산 검증 명세 §2(게임 안
    * 결과와 같은 식, ±0.01).
    */
   @Test
-  void 실제_원문에서_덧입기는_세지_않고_세_편집이_기대값과_같다() throws Exception {
+  void 공식_모양_원문에서_덧입기는_세지_않고_세_편집이_기대값과_같다() throws Exception {
     var raw =
         mapper.readTree(
             new ClassPathResource("combat-power/avatar-grade-real-20261129.json")
@@ -630,11 +633,11 @@ class SimulateAvatarGradeIntegrationTest {
   }
 
   /**
-   * 실제 공식 원문(2026-11-29, 중립 이름)을 운영 경로로: 아바타만 바꾸면 R = B/(1 + q) − F(명세 §2). 기대값은 계산 검증 넓이 확인(비교 기준과
-   * 0.00, ±0.01). 장비 주스탯 R(√(S·W/6))과 이 두 캐릭터에서는 0.01 안이라, R을 가려내는 시험은 도메인 시험(사용자 표본)에 있다.
+   * 공식 응답 모양의 원문(중립 이름)을 운영 경로로: 아바타만 바꾸면 R = B/(1 + q) − F(명세 §2). 기대값은 계산 검증 넓이 확인(비교 기준과 0.00,
+   * ±0.01). 장비 주스탯 R(√(S·W/6))과 이 두 캐릭터에서는 0.01 안이라, R을 가려내는 시험은 도메인 시험(사용자 표본)에 있다.
    */
   @Test
-  void 실제_원문_두_캐릭터의_전체_영웅_편집이_넓이_확인과_같다() throws Exception {
+  void 공식_모양_원문_두_캐릭터의_전체_영웅_편집이_넓이_확인과_같다() throws Exception {
     for (var row :
         List.of(
             List.of("combat-power/avatar-grade-high-20261129.json", "7299.96"),
@@ -650,7 +653,7 @@ class SimulateAvatarGradeIntegrationTest {
   }
 
   /**
-   * 팔 보호구가 없고(F = 0) 깨달음 포인트 설명이 빈 실제 원문(중립 이름): 재련 모델은 카르마를 읽지 못해 계산하지 않지만, 아바타만 바꾸면 비 =
+   * 팔 보호구가 없고(F = 0) 깨달음 포인트 설명이 빈 공식 응답 모양의 원문(중립 이름): 재련 모델은 카르마를 읽지 못해 계산하지 않지만, 아바타만 바꾸면 비 =
    * √(mS'/mS)라 계산한다(PM 총괄 20:48). 무기·상의 전설 → 영웅: 1,006.28 → 996.83. 같은 모양에 팔 보호구(F ≠ 0)를 끼우면 카르마가
    * 필요해 UNSUPPORTED.
    */
@@ -666,7 +669,7 @@ class SimulateAvatarGradeIntegrationTest {
     assertThat(result.path("after").decimalValue().subtract(new BigDecimal("996.83")).abs())
         .as(result.path("after").toString())
         .isLessThanOrEqualTo(new BigDecimal("0.01"));
-    // 같은 모양 + 팔 보호구(다른 실제 원문의 완갑, 기본 공격력 +N 있음): F ≠ 0이라 카르마를 읽지 못하면 계산하지 않는다.
+    // 같은 모양 + 팔 보호구(다른 공식 응답 모양 원문의 완갑, 기본 공격력 +N 있음): F ≠ 0이라 카르마를 읽지 못하면 계산하지 않는다.
     var guard = (ObjectNode) null;
     for (var item : resource("combat-power/avatar-grade-mid-20261129.json").path("ArmoryEquipment"))
       if ("완갑".equals(item.path("Type").asString())) guard = (ObjectNode) item;
@@ -683,7 +686,7 @@ class SimulateAvatarGradeIntegrationTest {
    * 무기만 바꾼 값과 다르다.
    */
   @Test
-  void 실제_원문에서_아바타와_무기_재련을_함께_바꾸면_순서와_상관없다() throws Exception {
+  void 공식_모양_원문에서_아바타와_무기_재련을_함께_바꾸면_순서와_상관없다() throws Exception {
     var raw = resource("combat-power/avatar-grade-mid-20261129.json");
     var body = search(raw, combatPower(raw));
     var equipment = mapper.readTree(body).at("/data/loadout/equipment");
@@ -751,7 +754,7 @@ class SimulateAvatarGradeIntegrationTest {
     var stats = new java.util.ArrayList<CharacterProfile.Stat>();
     for (var stat : raw.path("ArmoryProfile").path("Stats")) {
       var tooltip = new java.util.ArrayList<String>();
-      // 실제 원문 툴팁의 글꼴 태그는 수집 경로처럼 뗀다('기본 공격력은 <font ...>N</font> 입니다').
+      // 공식 응답 모양의 원문 툴팁의 글꼴 태그는 수집 경로처럼 뗀다('기본 공격력은 <font ...>N</font> 입니다').
       for (var line : stat.path("Tooltip")) tooltip.add(line.asString().replaceAll("<[^>]*>", ""));
       if ("공격력".equals(stat.path("Type").asString()) && tooltip.isEmpty())
         tooltip.add("힘, 민첩, 지능과 무기 공격력을 기반으로 증가한 기본 공격력은 180000 입니다.");

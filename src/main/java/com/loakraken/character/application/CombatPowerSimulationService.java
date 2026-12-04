@@ -416,8 +416,8 @@ public class CombatPowerSimulationService {
   }
 
   /**
-   * 시뮬레이션 기준 캐릭터(캐시)를 한 번 읽는다. 스펙업 가이드(#315)가 후보마다 {@link #simulate(CharacterResult, List)}를 부를 때
-   * 같은 세팅을 쓰게 한다. 없으면 CHARACTER_NOT_CACHED다.
+   * 시뮬레이션 표본 A(캐시)를 한 번 읽는다. 스펙업 가이드(#315)가 후보마다 {@link #simulate(CharacterResult, List)}를 부를 때 같은
+   * 세팅을 쓰게 한다. 없으면 CHARACTER_NOT_CACHED다.
    */
   public CharacterResult snapshot(String characterName) {
     var name = new SearchCharacterCommand(characterName).characterName();
@@ -1728,7 +1728,7 @@ public class CombatPowerSimulationService {
             throw notFound("보석 slot " + change.slot());
           yield new Planned(
               change,
-              "보석 " + change.slot() + "번(빈 칸)",
+              com.loakraken.character.domain.CombatPowerGemModel.slotLabel(change.slot()) + "(빈 칸)",
               "0",
               str(change.level()),
               new GemEffect(Map.of(change.slot(), change.level())),
@@ -1737,7 +1737,10 @@ public class CombatPowerSimulationService {
         }
         yield new Planned(
             change,
-            "보석 " + gem.slot() + "번(" + gem.name() + ")",
+            com.loakraken.character.domain.CombatPowerGemModel.slotLabel(gem.slot())
+                + "("
+                + gem.name()
+                + ")",
             str(gem.level()),
             str(change.level()),
             new GemEffect(Map.of(gem.slot(), change.level())),
@@ -2295,7 +2298,61 @@ public class CombatPowerSimulationService {
       int[] stateOfWill,
       List<double[]> coreRatios,
       List<Map<String, double[][]>> gemsRatios,
-      String reason) {
+      int[] basePoints,
+      String reason,
+      /**
+       * 상태마다 새 젬 옵션을 더하기 전 젬 옵션 이름별 레벨 합(공식 합 − 옛 젬(활성) + 켜지는 젬). 그 상태를 읽지 못했으면 원소가 null이고, 표가 없으면
+       * 목록이 null이다(스펙업 코어 줄 Δ크라켄 점수, PM 총괄 12-01 계획 (a) 2단계).
+       */
+      List<Map<String, Integer>> baseLevels) {
+    /** 상태별 옵션 레벨 없이(Δ크라켄 점수 분포 없음). */
+    public GemSwapEvaluator(
+        int slotIndex,
+        int gemIndex,
+        String type,
+        List<String> options,
+        int minWillEfficiency,
+        int[] stateOfWill,
+        List<double[]> coreRatios,
+        List<Map<String, double[][]>> gemsRatios,
+        int[] basePoints,
+        String reason) {
+      this(
+          slotIndex,
+          gemIndex,
+          type,
+          options,
+          minWillEfficiency,
+          stateOfWill,
+          coreRatios,
+          gemsRatios,
+          basePoints,
+          reason,
+          null);
+    }
+
+    /** 의지력 효율 w에서 새 두 옵션(이름·레벨)을 넣은 뒤 젬 옵션 이름별 레벨 합. 그 상태를 읽지 못했거나 표가 없으면 null. */
+    public Map<String, Integer> levelsAfter(
+        int willEfficiency, String first, int firstLevel, String second, int secondLevel) {
+      if (reason != null || baseLevels == null) return null;
+      var base = baseLevels.get(stateOfWill[willEfficiency]);
+      if (base == null) return null;
+      var out = new java.util.HashMap<>(base);
+      out.merge(first, firstLevel, Integer::sum);
+      out.merge(second, secondLevel, Integer::sum);
+      return out;
+    }
+
+    /**
+     * 바꾼 뒤 코어 포인트(의지력 효율 w에서 켜지는 뒤 젬 포인트 포함 + 새 젬 포인트). 코어 배수 표(coreRatios)와 같은 값이다(스펙업 코어 줄 비용, PM
+     * 총괄 12-01). 그 상태를 읽지 못했으면 null.
+     */
+    public Integer corePointAfter(int willEfficiency, int point) {
+      if (reason != null || basePoints == null) return null;
+      int base = basePoints[stateOfWill[willEfficiency]];
+      return base == Integer.MIN_VALUE ? null : base + point;
+    }
+
     /** 의지력 효율 w(1~5)에서 그 코어의 필요 의지력 합이 공급 안에 드는지. */
     public boolean willFits(int willEfficiency) {
       return willEfficiency >= minWillEfficiency;
@@ -2321,13 +2378,32 @@ public class CombatPowerSimulationService {
       return gems * coreRatios.get(state)[point];
     }
 
+    /**
+     * 의지력 효율 w·포인트 p·두 효과 레벨(e1, e2)에서, 두 효과 옵션 이름을 그 종류의 네 옵션 가운데 순서 있는 쌍 12가지로 고르게 둔 바꾼 뒤 전투력
+     * 변화율(%)의 평균. {@link #ratio}를 12번 부른 평균과 같다(이름 쌍 글을 만들지 않고 표를 바로 읽음, 스펙업 코어 줄 기대 변화율). 하나라도 셀 수
+     * 없으면 NaN.
+     */
+    public double meanGainPct(int willEfficiency, int point, int e1, int e2) {
+      if (reason != null) return Double.NaN;
+      int state = stateOfWill[willEfficiency];
+      var tables = gemsRatios.get(state);
+      int pairs = options.size() * (options.size() - 1) / 2;
+      if (tables.size() != pairs) return Double.NaN;
+      double core = coreRatios.get(state)[point];
+      double sum = 0;
+      // 이름 순으로 앞 옵션이 a인 표 t: 순서 (a, b)는 t[e1][e2], 순서 (b, a)는 t[e2][e1].
+      for (var table : tables.values())
+        sum += (table[e1][e2] * core - 1) * 100 + (table[e2][e1] * core - 1) * 100;
+      return sum / (2 * pairs);
+    }
+
     static GemSwapEvaluator blocked(
         int slotIndex, int gemIndex, String type, List<String> options, String reason) {
       return new GemSwapEvaluator(
-          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), reason);
+          slotIndex, gemIndex, type, options, 6, new int[6], List.of(), List.of(), null, reason);
     }
 
-    static String pairKey(String a, String b) {
+    public static String pairKey(String a, String b) {
       return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
     }
   }
@@ -2396,6 +2472,9 @@ public class CombatPowerSimulationService {
     }
     var coreRatios = new ArrayList<double[]>();
     var gemsRatios = new ArrayList<Map<String, double[][]>>();
+    var baseLevels = new ArrayList<Map<String, Integer>>();
+    var basePoints = new int[states.size()];
+    int stateNumber = 0;
     for (var woken : states) {
       // 켜지는 젬의 코어 포인트·옵션. 읽지 못하면 그 상태는 계산하지 않는다(NaN — 시뮬레이터는 UNSUPPORTED).
       int extraPoints = 0;
@@ -2420,9 +2499,12 @@ public class CombatPowerSimulationService {
       var coreRatio = new double[6];
       java.util.Arrays.fill(coreRatio, Double.NaN);
       var gemsRatio = new LinkedHashMap<String, double[][]>();
+      basePoints[stateNumber] = Integer.MIN_VALUE;
+      Map<String, Integer> stateLevels = null;
       if (!wokenUnreadable) {
         // 코어 배수: 공식 코어 포인트 − 옛 젬(활성) + 새 포인트 + 켜지는 젬 포인트.
         int base = slot.point() - (active ? old.detail().corePoint() : 0) + extraPoints;
+        basePoints[stateNumber] = base;
         for (int point = 1; point <= 5; point++) {
           var moved =
               new CharacterLoadout.GridSlot(
@@ -2454,6 +2536,7 @@ public class CombatPowerSimulationService {
           for (var option : old.detail().options())
             levels.merge(option.name().strip(), -option.level(), Integer::sum);
         extraLevels.forEach((name, level) -> levels.merge(name, level, Integer::sum));
+        stateLevels = Map.copyOf(levels);
         for (int i = 0; i < options.size(); i++)
           for (int j = i + 1; j < options.size(); j++) {
             var a = options.get(i).compareTo(options.get(j)) <= 0 ? options.get(i) : options.get(j);
@@ -2485,6 +2568,8 @@ public class CombatPowerSimulationService {
       }
       coreRatios.add(coreRatio);
       gemsRatios.add(Map.copyOf(gemsRatio));
+      baseLevels.add(stateLevels);
+      stateNumber++;
     }
     return new GemSwapEvaluator(
         slotIndex,
@@ -2495,7 +2580,9 @@ public class CombatPowerSimulationService {
         stateOfWill,
         List.copyOf(coreRatios),
         List.copyOf(gemsRatios),
-        null);
+        basePoints,
+        null,
+        java.util.Collections.unmodifiableList(baseLevels));
   }
 
   private static final String ARK_GRID_GEM_UNCOMPUTABLE =
@@ -2567,6 +2654,23 @@ public class CombatPowerSimulationService {
   public boolean armorClosed(CharacterResult snapshot, Change change) {
     if (!armorClosed(snapshot.details().loadout(), change)) return false;
     return armorGate.state(snapshot) != ArmorCpGate.State.OPEN;
+  }
+
+  /**
+   * 스펙업 코어 줄의 목표 포인트(지금 포인트보다 큰 코어 표 구간 시작, 등급 상한까지). ARK_GRID_CORE 변경으로 이 값을 주면 같은 코어 표로 계산된다.
+   * 계산하지 않는 코어는 빈 목록.
+   */
+  public List<Integer> arkGridCoreTargets(CharacterLoadout.GridSlot slot) {
+    if (slot == null || slot.point() == null) return List.of();
+    var targets = new ArrayList<Integer>();
+    for (var point : CombatPowerArkGridModel.tiers(arkGridCoefficients, slot))
+      if (point > slot.point()) targets.add(point);
+    return List.copyOf(targets);
+  }
+
+  /** 이 코어를 코어 표로 계산할 수 있는지(혼돈의 별 : 무기·확인하지 않은 코어·읽지 못함·상한 모름이면 false). */
+  public boolean arkGridCoreCalculable(CharacterLoadout.GridSlot slot) {
+    return CombatPowerArkGridModel.core(arkGridCoefficients, slot).reason() == null;
   }
 
   /** 방어구 전투력 문 스위치가 켜졌는지(캐시 키·규칙 버전에 쓴다). */

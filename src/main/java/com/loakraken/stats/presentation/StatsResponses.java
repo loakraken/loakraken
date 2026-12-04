@@ -65,7 +65,21 @@ public final class StatsResponses {
       @NullableResponse BigDecimal itemLevelMax,
       @NullableResponse BigDecimal combatPowerMin,
       @NullableResponse BigDecimal combatPowerMax,
-      @Schema(description = "원정대(같은 서버) 대표 캐릭터(아이템 레벨 최고)만") boolean representativeOnly) {
+      @Schema(description = "원정대(같은 서버) 대표 캐릭터(아이템 레벨 최고)만") boolean representativeOnly,
+      @Schema(
+              description =
+                  "랭킹에 직업을 둘 이상 준 때만: 정렬·중복 없는 직업 이름(이때 className은 null). 직업이 하나거나 없으면 빠진다(응답이 예전과 같음)")
+          @com.loakraken.common.api.NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          List<String> classNames,
+      @Schema(description = "랭킹에 길드(guild)를 준 때만: 요청한 길드 이름(앞뒤 공백 없음). 없으면 빠진다(응답이 예전과 같음)")
+          @com.loakraken.common.api.NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String guild) {
     static StatsConditionsResponse from(StatsConditions conditions) {
       return new StatsConditionsResponse(
           conditions.server(),
@@ -76,7 +90,9 @@ public final class StatsResponses {
           conditions.itemLevelMax(),
           conditions.combatPowerMin(),
           conditions.combatPowerMax(),
-          conditions.representativeOnly());
+          conditions.representativeOnly(),
+          conditions.classNames(),
+          conditions.guild());
     }
   }
 
@@ -455,7 +471,15 @@ public final class StatsResponses {
       @NullableResponse
           @Schema(description = "에스더 무기 강화·엘라 부여 단계(마지막으로 관측한 장비 기준). 에스더 무기가 아니거나 관측하지 않았으면 null")
           StatsEstherWeaponResponse estherWeapon,
-      @NullableResponse @Schema(description = IMAGE_URL) String imageUrl) {}
+      @NullableResponse @Schema(description = IMAGE_URL) String imageUrl,
+      @Schema(
+              description =
+                  "길드 필터(guild)를 줬을 때만: 그 캐릭터의 길드 이름(캐릭터를 마지막으로 조회·수집한 때의 공식 프로필 값). 필터가 없으면 빠진다(응답이 예전과 같음)")
+          @NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String guildName) {}
 
   static final String IMAGE_URL =
       "캐릭터 이미지 주소(공식 프로필 CharacterImage, 공식 이미지 서버 주소 그대로). 이미지는 저장하지 않고 주소만 줍니다. 받은 적이 없으면 null";
@@ -581,7 +605,8 @@ public final class StatsResponses {
                               ? null
                               : new StatsEstherWeaponResponse(
                                   row.estherWeapon().refineLevel(), row.estherWeapon().ellaStage()),
-                          row.imageUrl()))
+                          row.imageUrl(),
+                          row.guildName()))
               .toList(),
           result.classEngraving(),
           result.classEngravingUnknown());

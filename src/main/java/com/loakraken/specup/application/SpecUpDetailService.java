@@ -447,6 +447,7 @@ public class SpecUpDetailService {
             gemType,
             null,
             null,
+            null,
             null);
     return new Detail(
         path.characterName(),

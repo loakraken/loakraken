@@ -39,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 추천 순서의 '상·상 뒤' 연마 후보(PM 총괄 11-15, 연마 단계 스위치를 켜기 전 필수): 처음에 상·상이 아닌 장신구가 경로에서 상·상(HH) 매물이 되면, 비교
  * 기준처럼 셋째 줄 고정값 상(HHAH·HHWH) 후보가 생긴다. 그 전에는 고를 수 없고(처음 상태의 비용 모름 목록에도 없음), 고른 뒤에도 단계 changes를 이어 다시
- * 재면 단계 전투력과 같다. 기준 캐릭터 원문(l01) + 합성 거래 줄·연마 시세. 공식 호출 0.
+ * 재면 단계 전투력과 같다. 표본 A 원문(l01) + 합성 거래 줄·연마 시세. 공식 호출 0.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(

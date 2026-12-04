@@ -37,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 깨달음 카르마 (f)(spec-up.karma-cp.enabled 켬, PM 총괄 11-15): 딜러 카르마 줄은 레벨마다 무기 공격력 +0.1%(W 항)로 Δ전투력을 내고,
  * 공개 시뮬레이터에 같은 변경(ARK_PASSIVE_POINT 깨달음 karmaLevel)을 넣은 Δ와 같다. 추천 순서에 카르마 단계가 들어가고, 서포터는 점수만(크라켄 점수
- * 추천 순서). 기준 캐릭터 원문(l01 딜러 카르마 29, l04 서포터 카르마 24). 공식 호출 0.
+ * 추천 순서). 표본 A 원문(l01 딜러 카르마 29, l04 서포터 카르마 24). 공식 호출 0.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(

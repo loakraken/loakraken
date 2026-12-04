@@ -308,7 +308,7 @@ public class SpecUpController {
       @Schema(description = "경로 끝 전투력이 목표 이상인가") boolean reached,
       @Schema(
               description =
-                  "멈춘 이유 코드(문자열, 값이 늘 수 있음): REACHED·ALREADY_REACHED·NO_CANDIDATE·STEP_LIMIT·TIME_LIMIT, 또는 스펙업 가이드의 이유 코드(ROLE_UNKNOWN 등). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만)면 steps 빈 목록, finalCombatPower·totalCost null",
+                  "멈춘 이유 코드(문자열, 값이 늘 수 있음): REACHED·ALREADY_REACHED·NO_CANDIDATE·STEP_LIMIT·TIME_LIMIT, 또는 스펙업 가이드의 이유 코드(ROLE_UNKNOWN 등). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만)면 steps 빈 목록, finalCombatPower·totalCost null",
               example = "REACHED")
           String stopReasonCode,
       @Schema(description = "화면용 멈춘 이유 문장(같은 코드는 같은 문장)") String stopReason,
@@ -461,7 +461,7 @@ public class SpecUpController {
       @Schema(description = "요청한 단계 수") int limit,
       @Schema(
               description =
-                  "멈춘 이유 코드(문자열, 값이 늘 수 있음): STEP_LIMIT(limit까지)·NO_CANDIDATE(시세가 있고 전투력이 오르는 단계를 모두 고름)·TIME_LIMIT, 또는 스펙업 가이드의 이유 코드(ROLE_UNKNOWN 등). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만)면 steps·unpriced 빈 목록, finalCombatPower·점수 null",
+                  "멈춘 이유 코드(문자열, 값이 늘 수 있음): STEP_LIMIT(limit까지)·NO_CANDIDATE(시세가 있고 전투력이 오르는 단계를 모두 고름)·TIME_LIMIT, 또는 스펙업 가이드의 이유 코드(ROLE_UNKNOWN 등). GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만)면 steps·unpriced 빈 목록, finalCombatPower·점수 null",
               example = "STEP_LIMIT")
           String stopReasonCode,
       @Schema(description = "멈춘 이유(화면 문구)") @NullableResponse String stopReason,
@@ -611,8 +611,14 @@ public class SpecUpController {
               example = "EFFICIENCY")
           String sort,
       int limit,
-      @Schema(description = "limit으로 자르기 전 순위 후보 수(KRAKEN은 Δ크라켄 점수가 있는 후보 포함)") int total,
-      @Schema(description = "순위 후보(정렬·limit) 뒤에 나머지 후보 전체") List<CandidateResponse> candidates,
+      @Schema(
+              description =
+                  "limit으로 자르기 전 순위 후보 수(정렬 키가 있는 후보만: EFFICIENCY는 1만 골드당 전투력, KRAKEN은 10만 골드당, DELTA는 계산된 모든 후보). 정렬 키가 없는 순위 후보(비용 모름 등, KRAKEN은 Δ크라켄 점수만 있는 후보 포함)는 세지 않고 candidates의 순위 후보 뒤에 늘 붙는다")
+          int total,
+      @Schema(
+              description =
+                  "순위 후보(정렬·limit, total개까지) → 정렬 키가 없는 순위 후보(limit과 상관없이 모두, 같은 정렬 순서) → 나머지 후보(UNSUPPORTED 등) 전체. 페이지는 없다(limit만)")
+          List<CandidateResponse> candidates,
       @Schema(description = "지금 크라켄 점수(소수 둘째 자리). 낼 수 없으면 null") @NullableResponse
           BigDecimal krakenScore,
       @Schema(description = "Δ크라켄 점수 규칙(낼 수 없으면 null)", example = "spec-up-kraken-v1")
@@ -622,7 +628,7 @@ public class SpecUpController {
           boolean cooldownGemsIncluded,
       @Schema(
               description =
-                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보를 읽지 못함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
+                  "Δ크라켄 점수를 낼 수 없는 이유(문자열, 값이 늘 수 있음): DISABLED·INPUT_PENDING·ROLE_UNKNOWN·CHARACTER_DATA_UNREADABLE(캐릭터 공식 정보를 읽지 못함)·SCORE_UNAVAILABLE(점수가 음수·수 아님)·GAME_UPDATE_UNSUPPORTED(2부 대비 막기·끄기 스위치가 켜졌을 때나 공식 정보 칸이 바뀐 형태로 와 비우고 읽었을 때만, 정렬과 상관없이 맨 위 이유이고 이때 candidates는 빈 목록·total 0, 줄 상세는 404 SPEC_UP_CANDIDATE_NOT_FOUND)(예전 SUPPORTER_PENDING은 더 내지 않음 — 서포터는 서포터 점수식으로 Δ를 낸다). 이때 KRAKEN도 효율 순. 낼 수 있으면 null",
               example = "INPUT_PENDING")
           @NullableResponse
           String krakenSortUnavailableReason,
@@ -697,7 +703,7 @@ public class SpecUpController {
       @Schema(description = "같은 캐릭터·같은 후보면 늘 같은 값(목록 키)", example = "GEM_LEVEL:3:8") String id,
       @Schema(
               description =
-                  "후보 종류(문자열, 값이 늘 수 있음). 시뮬레이터 kind와 같다. POLISH(장신구 연마 교체)·ABILITY_STONE(어빌리티 스톤)·KARMA_LEVEL(깨달음 카르마)은 크라켄 점수를 낼 수 있으면 후보마다 한 줄(change null·전투력 UNSUPPORTED·deltaKrakenScore 있음)이고, 그럴 수 없으면 종류마다 한 줄 UNSUPPORTED 알림. 다만 연마 교체 줄 전투력 스위치가 켜지면 딜러 POLISH 줄은 Δ크라켄 점수와 같은 목표 장신구로, 스톤 줄 전투력 스위치가 켜지면 ABILITY_STONE 줄은 추천 순서와 같은 변경(STONE_ENGRAVING 둘)으로, 카르마 스위치가 켜지면 딜러 KARMA_LEVEL 줄은 무기 공격력 % W 항으로 전투력도 낸다(status OK, change는 그대로 null)",
+                  "후보 종류(문자열, 값이 늘 수 있음). 시뮬레이터 kind와 같다. POLISH(장신구 연마 교체)·ABILITY_STONE(어빌리티 스톤)·KARMA_LEVEL(깨달음 카르마)은 크라켄 점수를 낼 수 있으면 후보마다 한 줄(change null·전투력 UNSUPPORTED·deltaKrakenScore 있음)이고, 그럴 수 없으면 종류마다 한 줄 UNSUPPORTED 알림. 다만 연마 교체 줄 전투력 스위치가 켜지면 딜러 POLISH 줄은 Δ크라켄 점수와 같은 목표 장신구로, 스톤 줄 전투력 스위치가 켜지면 ABILITY_STONE 줄은 추천 순서와 같은 변경(STONE_ENGRAVING 둘)으로, 카르마 스위치가 켜지면 딜러 KARMA_LEVEL 줄은 무기 공격력 % W 항으로 전투력도 낸다(status OK, change는 그대로 null). ARK_GRID_CORE(아크 그리드 코어)는 코어마다 지금 포인트보다 큰 코어 표 구간 시작(10·14·17~20, 등급 상한까지)을 목표로 한 줄씩(id ARK_GRID_CORE:칸:포인트, change ARK_GRID_CORE)이고 cost.code는 젬 교체 기대 비용 CORE_GEM_SWAP_EXPECTED(딜러·젬 시세가 있을 때, 금액·pheonCount) 또는 CORE_COST_UNCONFIRMED(금액 없음)이다. CORE_GEM_SWAP_EXPECTED 줄은 coreGemSwap에 가정한 교체(label 문장 포함)가 있고 change는 null이며(Δ가 새 젬의 모든 끝에 대한 기대값이라 시뮬레이터의 한 변경으로 같은 값을 낼 수 없음), deltaCombatPower는 그 교체의 기대 변화(바꾸는 젬의 옵션이 빠지는 것까지 — 0 이하일 수 있음)이며 Δ > 0이면 효율 순위에 든다. deltaKrakenScore도 그 교체의 기대 변화이고(잴 수 없을 때만 null, krakenScoreReasonCode KRAKEN_SCORE_CORE_GEM_SWAP_PENDING) Δ > 0이면 KRAKEN 정렬 순위에 든다. CORE_COST_UNCONFIRMED 줄은 코어 포인트만 바꾼 Δ이고 효율 순위에 들지 않는다. 계산하지 않는 코어만 있고 줄이 없으면 종류 한 줄 UNSUPPORTED 알림. 목록에만 있고 추천 순서·목표 경로에는 없다",
               example = "GEM_LEVEL")
           String kind,
       @Schema(description = "화면에 그대로 쓰는 대상 이름", example = "블레이드 버스트 · 7레벨 겁화") String target,
@@ -767,7 +773,7 @@ public class SpecUpController {
           String gemType,
       @Schema(
               description =
-                  "크라켄 점수를 낼 수 있는 캐릭터인데 이 줄의 deltaKrakenScore를 매기지 않은 이유 코드(문자열, 값이 늘 수 있음). 지금 값: KRAKEN_SCORE_EMPTY_GEM_SLOT(빈 보석 칸: 넣을 스킬이 정해지지 않음). 줄의 status와 상관없이 준다(전투력이 OK인 딜러 줄에도, 전투력 UNSUPPORTED인 서포터 줄에도 — 전투력 이유는 reasonCode, 점수 이유는 이 필드라 접힌 줄에 어느 이유를 보일지는 웹이 고른다). 그 밖에는 null. 배포 순서 때문에 계약에서는 선택 필드",
+                  "크라켄 점수를 낼 수 있는 캐릭터인데 이 줄의 deltaKrakenScore를 매기지 않은 이유 코드(문자열, 값이 늘 수 있음). 지금 값: KRAKEN_SCORE_EMPTY_GEM_SLOT(빈 보석 칸: 넣을 스킬이 정해지지 않음), KRAKEN_SCORE_CORE_GEM_SWAP_PENDING(코어 젬 교체 줄: 교체의 점수 변화를 잴 수 없음). 줄의 status와 상관없이 준다(전투력이 OK인 딜러 줄에도, 전투력 UNSUPPORTED인 서포터 줄에도 — 전투력 이유는 reasonCode, 점수 이유는 이 필드라 접힌 줄에 어느 이유를 보일지는 웹이 고른다). 그 밖에는 null. 배포 순서 때문에 계약에서는 선택 필드",
               example = "KRAKEN_SCORE_EMPTY_GEM_SLOT")
           @NullableResponse
           @OptionalResponse
@@ -778,7 +784,15 @@ public class SpecUpController {
               example = "빈 보석 칸은 넣을 스킬이 정해지지 않아 크라켄 점수를 매기지 않아요.")
           @NullableResponse
           @OptionalResponse
-          String krakenScoreReason) {
+          String krakenScoreReason,
+      @Schema(
+              description =
+                  "코어 젬 교체 줄(cost.code CORE_GEM_SWAP_EXPECTED)만: 비용·deltaCombatPower가 가정한 교체. 골드당 기대 전투력 이득이 가장 큰 교체(이득이 있는 교체가 없으면 덜 잃는 교체). 그 밖에는 빠진다(다른 줄 응답은 예전과 같음)")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          CoreGemSwapResponse coreGemSwap) {
     static CandidateResponse from(SpecUpService.Candidate candidate) {
       return new CandidateResponse(
           candidate.id(),
@@ -806,7 +820,27 @@ public class SpecUpController {
           candidate.krakenScorePer100kGold(),
           candidate.gemType(),
           candidate.krakenScoreReasonCode(),
-          candidate.krakenScoreReason());
+          candidate.krakenScoreReason(),
+          CoreGemSwapResponse.from(candidate.coreGemSwap()));
+    }
+  }
+
+  public record CoreGemSwapResponse(
+      @Schema(description = "바꾸는 젬의 공식 번호(코어 안 Index, 0부터)", example = "2") int gemIndex,
+      @Schema(
+              description = "새 젬 종류(문자열, 값이 늘 수 있음). 질서 코어: 안정·견고·불변, 혼돈 코어: 침식·왜곡·붕괴",
+              example = "안정")
+          String type,
+      @Schema(description = "새 젬 등급(문자열, 값이 늘 수 있음): HERO(영웅) 또는 RARE(희귀)", example = "HERO")
+          String grade,
+      @Schema(
+              description = "가정한 교체의 화면 문장(서버가 만듦, 번호는 1부터, 게임의 등급·종류 이름). 줄의 목표 아래에 보인다",
+              example = "2번 젬을 영웅 안정 젬으로 바꿀 때")
+          String label) {
+    static CoreGemSwapResponse from(SpecUpService.CoreGemSwap swap) {
+      return swap == null
+          ? null
+          : new CoreGemSwapResponse(swap.gemIndex(), swap.type(), swap.grade(), swap.label());
     }
   }
 
@@ -823,7 +857,16 @@ public class SpecUpController {
               description =
                   "보석 비용만: true면 지금(3분 안) 시세가 없어 마지막으로 관측한 이전 시세를 썼다 — 지금 시세처럼 보이지 말고 priceObservedAt과 함께 보인다. 그 밖은 null")
           @NullableResponse
-          Boolean stale) {
+          Boolean stale,
+      @Schema(
+              description =
+                  "코어 젬 교체 비용(CORE_GEM_SWAP_EXPECTED)만: 기대 페온 수(소수 둘째 자리, 반올림). 페온은 amount 골드에 넣지 않았다. 그 밖에는 빠진다(다른 비용 응답은 예전과 같음)",
+              example = "24.50")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          java.math.BigDecimal pheonCount) {
     static CostResponse from(SpecUpCost cost) {
       return cost == null
           ? null
@@ -834,7 +877,8 @@ public class SpecUpController {
               cost.code(),
               cost.basis(),
               cost.priceObservedAt(),
-              cost.stale());
+              cost.stale(),
+              cost.pheonCount());
     }
   }
 
@@ -872,7 +916,23 @@ public class SpecUpController {
                   "깨달음 카르마 레벨(ARK_PASSIVE_POINT tree 깨달음, 카르마 단계만). 그 밖에는 null. 배포 순서 때문에 계약에서는 아직 선택 필드")
           @NullableResponse
           @OptionalResponse
-          Integer karmaLevel) {
+          Integer karmaLevel,
+      @Schema(
+              description =
+                  "아크 그리드 코어 칸(ARK_GRID_CORE만, 시뮬레이터 요청 slotIndex와 같음, 0부터). 그 밖에는 빠진다(다른 종류 응답은 예전과 같음)")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          Integer slotIndex,
+      @Schema(
+              description =
+                  "아크 그리드 코어 목표 포인트(ARK_GRID_CORE만, 시뮬레이터 요청 point와 같음; 등급은 grade). 그 밖에는 빠진다(다른 종류 응답은 예전과 같음)")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          Integer point) {
     static ChangeResponse from(CombatPowerSimulationService.Change change) {
       return change == null
           ? null
@@ -888,7 +948,9 @@ public class SpecUpController {
               change.line(),
               change.option(),
               change.tree(),
-              change.karmaLevel());
+              change.karmaLevel(),
+              change.slotIndex(),
+              change.point());
     }
   }
 

@@ -165,7 +165,7 @@ public final class CombatPowerGemModel {
     public String cannotSet(int slot, int level) {
       if (unsupportedReason != null) return unsupportedReason;
       var current = slots.get(slot);
-      if (current == null && !empty(slot)) return "보석 " + slot + "번 칸은 없어요.";
+      if (current == null && !empty(slot)) return slotLabel(slot) + " 칸은 없어요.";
       var tier = current != null ? current.tier() : emptyTier;
       if (tier == null) return "빈 칸에 끼울 보석 계수를 찾지 못했어요.";
       var target = tier.level(level);
@@ -178,9 +178,17 @@ public final class CombatPowerGemModel {
   private CombatPowerGemModel() {}
 
   /**
+   * 화면에 보이는 보석 칸 이름(사람은 1부터 센다, 프론트2 12-01): 칸 0 → '보석 1번'. 시뮬레이터·스펙업 target과 이유 문장이 같은 이름을 쓴다.
+   * 요청·id의 slot은 0부터 그대로다.
+   */
+  public static String slotLabel(int slot) {
+    return "보석 " + (slot + 1) + "번";
+  }
+
+  /**
    * 보석 정보를 받았는가. 공식 응답은 보석이 하나도 없는 캐릭터에게 ArmoryGem을 {Gems: null, Effects: {Description: "", Skills:
-   * []}}로 준다(기준 캐릭터 원본 2026-10-18 확인) — 이것은 '보석 0개'다. ArmoryGem 자체가 없거나 보석도 효과도 없으면 받지 못한 것으로 보고 모든
-   * 칸 0레벨로 계산하지 않는다(보석 기여가 0인 틀린 숫자를 내지 않기 위해).
+   * []}}로 준다(표본 A 원본 2026-10-18 확인) — 이것은 '보석 0개'다. ArmoryGem 자체가 없거나 보석도 효과도 없으면 받지 못한 것으로 보고 모든 칸
+   * 0레벨로 계산하지 않는다(보석 기여가 0인 틀린 숫자를 내지 않기 위해).
    */
   public static boolean observed(CharacterLoadout.Gems gems) {
     return gems != null && (!gems.items().isEmpty() || gems.effects() != null);
@@ -216,9 +224,8 @@ public final class CombatPowerGemModel {
         return new Model(
             slots,
             BigDecimal.ZERO,
-            "보석 "
-                + gem.slot()
-                + "번의 기본 공격력 표기("
+            slotLabel(gem.slot())
+                + "의 기본 공격력 표기("
                 + (option == null ? "없음" : option.toPlainString() + "%")
                 + ")가 계수표("
                 + level.baseAttackPct().toPlainString()

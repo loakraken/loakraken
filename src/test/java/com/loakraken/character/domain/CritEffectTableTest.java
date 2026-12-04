@@ -1133,6 +1133,59 @@ class CritEffectTableTest {
   }
 
   /**
+   * 선봉장의 함성의 스킬별 몫(계산 검증 12-01 판정): 공식 툴팁 분류 '[랜스 스킬]'인 스킬에만 +45를 노드 몫으로 '진격 태세 중' 조건과 함께 붙인다. 방패
+   * 스킬('[일반 스킬]')과 분류 모르는 스킬은 그대로다. 합계는 예전처럼 245이고, 스킬별 값에 들어가므로 알림 문장에 넣지 않는다. 끄면 어디에도 없다.
+   */
+  @Test
+  void 선봉장의_함성은_랜스_스킬에만_진격_태세_조건으로_붙는다() {
+    var node =
+        node(
+            "깨달음 4티어 선봉장의 함성 Lv.3",
+            "진격 태세 중 랜스 스킬의 치명타 피해량이 45.0% 증가한다. 전장의 창 스킬 사용 시 자신에게 '선봉장의 함성' 효과를 10.0초간 부여한다. 선봉장의 함성 : 공격속도가 10.0% 증가한다.");
+    var skills =
+        List.of(
+            categorized("차지 스팅거", "랜스 스킬"),
+            categorized("실드 차지", "일반 스킬"),
+            categorized("옛 캐시", null));
+    var on = calculate("워로드", List.of(node), skills, null, Assumptions.NONE);
+    assertThat(on.crit().damage().total()).isEqualByComparingTo("245");
+    assertThat(on.crit().damage().skillExcludedNote()).isNull();
+    var lance = skillNamed(on, "차지 스팅거");
+    assertThat(lance.damageNodes())
+        .singleElement()
+        .satisfies(
+            part -> {
+              assertThat(part.value()).isEqualByComparingTo("45");
+              assertThat(part.condition()).isEqualTo("진격 태세 중");
+            });
+    assertThat(lance.damage()).isEqualByComparingTo(lance.damageBase().add(new BigDecimal("45")));
+    for (var name : List.of("실드 차지", "옛 캐시")) {
+      var other = skillNamed(on, name);
+      assertThat(other.damageNodes()).as(name).isEmpty();
+      assertThat(other.damage()).as(name).isEqualByComparingTo(other.damageBase());
+    }
+
+    var off =
+        calculate(
+            "워로드",
+            List.of(node),
+            skills,
+            null,
+            new Assumptions(
+                false, false, 0, null, null, null, null, null, true, Map.of("선봉장의 함성", false)));
+    assertThat(off.crit().damage().total()).isEqualByComparingTo("200");
+    assertThat(skillNamed(off, "차지 스팅거").damageNodes()).isEmpty();
+  }
+
+  private static CritSpeedCalculation.SkillCrit skillNamed(
+      CritSpeedCalculation.Result result, String name) {
+    return result.skills().stream()
+        .filter(skill -> skill.name().equals(name))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /**
    * 직업 자기 시너지(#5, 계산 검증 최종 합본 11-09). 워로드 고독한 기사 빌드 '선봉장의 함성'은 진격 태세 중 랜스 스킬 한정 치명타 피해라 스킬 한정 토글(기본
    * 켬)로 합계에 넣고 축별 합으로 알린다.
    */

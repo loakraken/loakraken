@@ -1,7 +1,7 @@
 {
   "model": "crit-speed",
   "ruleVersion": "crit-speed-v2",
-  "character": "기준 캐릭터",
+  "character": "표본 A",
   "className": "블레이드",
   "observed": {
     "refs": "2026-10-09 01:00~03:00 KST (레퍼런스팀, 내부 기록)",

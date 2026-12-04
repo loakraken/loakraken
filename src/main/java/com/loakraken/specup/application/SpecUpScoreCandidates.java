@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * 점수 입력에서 만드는 스펙업 후보: 장신구 연마 교체(POLISH)·어빌리티 스톤(ABILITY_STONE)·깨달음 카르마(KARMA_LEVEL). 시뮬레이터 입력 하나로
  * 나타낼 수 없어 전투력 Δ는 없고(change null), 바꿀 값(SpecUpKrakenScore.Edit)으로 Δ크라켄 점수만 낸다. 후보 모양은 비교 기준 B 스펙업
- * 추천과 같게 맞췄다(레퍼런스 결과 표, 기준 캐릭터 3명). 계산할 근거가 없으면(입력에 값이 없음·연마 수치표에 없는 장신구) null을 돌려주고 그 종류는 한 줄 알림으로
+ * 추천과 같게 맞췄다(레퍼런스 결과 표, 표본 A 3명). 계산할 근거가 없으면(입력에 값이 없음·연마 수치표에 없는 장신구) null을 돌려주고 그 종류는 한 줄 알림으로
  * 남긴다.
  */
 final class SpecUpScoreCandidates {

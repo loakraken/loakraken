@@ -50,7 +50,7 @@ public class CharacterHistoryService {
     if (!policy.enabled())
       throw new CharacterException(CharacterErrorCode.CHARACTER_HISTORY_DISABLED);
     try {
-      return history.latest(query.characterName(), query.serverName(), query.limit());
+      return history.latest(query.characterName(), query.serverName(), query.era(), query.limit());
     } catch (DataAccessException | TransactionException exception) {
       throw new CharacterException(CharacterErrorCode.CHARACTER_HISTORY_UNAVAILABLE);
     }

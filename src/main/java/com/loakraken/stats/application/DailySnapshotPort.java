@@ -44,7 +44,7 @@ public interface DailySnapshotPort {
       LocalDate date, String metric, String column, java.util.Collection<java.util.UUID> ids);
 
   /** from 이후(포함) CLASS_SHARE 날짜를 날짜순으로(지금 처리정지 목록 값으로 만든 날짜만). */
-  java.util.List<ShareDay> shares(LocalDate from);
+  java.util.List<ShareDay> shares(LocalDate from, int era);
 
   /** 두 종류가 모두 지금 처리정지 목록 값으로 있는 날짜(최신순, limit개까지). */
   java.util.List<BuiltDay> builtDays(int limit);
@@ -55,7 +55,7 @@ public interface DailySnapshotPort {
    * 날만이다. 모르는 캐릭터·처리정지 캐릭터·줄이 없는 캐릭터는 모두 빈 목록이다.
    */
   java.util.List<RankPoint> rankHistory(
-      String characterName, String serverName, String metric, LocalDate from);
+      String characterName, String serverName, String metric, LocalDate from, int era);
 
   /** 하루의 전체·서버 안·직업 안 순위(/rankings 기본 보기와 같은 RANK). */
   record RankPoint(LocalDate date, long rankAll, long rankServer, long rankClass) {}

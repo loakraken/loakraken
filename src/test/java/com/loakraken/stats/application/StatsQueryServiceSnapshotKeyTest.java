@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.loakraken.common.gamedata.GameEra;
 import com.loakraken.stats.domain.StatsConditions;
 import com.loakraken.stats.domain.StatsRules;
 import java.time.Clock;
@@ -72,5 +73,27 @@ class StatsQueryServiceSnapshotKeyTest {
     assertThat(rankingKeys).isNotEmpty().allMatch(key -> key.endsWith(":xb"));
     // 저장 열쇠의 목록 값은 스냅숏 안에서 읽었다.
     assertThat(revisionInside).contains(true);
+  }
+
+  @Test
+  void 열쇠에_데이터_시기가_들어가_시기가_바뀌면_전에_센_값을_쓰지_않는다() {
+    when(port.coverage()).thenReturn(new StatsPort.Coverage(10, 10, 1));
+    when(port.exclusionRevision()).thenReturn("r");
+    when(port.efficiencyRanking(any(), any(), any(), anyInt(), anyInt()))
+        .thenReturn(new StatsPort.EfficiencyPage(0, "combat-power-sim-v8", List.of()));
+    var before = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    before.efficiencyRanking(conditions, StatsPort.EfficiencyKind.BRACELET, 1, 50);
+    var after = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    after.gameEra(GameEra.of(2));
+    after.efficiencyRanking(conditions, StatsPort.EfficiencyKind.BRACELET, 1, 50);
+
+    assertThat(savedKeys).isNotEmpty().allMatch(key -> key.endsWith(":xr"));
+    var first = savedKeys.stream().filter(key -> key.contains(":e1:")).toList();
+    var second = savedKeys.stream().filter(key -> key.contains(":e2:")).toList();
+    assertThat(first).isNotEmpty();
+    assertThat(second).hasSameSizeAs(first);
+    // 시기만 다르고 나머지는 같은 열쇠다(coverage 포함).
+    assertThat(second)
+        .containsExactlyElementsOf(first.stream().map(k -> k.replace(":e1:", ":e2:")).toList());
   }
 }

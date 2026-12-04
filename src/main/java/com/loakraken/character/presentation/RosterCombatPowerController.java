@@ -35,7 +35,8 @@ public class RosterCombatPowerController {
       summary = "원정대 캐릭터별 전투력",
       description =
           "같은 서버 원정대 캐릭터마다 LOAKraken에 기록된 전투력과 그 값을 확인한 시각을 줍니다. 원정대 목록은 원정대 조회와 같은 캐시를 쓰고(없으면 공식 1회), 전투력은 기록만 읽습니다. "
-              + "기록이 없으면 combatPower가 null이고, 불러오기(POST …/refresh)로 채울 수 있습니다. 정렬·식스맨·총합은 화면이 계산합니다.")
+              + "기록이 없으면 combatPower가 null이고, 불러오기(POST …/refresh)로 채울 수 있습니다. 정렬·식스맨·총합은 화면이 계산합니다. "
+              + "지난 데이터 시기(2부 전)의 기록은 값을 주지 않고 previousEra로 표시합니다(시기를 섞어 더하지 않게).")
   @ApiResponses({
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "200",
@@ -114,7 +115,8 @@ public class RosterCombatPowerController {
                     item.itemLevel(),
                     item.combatPower(),
                     item.combatPowerObservedAt(),
-                    item.bestCombatPower()))
+                    item.bestCombatPower(),
+                    item.previousEra()))
         .toList();
   }
 
@@ -147,5 +149,9 @@ public class RosterCombatPowerController {
           Instant combatPowerObservedAt,
       @Schema(description = "LOAKraken이 관측한 최고 전투력(전투력 랭킹의 bestCombatPower와 같은 값). 기록이 없으면 null")
           @NullableResponse
-          BigDecimal bestCombatPower) {}
+          BigDecimal bestCombatPower,
+      @Schema(
+              description =
+                  "지난 데이터 시기(2부 전)의 기록만 있음. 그 값은 지금 값과 섞지 않으려고 주지 않으며(combatPower null), 불러오기 대상입니다.")
+          boolean previousEra) {}
 }

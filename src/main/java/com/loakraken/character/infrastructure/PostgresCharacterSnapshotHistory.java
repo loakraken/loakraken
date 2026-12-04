@@ -6,6 +6,7 @@ import com.loakraken.character.application.CharacterSnapshotHistoryPort;
 import com.loakraken.character.application.CharacterSnapshotPage;
 import com.loakraken.character.application.SnapshotHistoryQuery;
 import com.loakraken.character.domain.CharacterSnapshotSummary;
+import com.loakraken.common.gamedata.GameEra;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -20,15 +21,18 @@ import tools.jackson.databind.json.JsonMapper;
 class PostgresCharacterSnapshotHistory implements CharacterSnapshotHistoryPort {
   private final JdbcClient jdbc;
   private final JsonMapper mapper;
+  private final GameEra era;
 
-  PostgresCharacterSnapshotHistory(JdbcClient jdbc, JsonMapper mapper) {
+  PostgresCharacterSnapshotHistory(JdbcClient jdbc, JsonMapper mapper, GameEra era) {
     this.jdbc = jdbc;
     this.mapper = mapper;
+    this.era = era;
   }
 
   @Override
   @Transactional(readOnly = true, timeout = 3)
   public CharacterSnapshotPage find(SnapshotHistoryQuery query) {
+    // 지금 데이터 시기의 기록만 읽는다(시기가 다른 원문을 섞지 않음). 처리정지 목록은 그대로 거른다.
     CursorBoundary boundary = null;
     if (query.cursor() != null) {
       boundary =
@@ -37,8 +41,10 @@ class PostgresCharacterSnapshotHistory implements CharacterSnapshotHistoryPort {
           SELECT s.fetched_at, s.snapshot_sequence
           FROM character_snapshot s JOIN characters c USING (character_id)
           WHERE s.snapshot_id = :cursor AND c.character_name = :name AND c.server_name = :server
+            AND s.game_era = :era
           """
                       + StopListSql.NOT_EXCLUDED)
+              .param("era", era.current())
               .param("cursor", query.cursor())
               .param("name", query.characterName())
               .param("server", query.serverName())
@@ -61,14 +67,15 @@ class PostgresCharacterSnapshotHistory implements CharacterSnapshotHistoryPort {
         SELECT s.snapshot_id, s.fetched_at, s.schema_version,
                CAST(s.armory_json -> 'ArmoryProfile' AS text) AS profile_json
         FROM character_snapshot s JOIN characters c USING (character_id)
-        WHERE c.character_name = :name AND c.server_name = :server
+        WHERE c.character_name = :name AND c.server_name = :server AND s.game_era = :era
         """
                     + StopListSql.NOT_EXCLUDED
                     + cursorClause
                     + " ORDER BY s.fetched_at DESC, s.snapshot_sequence DESC LIMIT :size")
             .param("name", query.characterName())
             .param("server", query.serverName())
-            .param("size", query.limit() + 1);
+            .param("size", query.limit() + 1)
+            .param("era", era.current());
     if (boundary != null) {
       statement
           .param("beforeTime", boundary.fetchedAt())

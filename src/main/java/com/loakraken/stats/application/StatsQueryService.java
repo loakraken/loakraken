@@ -1,6 +1,7 @@
 package com.loakraken.stats.application;
 
 import com.loakraken.common.api.BusinessException;
+import com.loakraken.common.gamedata.GameEra;
 import com.loakraken.stats.domain.ClassBuilds;
 import com.loakraken.stats.domain.ClassEngravingCatalog;
 import com.loakraken.stats.domain.GuildDetail;
@@ -715,19 +716,20 @@ public class StatsQueryService {
 
   /**
    * 직업 비율 추이(전체 서버만). 오늘(KST)을 넣어 days일 안의, 지금 처리정지 목록 값으로 만든 날짜만 준다(빠진 날은 없음). 1~4명 칸은 null 그대로이고
-   * share도 null이다. share = characters / 그날 population(저장한 칸 합) %.
+   * share도 null이다. share = characters / 그날 population(저장한 칸 합) %. era 시기에 만든 날짜만 준다(시기를 넘는 추이 없음,
+   * 12-04).
    */
-  public ClassShareTrendResult classShareTrend(int days) {
+  public ClassShareTrendResult classShareTrend(int days, int era) {
     if (days < MIN_TREND_DAYS || days > MAX_TREND_DAYS)
       throw new BusinessException(StatsErrorCode.STATS_INVALID_RANGE);
     var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
     return cached(
-        "class-share-trend:" + days + ":" + today,
+        "class-share-trend:" + days + ":" + today + ":era" + era,
         ClassShareTrendResult.class,
         () -> {
-          if (dailySnapshots == null) return new ClassShareTrendResult(days, List.of());
+          if (dailySnapshots == null) return new ClassShareTrendResult(days, era, List.of());
           var dates =
-              dailySnapshots.shares(today.minusDays(days - 1)).stream()
+              dailySnapshots.shares(today.minusDays(days - 1), era).stream()
                   .map(
                       day ->
                           new ClassShareDay(
@@ -746,7 +748,7 @@ public class StatsQueryService {
                                                   : share(row.characters(), day.population())))
                                   .toList()))
                   .toList();
-          return new ClassShareTrendResult(days, dates);
+          return new ClassShareTrendResult(days, era, dates);
         });
   }
 
@@ -756,7 +758,10 @@ public class StatsQueryService {
   public record ClassShareDay(
       java.time.LocalDate date, long population, List<ClassShare> classes) {}
 
-  public record ClassShareTrendResult(int days, List<ClassShareDay> dates) {}
+  /**
+   * @param era 요청한 데이터 시기(행에서 읽지 않음)
+   */
+  public record ClassShareTrendResult(int days, int era, List<ClassShareDay> dates) {}
 
   /** 캐릭터 순위 기록의 기간(일, 오늘 포함) = 순위 보관 기간. */
   public static final int RANK_HISTORY_DAYS = DailySnapshotService.KEEP_RANK_DAYS;
@@ -764,10 +769,10 @@ public class StatsQueryService {
   /**
    * 캐릭터 순위 기록(v0.3.20, 보안 12-03): 이름·서버가 같은 캐릭터의 일별 스냅숏 순위(오늘 포함 RANK_HISTORY_DAYS일 안, 날짜순). 처리정지
    * 목록은 요청마다 질의에서 바로 보고, 날짜는 지금 목록 값으로 만든 날만이다. 모르는 캐릭터·처리정지 캐릭터·기록 없는 캐릭터는 모두 같은 빈 목록이다(있는지 없는지를
-   * 드러내지 않음). 캐시하지 않는다(색인 한 번 읽기). 로그에 이름을 남기지 않고 결과(points·empty)만 센다.
+   * 드러내지 않음). 캐시하지 않는다(색인 한 번 읽기). 로그에 이름을 남기지 않고 결과(points·empty)만 센다. era 시기에 만든 날짜만 준다(12-04).
    */
   public RankHistoryResult characterRankHistory(
-      String characterName, String serverName, Metric metric) {
+      String characterName, String serverName, Metric metric, int era) {
     var today = java.time.LocalDate.now(clock.withZone(DailySnapshotService.KST));
     var points =
         dailySnapshots == null
@@ -778,16 +783,20 @@ public class StatsQueryService {
                         characterName,
                         serverName,
                         metric.name(),
-                        today.minusDays(RANK_HISTORY_DAYS - 1)));
+                        today.minusDays(RANK_HISTORY_DAYS - 1),
+                        era));
     if (meters != null)
       meters
           .counter("loakraken.stats.rank_history", "outcome", points.isEmpty() ? "empty" : "points")
           .increment();
-    return new RankHistoryResult(metric, RANK_HISTORY_DAYS, List.copyOf(points));
+    return new RankHistoryResult(metric, RANK_HISTORY_DAYS, era, List.copyOf(points));
   }
 
+  /**
+   * @param era 요청한 데이터 시기(행에서 읽지 않음: 처리정지·모르는 캐릭터도 같은 응답)
+   */
   public record RankHistoryResult(
-      Metric metric, int days, List<DailySnapshotPort.RankPoint> points) {}
+      Metric metric, int days, int era, List<DailySnapshotPort.RankPoint> points) {}
 
   /**
    * 수집품(내실) 랭킹(#295). 조건 중 server·activeDays만 쓴다. 모집단은 원정대(또는 캐릭터 행) 수이고, 30 미만이면
@@ -1535,7 +1544,9 @@ public class StatsQueryService {
         cached("coverage", StatsPort.Coverage.class, stats::coverage));
   }
 
-  private <T> T cached(String baseKey, Class<T> type, Supplier<T> loader) {
+  private <T> T cached(String key0, Class<T> type, Supplier<T> loader) {
+    // 데이터 시기가 바뀌면(2부) 개편 전에 센 값을 지금 값으로 내주지 않는다: 지금 시기를 모든 키에 넣는다(12-04).
+    var baseKey = key0 + ":e" + gameEra.current();
     // 처리정지 목록이 바뀌면 집계(수·순서)도 바로 새로 센다: 목록 내용 값을 키에 넣는다(#757).
     var key = baseKey + ":x" + guard(stats::exclusionRevision);
     var hit = cache.find(key, type);
@@ -1554,6 +1565,12 @@ public class StatsQueryService {
   private record Revised<T>(String revision, T value) {}
 
   private StatsSnapshot snapshot = StatsSnapshot.DIRECT;
+  private GameEra gameEra = GameEra.FIRST;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gameEra(GameEra gameEra) {
+    this.gameEra = gameEra;
+  }
 
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void snapshot(StatsSnapshot snapshot) {

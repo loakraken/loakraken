@@ -83,6 +83,10 @@ lostark:
     suffixes: ${CRAWLER_VERIFY_SUFFIXES:googlebot.com,google.com,search.msn.com,applebot.apple.com}
     timeout: ${CRAWLER_VERIFY_TIMEOUT:300ms}
 
+# 데이터 시기(2부 대비): 1 개편 전, 2 2부부터. 숫자 1..2만, 아니면 시작하지 않는다. 2부 날 점검 중 2로 바꾼다.
+game:
+  era: ${GAME_ERA:1}
+
 character:
   snapshots:
     enabled: ${CHARACTER_SNAPSHOTS_ENABLED:false}

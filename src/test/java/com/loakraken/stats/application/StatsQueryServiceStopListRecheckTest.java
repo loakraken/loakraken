@@ -74,7 +74,8 @@ class StatsQueryServiceStopListRecheckTest {
                 null,
                 null,
                 null,
-                null)));
+                null)),
+        null);
   }
 
   @BeforeEach

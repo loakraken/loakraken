@@ -301,7 +301,7 @@ services:
       SPEC_UP_WARMUP_ENABLED: ${SPEC_UP_WARMUP_ENABLED:-true}
       # 스펙업 추천 순서 '점수 효율'(sort=KRAKEN). 기본 끔. 계산 검증 켠 재실행·QA 뒤 켠다(KRAKEN_SCORE_ENABLED도 켜져 있어야 함).
       SPEC_UP_SUPPORT_ORDER_ENABLED: ${SPEC_UP_SUPPORT_ORDER_ENABLED:-false}
-      # 스펙업에서 뺄 단계 종류(쉼표 목록, 게임 업데이트로 없어지는 시스템). 기본 빈 값 = 지금과 같음. 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL.
+      # 스펙업에서 뺄 단계 종류(쉼표 목록, 게임 업데이트로 없어지는 시스템). 기본 빈 값 = 지금과 같음. 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL(2부 날 값), 개편 규칙을 기다리는 EQUIPMENT_REFINE·ARM_GUARD·ENGRAVING_LEVEL(기본은 넣지 않음).
       SPEC_UP_REMOVED_KINDS: ${SPEC_UP_REMOVED_KINDS:-}
       # 경매장 스위치(2부 대비). 기본 켬. 2부 날 공식 경매장이 닫히면 false(정확히 false일 때만 꺼짐): 경매장 공식 호출 0, 보석 비용 PRICE_PENDING.
       MARKET_AUCTION_ENABLED: ${MARKET_AUCTION_ENABLED:-true}

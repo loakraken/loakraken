@@ -301,7 +301,11 @@ class GameEraIntegrationTest {
     var old = insert("시기원정나", "3000.00", 1, now.minus(1, ChronoUnit.HOURS));
     best(old, "3500.00");
 
-    var data = data("/api/v1/characters/roster-combat-power?characterName=" + enc("시기원정가"));
+    var response = get("/api/v1/characters/roster-combat-power?characterName=" + enc("시기원정가"));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    // 웹 계약 고정용: previousEra=true 줄이 있는 응답(시기 2).
+    ApiContractFixture.write("roster-combat-power-previous-era.json", response.body());
+    var data = mapper.readTree(response.body()).path("data");
     var items = data.path("items");
     assertThat(items.at("/0/combatPower").decimalValue()).isEqualByComparingTo("3100.00");
     assertThat(items.at("/0/previousEra").asBoolean()).isFalse();

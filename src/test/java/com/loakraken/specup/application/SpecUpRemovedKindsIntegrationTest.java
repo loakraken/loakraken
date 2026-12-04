@@ -43,7 +43,15 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
     })
 class SpecUpRemovedKindsIntegrationTest {
   private static final String SWITCH = "removed-kinds-test";
-  private static final Set<String> FIVE = SpecUpRemovedKinds.REMOVABLE;
+
+  /** 공지 13608이 없앤다고 한 다섯 종류. */
+  private static final Set<String> FIVE =
+      Set.of(
+          "EQUIPMENT_ADVANCED_REFINE",
+          "EQUIPMENT_QUALITY",
+          "POLISH",
+          "ABILITY_STONE",
+          "KARMA_LEVEL");
 
   @Autowired SpecUpService specUp;
   @Autowired SpecUpGoalService goal;
@@ -76,9 +84,15 @@ class SpecUpRemovedKindsIntegrationTest {
     return list + "\n" + efficiency + "\n" + delta;
   }
 
+  /** 빼기에 쓰는 종류: 팔 보호구 재련 줄(목록 종류 EQUIPMENT_REFINE, 변경 종류 ARM_GUARD)은 ARM_GUARD. */
+  private static String removalKind(SpecUpService.Candidate candidate) {
+    return SpecUpRemovedKinds.kindOf(
+        candidate.kind(), candidate.change() == null ? null : candidate.change().kind().name());
+  }
+
   private static Set<String> listKinds(SpecUpService.Guide guide) {
     var kinds = new TreeSet<String>();
-    for (var candidate : guide.candidates()) kinds.add(candidate.kind());
+    for (var candidate : guide.candidates()) kinds.add(removalKind(candidate));
     return kinds;
   }
 
@@ -125,7 +139,7 @@ class SpecUpRemovedKindsIntegrationTest {
     assertThat(listKinds(list)).doesNotContainAnyElementsOf(FIVE).isEqualTo(keptBefore);
     // 남은 줄은 뺀 종류가 없을 때와 같은 줄이다(값까지).
     var keptRows =
-        fullList.candidates().stream().filter(row -> !FIVE.contains(row.kind())).toList();
+        fullList.candidates().stream().filter(row -> !FIVE.contains(removalKind(row))).toList();
     assertThat(list.candidates()).containsExactlyInAnyOrderElementsOf(keptRows);
     assertThat(specUp.polishSteps(snapshot)).isEmpty();
 
@@ -138,5 +152,37 @@ class SpecUpRemovedKindsIntegrationTest {
     removed(null);
     assertThat(specUp.guideSignature(snapshot, SpecUpService.Sort.EFFICIENCY, null, Set.of()))
         .isNotEqualTo(keyOn);
+  }
+
+  /**
+   * 공지 13608이 개편만 알리고 규칙은 아직 없는 세 종류(재련·팔 보호구 재련·각인, PM 총괄 12-04). 2부 업데이트 노트를 보고 배포 없이 설정으로 숨길 수
+   * 있게 한다. 하나씩 넣으면 그 종류만 빠지고 나머지 줄은 값까지 그대로다. 팔 보호구 재련 줄은 목록 종류가 EQUIPMENT_REFINE이라 변경 종류로 가른다.
+   */
+  @Test
+  void 개편되는_종류는_하나씩_넣으면_그_종류만_빠진다() {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var snapshot = sample.sample();
+
+    removed(null);
+    var fullList = specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true);
+    var fullKinds = listKinds(fullList);
+    var reworked = List.of("EQUIPMENT_REFINE", "ARM_GUARD", "ENGRAVING_LEVEL");
+    // 묶음 캐릭터가 세 종류의 줄을 모두 갖는지 먼저 본다(시험이 가르는 값인지).
+    assertThat(fullKinds).containsAll(reworked);
+
+    for (var kind : reworked) {
+      removed(kind);
+      var list = specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true);
+      var expected = new TreeSet<>(fullKinds);
+      expected.remove(kind);
+      assertThat(listKinds(list)).as(kind).isEqualTo(expected);
+      var keptRows =
+          fullList.candidates().stream().filter(row -> !kind.equals(removalKind(row))).toList();
+      assertThat(list.candidates()).as(kind).containsExactlyInAnyOrderElementsOf(keptRows);
+      for (var pick : List.of(SpecUpGoalService.Pick.EFFICIENCY, SpecUpGoalService.Pick.DELTA))
+        assertThat(pathKinds(goal.uncachedPath(snapshot, pick, 30)))
+            .as("%s %s", kind, pick)
+            .doesNotContain(kind);
+    }
   }
 }

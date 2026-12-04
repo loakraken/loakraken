@@ -1012,7 +1012,12 @@ public class SpecUpService {
     others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = removedKinds();
-    if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
+    if (!removed.isEmpty())
+      planned.removeIf(
+          plan ->
+              removed.removes(
+                  SpecUpRemovedKinds.kindOf(
+                      plan.kind(), plan.change() == null ? null : plan.change().kind().name())));
 
     // 점수를 낼 수 없으면 KRAKEN도 효율 순으로 되돌리고 그 이유를 응답에 둔다.
     var sort = requested == Sort.KRAKEN && !krakenContext.available() ? Sort.EFFICIENCY : requested;

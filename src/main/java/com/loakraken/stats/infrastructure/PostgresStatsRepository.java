@@ -964,42 +964,36 @@ class PostgresStatsRepository implements StatsPort {
   }
 
   @Override
-  public EmblemEquip emblemEquip(String server, Instant since) {
-    // 휘장 정보를 관측한(emblems_observed_at) 공개 캐릭터 중 since 뒤에 프로필을 받은 캐릭터가 모집단이다.
-    String base =
-        """
-        WITH members AS (
-          SELECT c.character_id FROM characters c
-          WHERE c.emblems_observed_at IS NOT NULL AND c.profile_refreshed_at >= :since
-            AND (CAST(:server AS VARCHAR) IS NULL OR c.server_name = CAST(:server AS VARCHAR))
-            AND NOT EXISTS (
-              SELECT 1 FROM public_exclusion e
-              WHERE e.character_name = c.character_name AND (e.server_name IS NULL OR e.server_name = c.server_name)))
-        """;
+  public EmblemEquip emblemEquip(StatsConditions conditions, Instant since) {
+    // 모집단 = 다른 통계·헤더와 같은 공통 모집단(조건 전부, 지금 시기) 가운데 휘장 정보를 관측한(emblems_observed_at) 캐릭터(QA P2-1).
+    // 그래서 휘장 표본은 같은 조건의 헤더 표본을 넘지 않고, 역할·직업·레벨·대표만 같은 필터가 모두 적용된다.
+    String members =
+        ", members AS (SELECT p.character_id FROM pop p JOIN characters c ON c.character_id = p.character_id"
+            + " WHERE c.emblems_observed_at IS NOT NULL) ";
     long[] counts = {0, 0};
-    jdbc.sql(
-            base
+    population(conditions, since)
+        .statement(
+            members
                 + """
             SELECT COUNT(*),
               COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM character_emblem x WHERE x.character_id = m.character_id))
             FROM members m
-            """)
-        .param("since", since.atOffset(ZoneOffset.UTC))
-        .param("server", server)
+            """,
+            jdbc)
         .query(
             (ResultSet row) -> {
               counts[0] = row.getLong(1);
               counts[1] = row.getLong(2);
             });
     var emblems =
-        jdbc.sql(
-                base
+        population(conditions, since)
+            .statement(
+                members
                     + """
                 SELECT x.icon_url, COUNT(*) AS n FROM character_emblem x JOIN members m ON m.character_id = x.character_id
                 GROUP BY x.icon_url ORDER BY n DESC, x.icon_url COLLATE "C"
-                """)
-            .param("since", since.atOffset(ZoneOffset.UTC))
-            .param("server", server)
+                """,
+                jdbc)
             .query((row, index) -> new EmblemRow(row.getString(1), row.getLong(2)))
             .list();
     return new EmblemEquip(counts[0], counts[1], emblems);

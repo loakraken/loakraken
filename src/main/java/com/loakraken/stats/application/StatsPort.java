@@ -526,6 +526,9 @@ public interface StatsPort {
   /** population: since 뒤에 프로필과 휘장 정보를 관측한 공개 캐릭터 수. withoutEmblem: 그중 휘장이 없는 캐릭터 수. */
   record EmblemEquip(long population, long withoutEmblem, List<EmblemRow> emblems) {}
 
-  /** 휘장 장착 분포. 캐릭터 단위(휘장은 캐릭터 프로필마다 있다). 공식 호출 없음. */
-  EmblemEquip emblemEquip(String server, Instant since);
+  /**
+   * 휘장 장착 분포. 캐릭터 단위(휘장은 캐릭터 프로필마다 있다). 모집단은 다른 통계와 같은 공통 모집단(조건 전부) 가운데 휘장 정보를 관측한 캐릭터다(QA P2-1).
+   * 공식 호출 없음.
+   */
+  EmblemEquip emblemEquip(StatsConditions conditions, Instant since);
 }

@@ -75,6 +75,19 @@ class StatsQueryServiceSnapshotKeyTest {
     assertThat(revisionInside).contains(true);
   }
 
+  /** 휘장 분포를 공통 모집단으로 바꿨다(QA P2-1): 배포 전 캐시(옛 모집단)를 다시 쓰지 않게 열쇠 이름이 emblems2:다. */
+  @Test
+  void 휘장_분포_열쇠는_모집단을_바꾼_뒤의_새_이름이다() {
+    when(port.coverage()).thenReturn(new StatsPort.Coverage(10, 10, 1));
+    when(port.exclusionRevision()).thenReturn("r");
+    when(port.emblemEquip(any(), any())).thenReturn(new StatsPort.EmblemEquip(0, 0, List.of()));
+    var service = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    service.emblemEquip(conditions);
+
+    var emblemKeys = savedKeys.stream().filter(key -> key.startsWith("emblems")).toList();
+    assertThat(emblemKeys).isNotEmpty().allMatch(key -> key.startsWith("emblems2:"));
+  }
+
   @Test
   void 열쇠에_데이터_시기가_들어가_시기가_바뀌면_전에_센_값을_쓰지_않는다() {
     when(port.coverage()).thenReturn(new StatsPort.Coverage(10, 10, 1));

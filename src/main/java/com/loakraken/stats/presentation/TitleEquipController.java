@@ -129,7 +129,8 @@ public class TitleEquipController {
                           entry == null ? null : entry.parentTitle(),
                           entry == null ? null : entry.condition());
                     })
-                .toList()));
+                .toList(),
+            TITLE_FILTERS));
   }
 
   @GetMapping(value = "/api/v1/titles/equipped/dates", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -154,29 +155,24 @@ public class TitleEquipController {
   @Operation(
       summary = "휘장 장착 분포",
       description =
-          "activeDays 안에 프로필(휘장 정보 포함)을 관측한 공개 캐릭터 N명(meta.population) 가운데 휘장마다 장착한 캐릭터 수와 비율입니다. 캐릭터 단위입니다. "
+          "통계 공통 필터(서버·역할·직업·기간·아이템 레벨·전투력·대표만)에 맞는 캐릭터 가운데 휘장 정보를 관측한 공개 캐릭터 N명(meta.population)에서 휘장마다 장착한 캐릭터 수와 비율입니다. 다른 통계와 같은 모집단이라 같은 조건의 헤더 표본을 넘지 않습니다. 캐릭터 단위입니다. appliedFilters는 적용한 필터입니다. "
               + "공식 프로필에는 휘장 이름이 없어 공식 아이콘 주소(iconUrl)가 휘장을 구분합니다(주소만 주고 이미지는 저장하지 않음). 장착 중인 휘장만 알 수 있어 가진 휘장 전체는 알 수 없습니다. "
               + "모집단이 30 미만이면 sampleStatus=COLLECTING이지만 비율은 그대로 줍니다(참고값). "
               + "장착 캐릭터가 5명 미만인 휘장은 emblems에 없고 hidden에 합쳐집니다(한 사람을 드러내지 않게). emblems는 많은 순으로 limit개까지입니다(기본 20, 최대 50). "
               + "400 INVALID_REQUEST·STATS_INVALID_RANGE, 503 STATS_UNAVAILABLE")
   @StatsController.StandardErrors
   public ApiResponse<EmblemEquipResponse> emblems(
-      @Parameter(description = "서버 이름. 없으면 전체")
-          @RequestParam(required = false)
-          @Size(max = 16)
-          @jakarta.validation.constraints.Pattern(regexp = "[\\p{L}\\p{N}]+")
-          String server,
-      @Parameter(description = "최근 며칠 안에 관측한 캐릭터(7·30·90, 기본 30)") @RequestParam(required = false)
-          Integer activeDays,
+      @jakarta.validation.Valid
+          @org.springframework.web.bind.annotation.ModelAttribute
+          @org.springdoc.core.annotations.ParameterObject
+          StatsFilterRequest filter,
       @Parameter(description = "보여 줄 휘장 수(기본 20, 최대 50)")
           @RequestParam(required = false)
           @jakarta.validation.constraints.Min(1)
           @jakarta.validation.constraints.Max(MAX_EMBLEM_LIMIT)
           Integer limit) {
-    var conditions =
-        new StatsConditions(
-            server, null, null, ActiveDays.of(activeDays), null, null, null, null, false);
-    var result = stats.emblemEquip(conditions);
+    // 공통 필터 전부를 쓴다(다른 통계·헤더와 같은 모집단, QA P2-1).
+    var result = stats.emblemEquip(filter.toConditions());
     int max = limit == null ? DEFAULT_EMBLEM_LIMIT : limit;
     // 캐시한 전체 목록(많은 순)에서 5명 미만 칸을 숨기고(hidden에 합침), 보이는 칸을 limit개까지 자른다(직업 빌드 통계의 칸과 같은 규칙, PM 총괄
     // 12-02).
@@ -206,8 +202,28 @@ public class TitleEquipController {
                         .multiply(BigDecimal.valueOf(100))
                         .divide(BigDecimal.valueOf(population), 2, java.math.RoundingMode.HALF_UP)),
             max,
-            EMBLEM_MIN_CELL));
+            EMBLEM_MIN_CELL,
+            EMBLEM_FILTERS));
   }
+
+  /** 휘장 표에 적용하는 필터: 공통 필터 전부(요청 이름 그대로). */
+  static final List<String> EMBLEM_FILTERS =
+      List.of(
+          "server",
+          "role",
+          "className",
+          "activeDays",
+          "itemLevelMin",
+          "itemLevelMax",
+          "combatPowerMin",
+          "combatPowerMax",
+          "representativeOnly");
+
+  /** 칭호 표에 적용하는 필터: 원정대 단위·일별 스냅숏이라 서버·기간만. */
+  static final List<String> TITLE_FILTERS = List.of("server", "activeDays");
+
+  static final String APPLIED_FILTERS =
+      "이 표에 적용한 필터(요청 파라미터 이름). 화면은 여기 없는 공통 필터를 이 표에서는 적용되지 않는다고 보이거나 숨긴다";
 
   public record EmblemEquipResponse(
       StatsResponses.StatsMetaResponse meta,
@@ -217,7 +233,8 @@ public class TitleEquipController {
       @Schema(description = "5명 미만이라 emblems에서 뺀 휘장들의 합(limit으로 잘린 휘장은 들지 않음)")
           EmblemHiddenResponse hidden,
       @Schema(description = "적용한 limit(기본 20, 최대 50)", example = "20") int limit,
-      @Schema(description = "한 칸에 보이려면 필요한 최소 장착 캐릭터 수", example = "5") int minCell) {}
+      @Schema(description = "한 칸에 보이려면 필요한 최소 장착 캐릭터 수", example = "5") int minCell,
+      @Schema(description = APPLIED_FILTERS) List<String> appliedFilters) {}
 
   public record EmblemHiddenResponse(
       @Schema(description = "숨긴 휘장들의 장착 캐릭터 수 합. 한 캐릭터가 휘장을 여럿 달면 여러 칸에 들어 사람 수가 아님")
@@ -247,7 +264,8 @@ public class TitleEquipController {
           @OptionalResponse
           LocalDate snapshotDate,
       @Schema(description = "장착이 확인된 칭호(원정대 수 내림차순, 같으면 칭호 문자열의 코드 포인트 순)")
-          List<EquippedTitleResponse> titles) {}
+          List<EquippedTitleResponse> titles,
+      @Schema(description = APPLIED_FILTERS) List<String> appliedFilters) {}
 
   public record TitleSnapshotDatesResponse(
       @Schema(description = "일별 스냅숏이 있는 KST 날짜(최신순, 최대 90개). 기록을 켠 날부터 쌓인다")

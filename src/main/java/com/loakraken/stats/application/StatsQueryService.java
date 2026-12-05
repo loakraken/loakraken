@@ -1132,8 +1132,8 @@ public class StatsQueryService {
   static final int TITLE_RECENT_DAYS = 30;
 
   /**
-   * 휘장 장착 분포. 조건 중 server·activeDays만 쓴다. 캐릭터 단위이고 휘장 정보를 관측한 캐릭터만 모집단이다. 공식 프로필에는 휘장 이름이 없어 아이콘
-   * 주소가 묶음 기준이다. 30 미만이면 COLLECTING이지만 비율은 그대로(참고값).
+   * 휘장 장착 분포. 조건을 모두 쓴다(다른 통계와 같은 공통 모집단, QA P2-1). 캐릭터 단위이고 그 가운데 휘장 정보를 관측한 캐릭터만 모집단이다. 공식 프로필에는
+   * 휘장 이름이 없어 아이콘 주소가 묶음 기준이다. 30 미만이면 COLLECTING이지만 비율은 그대로(참고값).
    */
   public EmblemEquipResult emblemEquip(StatsConditions conditions) {
     return cached(
@@ -1141,7 +1141,7 @@ public class StatsQueryService {
         EmblemEquipResult.class,
         () -> {
           var now = clock.instant();
-          var result = stats.emblemEquip(conditions.server(), conditions.since(now));
+          var result = stats.emblemEquip(conditions, conditions.since(now));
           long population = result.population();
           return new EmblemEquipResult(
               meta(conditions, population, now),

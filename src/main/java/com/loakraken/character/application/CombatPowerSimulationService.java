@@ -2305,6 +2305,21 @@ public class CombatPowerSimulationService {
        * 목록이 null이다(스펙업 코어 줄 Δ크라켄 점수, PM 총괄 12-01 계획 (a) 2단계).
        */
       List<Map<String, Integer>> baseLevels) {
+    /**
+     * 상태별 표는 이름 쌍 순서로 고정한다(PM 총괄 12-05). meanGainPct는 표를 도는 순서대로 더하므로, Map.copyOf처럼 도는 순서가 JVM마다 다른
+     * 맵이면 마지막 비트가 흔들려 같은 두 교체의 순서가 다시 띄울 때마다 바뀔 수 있다. 표는 상태마다 최대 6개라 만드는 비용은 작다.
+     */
+    public GemSwapEvaluator {
+      if (gemsRatios != null)
+        gemsRatios = gemsRatios.stream().map(GemSwapEvaluator::byName).toList();
+    }
+
+    private static Map<String, double[][]> byName(Map<String, double[][]> tables) {
+      return tables == null
+          ? null
+          : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(tables));
+    }
+
     /** 상태별 옵션 레벨 없이(Δ크라켄 점수 분포 없음). */
     public GemSwapEvaluator(
         int slotIndex,

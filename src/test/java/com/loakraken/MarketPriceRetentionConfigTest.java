@@ -12,8 +12,7 @@ import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.core.io.FileSystemResource;
 
 /**
- * 거래소 일별 시세 표 보관 기간(#1337): 운영 배포가 넘길 수 있고 기본은 꺼짐(off)·400일이다. 날짜 색인은 쓰기를 막지 않게 따로, 트랜잭션 밖에서 만든다(보안
- * 12-05).
+ * 거래소 일별 시세 표 보관 기간(#1337): 운영 배포가 넘길 수 있고 기본은 꺼짐(off)·400일이다. 날짜 색인은 트랜잭션 안의 일반 색인이다(PM 총괄 12-05).
  */
 class MarketPriceRetentionConfigTest {
   static final Map<String, String> KEYS =
@@ -54,8 +53,12 @@ class MarketPriceRetentionConfigTest {
         });
   }
 
+  /**
+   * 날짜 색인은 트랜잭션 안의 일반 CREATE INDEX로 만든다(PM 총괄 12-05). CONCURRENTLY는 Flyway 기본 잠금(마이그레이션 내내 열린
+   * 트랜잭션)을 기다리며 멈춘다(CI 15분 초과). 표가 작아(약 66만 행) 몇 초면 되고, 실패하면 통째로 되돌아가 INVALID 색인이 남지 않는다.
+   */
   @Test
-  void 날짜_색인은_따로_트랜잭션_밖에서_CONCURRENTLY로_만든다() throws IOException {
+  void 날짜_색인은_트랜잭션_안에서_일반_색인으로_만든다() throws IOException {
     var dir = Path.of("src/main/resources/db/migration");
     var sql = dir.resolve("V38__add_market_price_daily_kst_date_index.sql");
     assertThat(sql).exists();
@@ -66,13 +69,12 @@ class MarketPriceRetentionConfigTest {
             .filter(line -> !line.isEmpty() && !line.startsWith("--"))
             .toList();
     assertThat(statements)
-        .containsExactly(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_market_price_daily_kst_date ON market_price_daily (kst_date);");
-    assertThat(
-            Files.readString(
-                    dir.resolve("V38__add_market_price_daily_kst_date_index.sql.conf"),
-                    StandardCharsets.UTF_8)
-                .strip())
-        .isEqualTo("executeInTransaction=false");
+        .first()
+        .isEqualTo(
+            "CREATE INDEX IF NOT EXISTS idx_market_price_daily_kst_date ON market_price_daily (kst_date);");
+    assertThat(statements).noneMatch(line -> line.toUpperCase().contains("CONCURRENTLY"));
+    assertThat(statements.subList(1, statements.size()))
+        .allMatch(line -> line.startsWith("COMMENT ON TABLE market_price_daily IS "));
+    assertThat(dir.resolve("V38__add_market_price_daily_kst_date_index.sql.conf")).doesNotExist();
   }
 }

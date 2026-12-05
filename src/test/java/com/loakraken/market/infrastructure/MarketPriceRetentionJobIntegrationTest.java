@@ -103,9 +103,53 @@ class MarketPriceRetentionJobIntegrationTest {
                 .counter()
                 .count())
         .isEqualTo(1.0);
-    // 정확히 true도 켜짐이다.
+    assertThat(registry.get("loakraken.market.price_retention_rows").counter().count())
+        .isEqualTo(2.0);
+    // 다시 돌리면 지울 행이 없다.
+    assertThat(job("on", true).run()).isZero();
+    // 정확히 true도 켜짐이다(처음 상태로 다시 심고 본다).
+    정리();
     seed();
-    assertThat(job("true", true).run()).isZero();
+    assertThat(job("true", true).run()).isEqualTo(2);
+  }
+
+  /** 트랜잭션을 열지 못해도(DataAccessException이 아닌 TransactionException) 실패로 세고, 예외를 밖으로 내지 않는다. */
+  @Test
+  void 트랜잭션을_열지_못하면_failed로_센다() {
+    seed();
+    var broken =
+        new TransactionTemplate() {
+          @Override
+          public <T> T execute(
+              org.springframework.transaction.support.TransactionCallback<T> action) {
+            throw new org.springframework.transaction.CannotCreateTransactionException("시험");
+          }
+        };
+    var job =
+        new MarketPriceRetentionJob(
+            new MarketPriceRetentionProperties("on", 400),
+            jdbc,
+            broken,
+            new LeaderLease() {
+              @Override
+              public boolean hold(String name, Duration ttl) {
+                return true;
+              }
+
+              @Override
+              public void release(String name) {}
+            },
+            registry,
+            Clock.system(KST));
+    assertThat(job.run()).isZero();
+    assertThat(
+            registry
+                .get("loakraken.market.price_retention")
+                .tag("outcome", "failed")
+                .counter()
+                .count())
+        .isEqualTo(1.0);
+    assertThat(dates()).hasSize(6);
   }
 
   @Test

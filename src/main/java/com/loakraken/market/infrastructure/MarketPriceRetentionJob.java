@@ -12,6 +12,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -74,26 +75,29 @@ class MarketPriceRetentionJob {
   long run() {
     if (!properties.on()) return outcome("off", 0);
     if (!lease.hold(LEASE, Duration.ofHours(1))) return outcome("not_leader", 0);
+    long deleted = 0;
     try {
       if (!indexValid()) {
         log.warn("event=market_price_retention_skipped reason=index_invalid");
         return outcome("index_invalid", 0);
       }
       var cutoff = LocalDate.now(clock.withZone(KST)).minusDays(properties.days());
-      long deleted = 0;
       for (int batch = 0; batch < MAX_BATCHES; batch++) {
         var rows = deleteBatch(cutoff);
         deleted += rows;
+        // 묶음마다 센다: 중간에 실패해도 이미 커밋된 행은 지표에 남는다.
+        registry.counter("loakraken.market.price_retention_rows").increment(rows);
         if (rows < BATCH) break;
       }
       log.info("event=market_price_retention deleted={}", deleted);
-      registry.counter("loakraken.market.price_retention_rows").increment(deleted);
       return outcome("deleted", deleted);
-    } catch (DataAccessException exception) {
+    } catch (DataAccessException | TransactionException exception) {
+      // 트랜잭션을 열지 못한 경우(TransactionException)도 같은 실패로 센다. 예외는 유형 이름만 남긴다.
       log.warn(
-          "event=market_price_retention_failed exceptionType={}",
+          "event=market_price_retention_failed deleted={} exceptionType={}",
+          deleted,
           exception.getClass().getSimpleName());
-      return outcome("failed", 0);
+      return outcome("failed", deleted);
     }
   }
 
@@ -115,13 +119,14 @@ class MarketPriceRetentionJob {
     return rows == null ? 0 : rows;
   }
 
-  /** 날짜 색인이 있고 쓸 수 있는가(CONCURRENTLY로 만들다 실패하면 INVALID로 남는다). */
+  /** 날짜 색인이 이 표에 있고 쓸 수 있는가(누가 지웠거나 손으로 다시 만들다 INVALID로 남은 경우를 막는다). */
   boolean indexValid() {
     return jdbc.sql(
             """
             SELECT COALESCE(bool_and(i.indisvalid AND i.indisready), false)
-            FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
-            WHERE c.relname = :name
+            FROM pg_index i
+            WHERE i.indexrelid = to_regclass(CAST(:name AS text))
+              AND i.indrelid = 'market_price_daily'::regclass
             """)
         .param("name", INDEX)
         .query(Boolean.class)

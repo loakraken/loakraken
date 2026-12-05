@@ -27,4 +27,14 @@ class MarketPriceDailyIndexIntegrationTest {
             .list();
     assertThat(valid).containsExactly(true);
   }
+
+  @Test
+  void 표_설명은_보관_작업을_말한다() {
+    // V38이 V33의 표 설명("지우지 않는다")을 바꾼다.
+    var comment =
+        jdbc.sql("SELECT obj_description('market_price_daily'::regclass, 'pg_class')")
+            .query(String.class)
+            .single();
+    assertThat(comment).contains("보관 일수").doesNotContain("지우지 않는다");
+  }
 }

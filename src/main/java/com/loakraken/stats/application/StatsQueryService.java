@@ -1137,7 +1137,8 @@ public class StatsQueryService {
    */
   public EmblemEquipResult emblemEquip(StatsConditions conditions) {
     return cached(
-        "emblems:" + key(conditions),
+        // emblems2: 공통 모집단으로 바꾼 뒤(QA P2-1) 배포 전 캐시(더 큰 옛 모집단)를 다시 쓰지 않게 열쇠 이름을 바꿨다.
+        "emblems2:" + key(conditions),
         EmblemEquipResult.class,
         () -> {
           var now = clock.instant();

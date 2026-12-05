@@ -102,6 +102,34 @@ class GemSwapSupportOracleTest {
     return list;
   }
 
+  /** 둘째 경우: 혼돈 코어, 젬 등급이 다르고(희귀·영웅·희귀) 목표 점수도 다르다. 혼돈 젬 종류마다 값이 다르다. */
+  static final String ORACLE_CHAOS = "specup/support-swap-oracle-chaos.txt";
+
+  private static final CharacterLoadout.GridSlot CHAOS_CORE =
+      new CharacterLoadout.GridSlot(
+          1,
+          null,
+          "혼돈의 달 코어 : 시험",
+          14,
+          "유물",
+          List.of(
+              new CharacterLoadout.GridGem(0, null, true, "희귀"),
+              new CharacterLoadout.GridGem(1, null, true, "영웅"),
+              new CharacterLoadout.GridGem(2, null, true, "희귀")),
+          null,
+          null);
+
+  private static List<ArkGridGemPriceService.Price> chaosPrices() {
+    var list = new ArrayList<ArkGridGemPriceService.Price>();
+    long step = 0;
+    for (var type : GemRankingService.CHAOS_TYPES) {
+      list.add(new ArkGridGemPriceService.Price(1, type, "영웅", 110_000 + 9_000 * step, AT));
+      list.add(new ArkGridGemPriceService.Price(2, type, "희귀", 18_000 + 4_000 * step, AT));
+      step++;
+    }
+    return list;
+  }
+
   /** 정해진 순서로 더하는 Δ서포터 점수(끝마다 값이 다르게). 부른 수를 센다. */
   private static final class Valuer implements CorePointPricing.SupportValuer {
     final AtomicInteger calls = new AtomicInteger();
@@ -184,6 +212,32 @@ class GemSwapSupportOracleTest {
         Path.of("build", "support-swap-calls.txt"),
         String.valueOf(valuer.calls.get()),
         StandardCharsets.UTF_8);
+  }
+
+  /** 둘째 경우(PM 총괄 12-05 요청 범위 넓힘): 혼돈 코어·다른 젬 등급·다른 목표에서도 고치기 전 결과와 글자까지 같다. */
+  @Test
+  void 혼돈_코어와_다른_젬_등급에서도_고치기_전_결과와_글자까지_같다() throws Exception {
+    when(simulator.gemSwapEvaluator(any(), anyInt(), anyInt(), anyString()))
+        .thenAnswer(call -> evaluator(call.getArgument(2), call.getArgument(3)));
+    ArkGridGemPriceSource source = GemSwapSupportOracleTest::chaosPrices;
+    var pricing = new GemSwapCorePointPricing(simulator, source);
+    var swaps =
+        pricing.swaps(supporter(), CHAOS_CORE, List.of(15, 16, 17, 18, 19, 20), new Valuer());
+    var actual = render(swaps);
+    var written = Path.of("build", "support-swap-actual-chaos.txt");
+    Files.createDirectories(written.getParent());
+    Files.writeString(written, actual, StandardCharsets.UTF_8);
+    assertThat(swaps).isNotEmpty();
+    var oracle = new ClassPathResource(ORACLE_CHAOS);
+    assertThat(oracle.exists()).as("oracle " + ORACLE_CHAOS).isTrue();
+    assertThat(actual)
+        .isEqualTo(oracle.getContentAsString(StandardCharsets.UTF_8).replace("\r\n", "\n"));
+  }
+
+  /** 만든 시간 지표의 role 태그(PM 총괄 12-05): 이 서포터는 support로 나뉜다(딜러는 dealer, 통합 시험). */
+  @Test
+  void 만든_시간_role_태그는_서포터면_support다() throws Exception {
+    assertThat(SpecUpService.guideRole(supporter())).isEqualTo(SpecUpService.GUIDE_ROLE_SUPPORT);
   }
 
   private static CharacterResult supporter() throws Exception {

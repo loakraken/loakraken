@@ -155,11 +155,19 @@ class SpecUpGuideCacheSeatIntegrationTest {
     for (var timer : meters.find("loakraken.spec_up.guide_build").timers())
       views.add(timer.getId().getTag("view"));
     assertThat(views).containsExactly("list", "row");
+    // role 태그(PM 총괄 12-05): 서포터 줄의 p95를 따로 본다. 값은 dealer·support 둘뿐이고 모든 계열에 있다.
+    var roles = new java.util.ArrayList<String>();
+    for (var timer : meters.find("loakraken.spec_up.guide_build").timers())
+      roles.add(timer.getId().getTag("role"));
+    // 이 시험의 캐릭터는 딜러 직업이라 dealer 하나만 나온다(서포터 판정은 GemSwapSupportOracleTest).
+    assertThat(roles).isNotEmpty().containsOnly("dealer");
   }
 
+  /** view 하나의 만든 횟수(role 계열 합). */
   private long buildCount(String view) {
-    var timer = meters.find("loakraken.spec_up.guide_build").tag("view", view).timer();
-    return timer == null ? 0 : timer.count();
+    return meters.find("loakraken.spec_up.guide_build").tag("view", view).timers().stream()
+        .mapToLong(io.micrometer.core.instrument.Timer::count)
+        .sum();
   }
 
   @Test

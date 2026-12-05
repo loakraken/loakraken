@@ -29,7 +29,6 @@ import tools.jackson.databind.json.JsonMapper;
     properties = {
       "lostark.base-url=https://developer-lostark.game.onstove.com",
       "lostark.requests-per-minute=2",
-      "lostark.budget-guard.enabled=false",
       "lostark.max-concurrent-requests=1",
       "character.snapshots.enabled=false"
     })
@@ -40,6 +39,10 @@ class LostArkLiveIntegrationTest {
 
   @MockitoSpyBean(name = "lostArkRestClient")
   private RestClient client;
+
+  // 예산 2(실제 호출을 아끼려고): 시작 예산 검사 빈을 바꿔 끼운다(끄는 설정은 없다).
+  @org.springframework.test.context.bean.override.mockito.MockitoBean
+  private com.loakraken.common.lostark.OfficialBudgetGuard budgetGuard;
 
   @Test
   void 실제_종합_조회_후_재조회는_추가_외부_호출과_저장이_없다() throws Exception {

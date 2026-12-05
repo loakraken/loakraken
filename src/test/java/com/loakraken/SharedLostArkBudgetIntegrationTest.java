@@ -30,13 +30,15 @@ class SharedLostArkBudgetIntegrationTest {
   @Autowired MaterialQuoteService quotes;
   @Autowired ApplicationContext context;
 
+  // 예산을 일부러 아주 작게 둔다(예약 40 등보다 작음): 시작 예산 검사 빈을 바꿔 끼운다(이 시험만, 끄는 설정은 없다).
+  @org.springframework.test.context.bean.override.mockito.MockitoBean
+  com.loakraken.common.lostark.OfficialBudgetGuard budgetGuard;
+
   @DynamicPropertySource
   static void properties(DynamicPropertyRegistry properties) {
     properties.add("lostark.base-url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
     properties.add("lostark.api-key", () -> "local-test-token");
     properties.add("lostark.requests-per-minute", () -> "4");
-    // 예산을 일부러 아주 작게 둔다: 예약(40 등)보다 작아 예산 검사를 끈다(이 시험만).
-    properties.add("lostark.budget-guard.enabled", () -> "false");
   }
 
   @AfterAll

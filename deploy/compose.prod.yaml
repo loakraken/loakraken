@@ -219,6 +219,17 @@ services:
       STATS_COLLECTOR_RESERVE: ${STATS_COLLECTOR_RESERVE:-40}
       # 방문자 한 명이 분당 일으킬 수 있는 공식 호출 수(기본 20). 접속이 몰려 예산 거절이 이어질 때만 낮춘다(부하 대응 2단계).
       CLIENT_LIMIT_OFFICIAL: ${CLIENT_LIMIT_OFFICIAL:-20}
+      # 공식 API 공유 예산(분당)·인스턴스당 동시 호출. 운영 클라이언트 공식 한도는 300회/분(12-05). 기본 90·4(지금과 같음).
+      # 바꾸는 값은 PM 승인 단계대로(1단계 180·6, 24시간 공식 429 0이면 2단계 270). 상한 285·16을 넘거나 예약·몫과 맞지 않으면 api가 시작하지 않는다.
+      # 바꾸기 전 지표 loakraken.lostark.upstream.limit가 300인지 본다.
+      LOSTARK_REQUESTS_PER_MINUTE: ${LOSTARK_REQUESTS_PER_MINUTE:-90}
+      LOSTARK_MAX_CONCURRENT_REQUESTS: ${LOSTARK_MAX_CONCURRENT_REQUESTS:-4}
+      # 공식 예산을 나눠 쓰는 기능 몫(분당). 모두 예산 이하여야 한다. 기본은 지금과 같다.
+      CLIENT_LIMIT_MATERIAL_SEARCH_ALL: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:-36}
+      MARKET_AUCTION_SEARCH_QUOTA: ${MARKET_AUCTION_SEARCH_QUOTA:-20}
+      MARKET_WARMUP_MAX_CALLS_PER_MINUTE: ${MARKET_WARMUP_MAX_CALLS_PER_MINUTE:-15}
+      MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE:-15}
+      MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY:-2000}
       # 요청 본문 크기 상한(기본 64KB). 앞단 프록시 상한(256KB)보다 작게 둔다.
       HTTP_MAX_REQUEST_BODY: ${HTTP_MAX_REQUEST_BODY:-64KB}
       # 크롤러로 확인된 검색봇 요청 전체가 분당 일으킬 수 있는 공식 호출 수(기본 20). 캐릭터 페이지 색인을 켤 때만 낮춘다.

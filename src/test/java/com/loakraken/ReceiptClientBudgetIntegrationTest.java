@@ -57,7 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
       "receipt.enabled=true",
       "lostark.client-limit.exempt-internal=false",
       "lostark.client-limit.official-per-minute=20",
-      "lostark.requests-per-minute=600"
+      "lostark.requests-per-minute=285"
     })
 class ReceiptClientBudgetIntegrationTest {
   private static final String SERVER = "영수증예산서버";

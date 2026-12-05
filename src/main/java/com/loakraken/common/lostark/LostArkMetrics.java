@@ -1,8 +1,10 @@
 package com.loakraken.common.lostark;
 
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Component;
 
 /** 태그는 고정된 열거형만 사용하며 이름, URL, 키, 예외 메시지를 받지 않는다. */
@@ -10,8 +12,30 @@ import org.springframework.stereotype.Component;
 public class LostArkMetrics {
   private final MeterRegistry registry;
 
+  /** 공식 응답의 X-RateLimit-Limit 마지막 정상 값. 0 = 아직 못 봄. */
+  private final AtomicLong upstreamLimit = new AtomicLong();
+
+  /** 설정한 분당 예산(lostark.requests-per-minute). */
+  private final AtomicLong budget = new AtomicLong();
+
   public LostArkMetrics(MeterRegistry registry) {
     this.registry = registry;
+    Gauge.builder("loakraken.lostark.upstream.limit", upstreamLimit, AtomicLong::get)
+        .description("공식 응답이 알려 준 분당 한도(X-RateLimit-Limit, 새 호출 없음). 0 = 아직 못 봄")
+        .register(registry);
+    Gauge.builder("loakraken.lostark.gate.budget", budget, AtomicLong::get)
+        .description("공유 게이트의 분당 예산(설정 값)")
+        .register(registry);
+  }
+
+  /** 공식 응답의 분당 한도. */
+  public void upstreamLimit(long limit) {
+    upstreamLimit.set(limit);
+  }
+
+  /** 설정한 분당 예산. */
+  public void budget(long value) {
+    budget.set(value);
   }
 
   public Timer.Sample startApi() {

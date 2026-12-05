@@ -888,10 +888,12 @@ public class SpecUpService {
     // 보안 v0.3.16 리드(목록 만들기가 요청 스레드에서 자리·캐시 없이 돔): 목록은 같은 입력이면 60초 캐시(limit과 무관하게 전체를 두고 자름),
     // 새로 만들 때는 계산 자리(인스턴스 처리기 수의 절반, 주소당 하나). 줄 상세는 가격 일치 확인 때문에 캐시하지 않고 자리만 쓴다.
     long deadline = System.nanoTime() + GUIDE_SEAT_WAIT.toNanos();
+    var role = guideRole(snapshot);
     if (allRefineStages)
       return seated(
           deadline,
           GUIDE_VIEW_ROW,
+          role,
           () ->
               build(
                   snapshot,
@@ -922,6 +924,7 @@ public class SpecUpService {
                   seated(
                       deadline,
                       GUIDE_VIEW_LIST,
+                      role,
                       () ->
                           build(
                               snapshot,
@@ -1141,6 +1144,24 @@ public class SpecUpService {
 
   static final String GUIDE_VIEW_ROW = "row";
 
+  /**
+   * loakraken.spec_up.guide_build의 role 태그(고정 값 둘): 서포터 판정이면 support, 아니면(딜러·판정 못 함) dealer. 서포터 줄의
+   * 만든 시간 p95를 따로 보려고 둔다(PM 총괄 12-05). 직업·캐릭터는 태그에 넣지 않는다.
+   */
+  static final String GUIDE_ROLE_DEALER = "dealer";
+
+  static final String GUIDE_ROLE_SUPPORT = "support";
+
+  static String guideRole(CharacterResult snapshot) {
+    var details = snapshot.details();
+    var position =
+        com.loakraken.character.domain.CharacterPosition.judge(
+            details.profile().className(), details.loadout().arkPassive());
+    return position.role() == com.loakraken.character.domain.CharacterPosition.Role.SUPPORT
+        ? GUIDE_ROLE_SUPPORT
+        : GUIDE_ROLE_DEALER;
+  }
+
   /** 새로 만드는 목록·줄 상세 동시 수(인스턴스) 기본: 처리기 수의 절반, 최소 1(운영 2개 → 1, 나머지 하나는 다른 요청 몫). */
   static int defaultGuideConcurrency() {
     return Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
@@ -1319,9 +1340,11 @@ public class SpecUpService {
    * 계산 자리 안에서 만든다. 주소마다 하나, 인스턴스는 spec-up.list.max-concurrent개. 둘을 합쳐 최대 0.8초 기다리고(공유 주소), 그래도 없으면
    * 429 SPEC_UP_LIST_BUSY(Retry-After 1초) — 같은 주소면 client_busy, 인스턴스가 차면 busy. 주소 키가 없으면(내부 호출·같은
    * 호스트 점검) 인스턴스 자리만 센다. 지표 loakraken.spec_up.guide{outcome}와 만든 시간
-   * loakraken.spec_up.guide_build{view}. view는 고정 값 둘(list·row)뿐 — 캐릭터·경로는 태그에 넣지 않는다.
+   * loakraken.spec_up.guide_build{view,role}. view는 고정 값 둘(list·row), role도 고정 값 둘(dealer·support)뿐
+   * — 캐릭터·경로는 태그에 넣지 않는다.
    */
-  private Guide seated(long deadline, String view, java.util.function.Supplier<Guide> build) {
+  private Guide seated(
+      long deadline, String view, String role, java.util.function.Supplier<Guide> build) {
     var holder = com.loakraken.common.lostark.ClientLimiter.currentClient();
     var seat = com.loakraken.common.lostark.ClientLimiter.addressKey(holder);
     if (seat != null)
@@ -1354,6 +1377,7 @@ public class SpecUpService {
       io.micrometer.core.instrument.Timer.builder("loakraken.spec_up.guide_build")
           .description("스펙업 목록·줄 상세를 새로 만든 시간(캐시 밖, 자리 안)")
           .tag("view", view)
+          .tag("role", role)
           .publishPercentileHistogram()
           .register(meters)
           .record(java.time.Duration.ofNanos(System.nanoTime() - started));

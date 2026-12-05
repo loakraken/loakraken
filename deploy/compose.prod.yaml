@@ -226,6 +226,9 @@ services:
       LOSTARK_MAX_CONCURRENT_REQUESTS: ${LOSTARK_MAX_CONCURRENT_REQUESTS:-4}
       # 공식 예산을 나눠 쓰는 기능 몫(분당). 모두 예산 이하여야 한다. 기본은 지금과 같다.
       CLIENT_LIMIT_MATERIAL_SEARCH_ALL: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:-36}
+      # 경매장 시세 표 빈 칸 채우기(분당): 클라이언트당·전체. 방문자의 공식 호출 한도(CLIENT_LIMIT_OFFICIAL)와 따로 센다. 모두 예산 이하.
+      CLIENT_LIMIT_BOARD_FILL: ${CLIENT_LIMIT_BOARD_FILL:-10}
+      CLIENT_LIMIT_BOARD_FILL_ALL: ${CLIENT_LIMIT_BOARD_FILL_ALL:-40}
       MARKET_AUCTION_SEARCH_QUOTA: ${MARKET_AUCTION_SEARCH_QUOTA:-20}
       MARKET_WARMUP_MAX_CALLS_PER_MINUTE: ${MARKET_WARMUP_MAX_CALLS_PER_MINUTE:-15}
       MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE:-15}
@@ -356,6 +359,8 @@ services:
       MARKET_WARMUP_ARK_GRID_INTERVAL: ${MARKET_WARMUP_ARK_GRID_INTERVAL:-10m}
       # 장신구 시세 표 기본 필터 24칸 예열(일별 최저가 빈 날 없애기, 1분에 최대 1칸 = 하루 최대 1,440 공식 호출, 보통 576).
       MARKET_WARMUP_ACCESSORIES_ENABLED: ${MARKET_WARMUP_ACCESSORIES_ENABLED:-false}
+      # 보석·장신구 칸 예열의 기동 뒤 첫 판 하루 공식 호출 상한(모든 인스턴스 합계, 기본 200 = 표 한 판 44칸의 약 네 번). 0이면 첫 판 없음.
+      MARKET_WARMUP_BOOT_PASS_MAX_CALLS_PER_DAY: ${MARKET_WARMUP_BOOT_PASS_MAX_CALLS_PER_DAY:-200}
       # 거래량 정렬용 거래량 채우기(분당 15·하루 800 공식 호출 상한, 리더 한 곳만). 끄면 거래량 정렬은 스캔 순서로 보이고 거래량 칸은 비어 있다.
       MARKET_VOLUME_WARMUP_ENABLED: ${MARKET_VOLUME_WARMUP_ENABLED:-false}
       API_DOCS_ENABLED: "false"

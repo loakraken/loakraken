@@ -204,6 +204,22 @@ class ValkeyMarketCache implements MarketCache {
     return "market:v1:volume-calls:" + day;
   }
 
+  private static String bootPassCallsKey(java.time.LocalDate day) {
+    return "market:v1:boot-pass-calls:" + day;
+  }
+
+  @Override
+  public long addBootPassCalls(java.time.LocalDate day, int calls) {
+    try {
+      Long count = redis.opsForValue().increment(bootPassCallsKey(day), calls);
+      redis.expire(bootPassCallsKey(day), VOLUME_CALLS_TTL);
+      return count == null ? Long.MAX_VALUE : count;
+    } catch (DataAccessException exception) {
+      metrics.cache(Kind.AUCTION_SEARCH, Outcome.WRITE_ERROR);
+      return Long.MAX_VALUE;
+    }
+  }
+
   @Override
   public Map<Long, com.loakraken.market.domain.MarketVolume> findVolumes(
       java.time.LocalDate day, Collection<Long> itemIds) {

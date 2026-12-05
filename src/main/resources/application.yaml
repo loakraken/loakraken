@@ -73,6 +73,9 @@ lostark:
     material-search-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH:15}
     # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산의 40%, 기본 예산 90이면 36. 수집기·예열 사용과 따로 셈)
     material-search-all-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:36}
+    # 경매장 시세 표(보석·장신구) 빈 칸 채우기: 클라이언트당·전체 분당 공식 호출 수. 방문자의 공식 호출 한도(official)와 따로 센다(재시작 직후 표를 몇 번 보면 매물이 막히던 문제)
+    board-fill-per-minute: ${CLIENT_LIMIT_BOARD_FILL:10}
+    board-fill-all-per-minute: ${CLIENT_LIMIT_BOARD_FILL_ALL:40}
     # 크롤러로 확인된 검색봇 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(봇 주소별 한도와 별도)
     bot-official-per-minute: ${CLIENT_LIMIT_BOT_OFFICIAL:20}
     # 검색봇 표시가 붙었지만 크롤러로 확인되지 않은 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(확인된 봇 합계와 따로, 봇 주소별 한도보다 커야 함 — 기본 5면 6 이상)
@@ -133,6 +136,10 @@ market:
     accessories:
       enabled: ${MARKET_WARMUP_ACCESSORIES_ENABLED:false}
       interval: ${MARKET_WARMUP_ACCESSORIES_INTERVAL:60m}
+    # 보석·장신구 칸 예열의 기동 뒤 첫 판(표 칸을 한 번에 받음) 하루(KST) 공식 호출 상한. 모든 인스턴스 합계(Valkey 카운터).
+    # 넘거나 카운터를 읽지 못하면 첫 판을 끝내고 평소 속도로 돈다. 0이면 첫 판을 하지 않는다(보안·PM 총괄 12-05).
+    boot-pass:
+      max-calls-per-day: ${MARKET_WARMUP_BOOT_PASS_MAX_CALLS_PER_DAY:200}
     # 아바타 칸 시세(스펙업 아바타 비용, PM 총괄·보안 12-04). 기본 끔. 스펙업이 원한 칸(직업·부위·등급)만 1분마다 칸당 1페이지씩 받는다(요청 경로는
     # 공식 호출 0). 하루 페이지 상한을 넘으면 받지 않는다(cap_reached). 스펙업·아바타 줄·시뮬레이터 아바타 스위치가 꺼졌거나 스펙업 끄기 스위치가 켜지면 0.
     avatar-prices:

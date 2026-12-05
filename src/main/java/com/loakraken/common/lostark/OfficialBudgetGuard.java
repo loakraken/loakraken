@@ -42,6 +42,8 @@ public class OfficialBudgetGuard {
     CAPS.put("market.gem-filter.quota-per-minute", 10);
     CAPS.put("market.warmup.max-calls-per-minute", 15);
     CAPS.put("market.volume-warmup.max-calls-per-minute", 15);
+    CAPS.put("lostark.client-limit.board-fill-per-minute", 10);
+    CAPS.put("lostark.client-limit.board-fill-all-per-minute", 40);
   }
 
   /** 검사 끄기: 예산을 일부러 아주 작게 둔 시험만 쓴다(운영 compose에는 없음, 기본 켜짐). */

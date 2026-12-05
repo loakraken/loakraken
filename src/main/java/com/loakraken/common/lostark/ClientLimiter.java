@@ -104,7 +104,11 @@ public class ClientLimiter {
     GEM_FILTER,
     MATERIAL_SEARCH,
     MATERIAL_SEARCH_ALL,
-    UNVERIFIED_BOT_OFFICIAL
+    UNVERIFIED_BOT_OFFICIAL,
+    /** 경매장 시세 표 칸 채우기(보석·장신구, 사용자 요청 중): 한 클라이언트의 분당 공식 호출. OFFICIAL과 따로 센다(PM 총괄 12-05). */
+    BOARD_FILL,
+    /** 경매장 시세 표 칸 채우기: 모든 클라이언트를 합친 분당 공식 호출. */
+    BOARD_FILL_ALL
   }
 
   /** 판정 결과. 거절이면 retryAfterSeconds는 지금 창이 끝날 때까지 남은 초(1 이상)다. */

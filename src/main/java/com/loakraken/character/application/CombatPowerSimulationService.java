@@ -1069,6 +1069,11 @@ public class CombatPowerSimulationService {
       List<CharacterLoadout.GridEffect> officialEffects,
       int required)
       implements Effect {
+    /** 새 옵션은 이름 순서로 고정한다: 계산은 옵션 이름별 레벨을 넣은 순서대로 배수를 곱한다(State와 같은 이유). */
+    ArkGridGemEffect {
+      options = byKey(options);
+    }
+
     String key() {
       return core.index() + ":" + old.index();
     }
@@ -1076,6 +1081,11 @@ public class CombatPowerSimulationService {
 
   /** 각인 하나의 각인서·스톤 레벨. */
   private record EngravingLevels(int book, int stone) {}
+
+  /** 키 순서로 도는 읽기 전용 사본(null은 그대로). */
+  private static <K extends Comparable<? super K>, V> Map<K, V> byKey(Map<K, V> map) {
+    return map == null ? null : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(map));
+  }
 
   /** 지금까지 적용한 변경. 보석 칸 레벨, 무기 추가 피해 %(null이면 그대로), 각인별 레벨, 도약 포인트 합(null이면 그대로). */
   private record State(
@@ -1091,6 +1101,22 @@ public class CombatPowerSimulationService {
       KarmaState karma,
       Map<String, ArkGridGemEffect> arkGems,
       Map<String, AvatarPct> avatars) {
+    /**
+     * 맵은 키 순서로 고정한다(PM 총괄 12-06). 계산은 맵을 도는 순서대로 배수를 곱하고 곱할 때마다 반올림하므로, Map.copyOf처럼 도는 순서가 JVM마다
+     * 다른 맵이면 같은 요청의 결과가 서버마다 마지막 자리에서 갈릴 수 있다.
+     */
+    State {
+      gems = byKey(gems);
+      engravings = byKey(engravings);
+      refines = byKey(refines);
+      bracelet = byKey(bracelet);
+      polish = byKey(polish);
+      cores = byKey(cores);
+      passives = byKey(passives);
+      arkGems = byKey(arkGems);
+      avatars = byKey(avatars);
+    }
+
     State apply(Effect effect, Map<String, CharacterLoadout.PassiveEngraving> currents) {
       return switch (effect) {
         case ArkGridGemEffect gem -> {

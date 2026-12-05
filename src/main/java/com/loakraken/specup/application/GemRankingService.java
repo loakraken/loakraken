@@ -539,7 +539,10 @@ public class GemRankingService {
         List.copyOf(missing));
   }
 
-  /** 순위: 비용이 있는 줄은 1% 골드 오름차순(같으면 확률 높은 쪽), 그 뒤 비용 없는 줄은 Δ% × 확률 내림차순. */
+  /**
+   * 순위: 비용이 있는 줄은 1% 골드 오름차순(같으면 확률 높은 쪽), 그 뒤 비용 없는 줄은 Δ% × 확률 내림차순. 그래도 같으면 코어 칸·젬 칸·젬 종류·정책·초기화
+   * (안 함 먼저)·목표 합 순서로 고정한다(PM 총괄 12-06): 같은 값의 줄 순서가 요청의 정책·초기화 순서나 캐시에 먼저 들어간 요청에 따라 바뀌지 않게.
+   */
   static final Comparator<Row> ORDER =
       Comparator.<Row, Boolean>comparing(row -> row.goldPerPercent() == null)
           .thenComparing(
@@ -551,7 +554,13 @@ public class GemRankingService {
                 var va = a.expectedGainPct().multiply(a.successProbability());
                 var vb = b.expectedGainPct().multiply(b.successProbability());
                 return vb.compareTo(va);
-              });
+              })
+          .thenComparingInt(Row::slotIndex)
+          .thenComparingInt(Row::gemIndex)
+          .thenComparing(Row::gemType)
+          .thenComparing(Row::policy)
+          .thenComparing(Row::reset)
+          .thenComparingInt(Row::targetTotal);
 
   private static Row withRank(Row row, int rank) {
     return new Row(

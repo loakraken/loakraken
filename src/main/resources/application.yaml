@@ -40,9 +40,11 @@ lostark:
   api-key: ${LOSTARK_API_KEY:}
   connect-timeout: 3s
   read-timeout: 5s
-  # 공식 한도 100회/분에 여유를 둔 예산입니다. 게이트가 Valkey면 같은 키를 쓰는 모든 인스턴스 합산입니다(#107).
-  requests-per-minute: 90
-  max-concurrent-requests: 4
+  # 공식 한도에 여유를 둔 분당 예산입니다. 게이트가 Valkey면 같은 키를 쓰는 모든 인스턴스 합산입니다(#107).
+  # 운영 클라이언트 공식 한도는 300회/분(12-05). 기본 90·동시 4는 그대로이고, 새 값은 PM 승인 뒤 운영 환경 값으로만 바꾼다.
+  # 상한: 예산 285(300의 95%), 동시 16. 넘거나 예약·몫과 맞지 않으면 시작하지 않는다(OfficialBudgetGuard).
+  requests-per-minute: ${LOSTARK_REQUESTS_PER_MINUTE:90}
+  max-concurrent-requests: ${LOSTARK_MAX_CONCURRENT_REQUESTS:4}
   summary-ttl: 5m
   gate:
     store: ${LOSTARK_GATE_STORE:valkey}
@@ -69,7 +71,7 @@ lostark:
     gem-filter-per-minute: ${CLIENT_LIMIT_GEM_FILTER:3}
     # 재료 시세 요청 안의 공식 검색: 클라이언트당 분당 공식 호출 수(공식 호출 한도 official과 따로)
     material-search-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH:15}
-    # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산 90의 40%, 수집기·예열 사용과 따로 셈)
+    # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산의 40%, 기본 예산 90이면 36. 수집기·예열 사용과 따로 셈)
     material-search-all-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:36}
     # 크롤러로 확인된 검색봇 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(봇 주소별 한도와 별도)
     bot-official-per-minute: ${CLIENT_LIMIT_BOT_OFFICIAL:20}

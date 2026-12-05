@@ -46,7 +46,7 @@ class ArkGridGemWarmupIntegrationTest {
   static void properties(DynamicPropertyRegistry properties) {
     properties.add("lostark.base-url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
     properties.add("lostark.api-key", () -> "local-test-token");
-    properties.add("lostark.requests-per-minute", () -> "600");
+    properties.add("lostark.requests-per-minute", () -> "285");
   }
 
   @AfterAll

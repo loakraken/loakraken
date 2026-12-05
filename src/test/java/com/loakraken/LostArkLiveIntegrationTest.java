@@ -29,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
     properties = {
       "lostark.base-url=https://developer-lostark.game.onstove.com",
       "lostark.requests-per-minute=2",
+      "lostark.budget-guard.enabled=false",
       "lostark.max-concurrent-requests=1",
       "character.snapshots.enabled=false"
     })

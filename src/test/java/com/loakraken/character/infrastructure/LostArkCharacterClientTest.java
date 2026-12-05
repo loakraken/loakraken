@@ -448,7 +448,14 @@ class LostArkCharacterClientTest {
   void 키가_없으면_외부_요청을_보내지_않는다() {
     assertError(client("", Duration.ofSeconds(2)), CharacterErrorCode.LOST_ARK_NOT_CONFIGURED);
     assertThat(requests).hasValue(0);
-    assertThat(registry.getMeters()).isEmpty();
+    // 호출 지표(타이머·카운터)는 없다. 설정 값 게이지(분당 예산, 공식이 알려 준 한도)만 시작 때부터 있다.
+    assertThat(registry.getMeters())
+        .filteredOn(meter -> !(meter instanceof io.micrometer.core.instrument.Gauge))
+        .isEmpty();
+    assertThat(registry.getMeters())
+        .extracting(meter -> meter.getId().getName())
+        .containsExactlyInAnyOrder(
+            "loakraken.lostark.upstream.limit", "loakraken.lostark.gate.budget");
   }
 
   @Test

@@ -40,7 +40,7 @@ public interface CorePointPricing {
       int allyDamage,
       int brand,
       boolean support) {
-    /** 끝을 도는 순서(PM 총괄 12-06): 분포의 합은 이 순서로 더한다. 기록의 해시는 JDK 구현에 따라 다를 수 있어, 해시 맵의 순서에 기대지 않는다. */
+    /** 끝을 도는 순서(PM 총괄 12-06): 분포의 합은 이 순서로 더한다. 기록의 해시 값은 자바 명세가 정하지 않으므로 해시 맵의 순서에 기대지 않는다. */
     static final java.util.Comparator<Outcome> ORDER =
         java.util.Comparator.comparingInt(Outcome::point)
             .thenComparingInt(Outcome::attack)

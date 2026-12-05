@@ -42,7 +42,24 @@ public final class AdvancedRefineChain {
       double[][] outcome,
       Map<Ancestor, Double> ancestorsLow,
       Map<Ancestor, Double> ancestorsHigh,
-      Map<Ancestor, Double> enhanced) {}
+      Map<Ancestor, Double> enhanced) {
+    /**
+     * 선조 표는 선조 순서(열거 순서)로 돈다(PM 총괄 12-06): 기대 턴 수는 표를 도는 순서대로 가중 합을 더하므로, 도는 순서가 JVM마다 다른 맵이면 마지막
+     * 자리가 갈리고 거의 같은 두 정책 가운데 고르는 쪽이 바뀔 수 있다.
+     */
+    public Odds {
+      ancestorsLow = byAncestor(ancestorsLow);
+      ancestorsHigh = byAncestor(ancestorsHigh);
+      enhanced = byAncestor(enhanced);
+    }
+
+    private static Map<Ancestor, Double> byAncestor(Map<Ancestor, Double> table) {
+      if (table == null) return null;
+      var ordered = new java.util.EnumMap<Ancestor, Double>(Ancestor.class);
+      ordered.putAll(table);
+      return java.util.Collections.unmodifiableMap(ordered);
+    }
+  }
 
   /** 정책: 턴 종류별 선택 재료 조합 K(0~3). */
   public record Policy(int normal, int ancestor, int enhanced) {

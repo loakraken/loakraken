@@ -296,6 +296,8 @@ class GemSwapCorePointPricingTest {
         .isCloseTo(1.0, org.assertj.core.data.Offset.offset(1e-9));
     assertThat(outcomes.keySet().stream().map(CorePointPricing.Outcome::point).distinct())
         .containsExactlyInAnyOrder(14, 15);
+    // 크라켄 점수는 분포를 도는 순서대로 더한다: 끝의 값 순서로 돈다(해시 순서가 아님, PM 총괄 12-06).
+    assertThat(List.copyOf(outcomes.keySet())).isSortedAccordingTo(CorePointPricing.Outcome.ORDER);
     for (var key : outcomes.keySet()) {
       // 바꾼 뒤 실제 포인트(10 + 새 젬 포인트 4·5): 구간으로 내리지 않는다(PM 총괄 12-01 18시 결정).
       assertThat(key.point()).isIn(14, 15);

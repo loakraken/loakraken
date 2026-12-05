@@ -3,7 +3,6 @@ package com.loakraken.character.domain;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -155,7 +154,8 @@ public final class CombatPowerBraceletModel {
 
     /** 팔찌를 뺐을 때(모든 줄 + 팔찌 도약 포인트)의 비율. 계산할 수 없으면 null. */
     public Factor without() {
-      var all = new HashMap<Integer, Line>();
+      // 줄 번호 순서로 곱한다(시뮬레이터 상태와 같은 이유, PM 총괄 12-06).
+      var all = new java.util.TreeMap<Integer, Line>();
       for (int i = 0; i < lines.size(); i++) all.put(i, Line.REMOVED);
       var factor = factor(all);
       if (factor == null) return null;

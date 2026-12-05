@@ -225,7 +225,9 @@ class GemSwapCorePointPricing implements CorePointPricing {
           }
       }
     if (total <= 0) return null;
-    var out = new HashMap<CorePointPricing.Outcome, Double>();
+    // 크라켄 점수는 이 분포를 도는 순서대로 더한다: 끝의 값 순서로 고정한다(PM 총괄 12-06).
+    var out =
+        new java.util.TreeMap<CorePointPricing.Outcome, Double>(CorePointPricing.Outcome.ORDER);
     for (var entry : sums.entrySet()) out.put(entry.getKey(), entry.getValue() / total);
     return java.util.Collections.unmodifiableMap(out);
   }

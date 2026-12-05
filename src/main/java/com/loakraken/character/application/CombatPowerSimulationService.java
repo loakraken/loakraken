@@ -2095,7 +2095,12 @@ public class CombatPowerSimulationService {
     range("point", change.point(), 1, 5);
     range("willEfficiency", swap.willEfficiency(), 1, 5);
     var pool = swap.gemType() == null ? null : GEM_TYPE_OPTIONS.get(swap.gemType());
-    if (pool == null) throw invalid("gemType은 " + GEM_TYPE_BASE_WILL.keySet() + " 중 하나여야 해요.");
+    if (pool == null)
+      throw invalid(
+          "gemType은 "
+              + java.util.stream.Stream.concat(ORDER_GEM_TYPES.stream(), CHAOS_GEM_TYPES.stream())
+                  .toList()
+              + " 중 하나여야 해요.");
     if (swap.effects() == null || swap.effects().size() != 2)
       throw invalid("effects는 옵션 두 줄이어야 해요.");
     var options = new LinkedHashMap<String, Integer>();

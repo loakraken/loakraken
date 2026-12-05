@@ -181,5 +181,48 @@ class OfficialBudgetGuardTest {
                     90, Map.of("market.warmup.boot-pass.max-calls-per-day", 15 * 1440 + 1)::get))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("market.warmup.boot-pass.max-calls-per-day");
+    // 하루 상한마다 자기 분당 상한만 따른다(코드 리뷰 #1350 nit): 첫 판은 예열 분당 상한, 거래량 예열은 거래량 분당 상한.
+    assertThatCode(
+            () ->
+                OfficialBudgetGuard.check(
+                    90,
+                    Map.of(
+                            "market.warmup.max-calls-per-minute",
+                            30,
+                            "market.warmup.boot-pass.max-calls-per-day",
+                            15 * 1440 + 1)
+                        ::get))
+        .doesNotThrowAnyException();
+    assertThatThrownBy(
+            () ->
+                OfficialBudgetGuard.check(
+                    90,
+                    Map.of(
+                            "market.volume-warmup.max-calls-per-minute",
+                            30,
+                            "market.warmup.boot-pass.max-calls-per-day",
+                            15 * 1440 + 1)
+                        ::get))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("market.warmup.boot-pass.max-calls-per-day");
+    assertThatThrownBy(
+            () ->
+                OfficialBudgetGuard.check(
+                    90,
+                    Map.of(
+                            "market.warmup.max-calls-per-minute",
+                            30,
+                            "market.volume-warmup.max-calls-per-day",
+                            15 * 1440 + 1)
+                        ::get))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("market.volume-warmup.max-calls-per-day");
+    // 음수는 '< 0'으로 알린다.
+    assertThatThrownBy(
+            () ->
+                OfficialBudgetGuard.check(
+                    90, Map.of("market.warmup.boot-pass.max-calls-per-day", -1)::get))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("market.warmup.boot-pass.max-calls-per-day=-1 < 0");
   }
 }

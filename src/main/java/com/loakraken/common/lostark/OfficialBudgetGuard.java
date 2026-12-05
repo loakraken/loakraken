@@ -33,7 +33,11 @@ public class OfficialBudgetGuard {
   /** 하루 분 수. 하루 상한은 자기 분당 상한 × 이 값을 넘지 못한다(넘으면 하루 상한이 아무 일도 하지 않는 오타). */
   static final int MINUTES_PER_DAY = 1440;
 
-  /** 하루 상한 설정 이름 → (기본값, 그 작업의 분당 상한 이름, 그 기본값). 0 이상, 분당 상한 × 1,440 이하여야 한다(보안 #1339·#1341). */
+  /**
+   * 하루 상한 설정 이름 → (기본값, 그 작업의 분당 상한 이름, 그 기본값). 0 이상, 분당 상한 × 1,440 이하여야 한다(보안 #1339·#1341). 하루 수는
+   * Valkey에서 모든 인스턴스를 합해 세고 분당 상한은 인스턴스마다 세므로, 인스턴스가 여럿이면 이 경계는 실제로 닿을 수 있는 하루 수보다 작다(보수적). 목적은 하루
+   * 상한이 아무 일도 하지 않게 되는 오타를 막는 것이다.
+   */
   static final Map<String, Daily> DAILY = new LinkedHashMap<>();
 
   record Daily(int fallback, String perMinute, int perMinuteFallback) {}
@@ -90,7 +94,8 @@ public class OfficialBudgetGuard {
           long ceiling =
               (long) (minuteValue == null ? daily.perMinuteFallback() : minuteValue)
                   * MINUTES_PER_DAY;
-          if (perDay < 0 || perDay > ceiling)
+          if (perDay < 0) problems.add(name + "=" + perDay + " < 0");
+          else if (perDay > ceiling)
             problems.add(name + "=" + perDay + " > " + daily.perMinute() + " x " + MINUTES_PER_DAY);
         });
     if (!problems.isEmpty())

@@ -17,6 +17,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
   AccessoryWarmupProperties.class,
   LifeMaterialWarmupProperties.class,
   MarketVolumeWarmupProperties.class,
+  MarketPriceRetentionProperties.class,
   com.loakraken.market.application.AccessorySearchPolicy.class,
   com.loakraken.market.application.GemFilterPolicy.class
 })

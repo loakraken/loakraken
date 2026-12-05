@@ -105,6 +105,7 @@ final class AdvancedRefineRulesReader {
       }
     }
     if (Math.abs(sum - 1) > 1e-9) throw new IllegalStateException("상급 재련 선조 확률 합이 1이 아닙니다.");
-    return Map.copyOf(map);
+    // 선조 순서(열거 순서)를 지키는 읽기 전용 보기(Map.copyOf는 도는 순서가 JVM마다 다름).
+    return java.util.Collections.unmodifiableMap(map);
   }
 }

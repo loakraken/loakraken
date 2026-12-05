@@ -16,9 +16,15 @@ import org.junit.jupiter.api.Test;
  * 타입이라 리플렉션으로 만든다: 맵 성분을 모두 찾아 채우므로 나중에 더한 맵 성분도 함께 확인한다.
  */
 class SimulationMapOrderTest {
-  private static final List<Integer> INT_KEYS = List.of(11, 3, 7, 1, 9, 5, 0, 13);
+  /**
+   * 1·17·33은 기본 크기 HashMap에서 같은 칸에 들어가 넣은 순서대로 돈다(코드 리뷰 #1361): 0~13만 쓰면 HashMap도 정렬된 순서로 돌아
+   * HashMap으로 되돌린 것을 잡지 못한다.
+   */
+  private static final List<Integer> INT_KEYS = List.of(33, 11, 3, 7, 17, 1, 9, 5, 0, 13);
+
   private static final List<String> STRING_KEYS =
-      List.of("치명타 피해", "공격력", "추가 피해", "보스 피해", "낙인력", "아군 공격 강화", "3:1", "0:2");
+      List.of(
+          "치명타 피해", "공격력", "추가 피해", "보스 피해", "낙인력", "아군 공격 강화", "아군 피해 강화", "3:1", "0:2", "10:0");
 
   private static Class<?> nested(String name) {
     for (var type : CombatPowerSimulationService.class.getDeclaredClasses())

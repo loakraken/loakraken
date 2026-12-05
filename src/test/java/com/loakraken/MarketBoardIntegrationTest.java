@@ -241,6 +241,16 @@ class MarketBoardIntegrationTest {
     assertThat(ttl).isGreaterThan(7 * 24 * 3600).isLessThanOrEqualTo(8 * 24 * 3600);
     assertThat(marketCache.addVolumeCalls(today, 3)).isEqualTo(3);
     assertThat(marketCache.addVolumeCalls(today, 2)).isEqualTo(5);
+    // 시세 표 첫 판 하루 카운터(보안·PM 총괄 12-05): 따로 세고, 되돌릴 수 있고, 36시간 뒤 사라진다.
+    redis.delete("market:v1:boot-pass-calls:" + today);
+    assertThat(marketCache.addBootPassCalls(today, 1)).isEqualTo(1);
+    assertThat(marketCache.addBootPassCalls(today, 1)).isEqualTo(2);
+    assertThat(marketCache.addBootPassCalls(today, -1)).isEqualTo(1);
+    assertThat(
+            redis.getExpire(
+                "market:v1:boot-pass-calls:" + today, java.util.concurrent.TimeUnit.SECONDS))
+        .isGreaterThan(35 * 3600)
+        .isLessThanOrEqualTo(36 * 3600);
     // 돌림 위치: 재시도 수까지 저장하고, 재시도 수가 없는 이전 값("page,date")은 0으로 읽는다.
     var cursor = new com.loakraken.market.application.MarketVolumeCursor(4, today.minusDays(2), 2);
     marketCache.saveVolumeCursor(com.loakraken.market.domain.MarketTab.AVATAR, cursor);

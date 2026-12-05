@@ -25,7 +25,10 @@ class OfficialLimitConfigTest {
           "MARKET_AUCTION_SEARCH_QUOTA", "20",
           "MARKET_WARMUP_MAX_CALLS_PER_MINUTE", "15",
           "MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE", "15",
-          "MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY", "2000");
+          "MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY", "2000",
+          "CLIENT_LIMIT_BOARD_FILL", "10",
+          "CLIENT_LIMIT_BOARD_FILL_ALL", "40",
+          "MARKET_WARMUP_BOOT_PASS_MAX_CALLS_PER_DAY", "200");
 
   @Test
   void 앱_설정은_게이트_숫자를_환경_값으로_읽고_없으면_지금과_같다() {

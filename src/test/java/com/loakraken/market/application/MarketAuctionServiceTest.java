@@ -458,6 +458,25 @@ class MarketAuctionServiceTest {
     assertThat(MarketAuctionService.GEM_CELLS).isEqualTo(20);
   }
 
+  /** 기동 뒤 첫 판(보안 12-05): 마지막 관측이 3분 안인 칸은 다시 부르지 않는다. 재시작이 이어져도 새로운 칸에는 공식 호출이 없다. */
+  @Test
+  void 보석_칸_첫_판은_아직_새로운_칸을_다시_부르지_않는다() {
+    var fresh = java.time.Duration.ofMinutes(3);
+    service.warmGems(5, () -> true, search -> search.get());
+    assertThat(port.last).hasSize(5);
+    int before = port.searches;
+    var boot = service.warmGems(20, fresh, () -> true, search -> search.get());
+    // 방금 받은 5칸은 빼고 나머지 15칸만 받는다.
+    assertThat(boot.refreshed()).isEqualTo(15);
+    assertThat(port.searches - before).isEqualTo(15);
+    // 곧바로 다시 기동해도(모든 칸이 3분 안) 호출이 없다.
+    int again = port.searches;
+    var restart = service.warmGems(20, fresh, () -> true, search -> search.get());
+    assertThat(restart.outcome()).isEqualTo("idle");
+    assertThat(restart.refreshed()).isZero();
+    assertThat(port.searches).isEqualTo(again);
+  }
+
   @Test
   void 장신구_칸_예열은_기본_필터_칸을_오래된_칸부터_받고_새로우면_멈춘다() {
     // PM 총괄 11-16: 장신구 기본 필터(고대·딜러·품질 70) 칸을 한 시간에 한 번 꼴로 받아 일별 기록에 빈 날이 없게. 받은 값만 남긴다.

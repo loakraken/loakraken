@@ -12,6 +12,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
   RelicBookWarmupProperties.class,
   RefiningMaterialWarmupProperties.class,
   GemWarmupProperties.class,
+  BootPassProperties.class,
   AvatarPriceWarmupProperties.class,
   AccessoryWarmupProperties.class,
   LifeMaterialWarmupProperties.class,

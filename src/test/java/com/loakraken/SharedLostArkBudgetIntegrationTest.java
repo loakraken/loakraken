@@ -35,6 +35,8 @@ class SharedLostArkBudgetIntegrationTest {
     properties.add("lostark.base-url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
     properties.add("lostark.api-key", () -> "local-test-token");
     properties.add("lostark.requests-per-minute", () -> "4");
+    // 예산을 일부러 아주 작게 둔다: 예약(40 등)보다 작아 예산 검사를 끈다(이 시험만).
+    properties.add("lostark.budget-guard.enabled", () -> "false");
   }
 
   @AfterAll

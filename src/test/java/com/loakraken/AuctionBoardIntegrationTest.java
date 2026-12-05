@@ -422,39 +422,52 @@ class AuctionBoardIntegrationTest {
     verifyNoInteractions(search);
   }
 
+  /**
+   * 시세표 칸 채우기는 방문자의 공식 호출 한도(OFFICIAL 20)가 아니라 표 채우기 몫(클라이언트당 10·전체 40)에 매긴다(PM 총괄 12-05: 재시작 직후 표를
+   * 몇 번 보면 그 방문자의 매물 클릭이 429였다). 캐시가 빈 표를 4번 봐도 채우기는 10칸에서 멈추고(나머지 PENDING), 바로 이어진 매물 클릭은 200이다.
+   */
   @Test
-  void 시세표_칸_채우기도_요청_클라이언트의_공식_호출_한도에_매긴다() throws Exception {
-    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다. 딜러 장신구 표는 품질마다 18칸이고 클라이언트 공식 한도는 분당 20이다.
+  void 시세표_칸_채우기는_방문자_공식_한도가_아니라_표_채우기_몫에_매긴다() throws Exception {
+    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다. 게이트가 거절한 시도도 search() 호출로 잡히므로
+    // (몫에 닿은 요청은 한 번 거절되고 멈춘다), 공식 호출 수는 게이트를 통과한 호출만 따로 센다.
+    var admitted = new java.util.concurrent.atomic.AtomicInteger();
     when(search.search(any()))
         .thenAnswer(
             invocation -> {
               gate.acquire();
+              admitted.incrementAndGet();
               try {
                 return page(invocation.getArgument(0));
               } finally {
                 gate.release();
               }
             });
-    // 클라이언트 한도는 1분 고정 창이다. 21번의 호출이 한 창 안에 들어야 21번째가 걸린다(분 경계를 넘으면 새 창에서 허용) — 새 창에서 시작한다.
+    // 클라이언트 한도는 1분 고정 창이다 — 새 창에서 시작한다.
     window.startFreshWindow();
-    // 요청마다 최대 5칸: 품질 70 표(보이는 18칸 먼저, 표에서 뺀 중하·하중 6칸은 그 뒤)를 4번의 요청이 20회 채워 클라이언트 한도 20에 닿고,
-    // 품질 90 표 요청의 첫 호출이 한도에 걸린다.
+    // 요청마다 최대 5칸: 두 번째 요청까지 10칸을 채우면 표 채우기 몫(10)에 닿고, 세 번째·네 번째 요청은 더 채우지 않는다.
     HttpResponse<String> response = null;
     for (int visit = 1; visit <= 4; visit++) {
       response =
           get("/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER", "203.0.113.40");
       assertThat(response.statusCode()).isEqualTo(200);
     }
-    assertThat(statuses(response)).containsOnly("READY").hasSize(18);
-    response =
-        get(
-            "/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER&minQuality=90",
-            "203.0.113.40");
-    assertThat(response.statusCode()).isEqualTo(200);
     var statuses = statuses(response);
     assertThat(statuses).hasSize(18);
-    assertThat(statuses).containsOnly("PENDING");
-    verify(search, times(21)).search(any());
+    assertThat(statuses.stream().filter("READY"::equals)).hasSize(10);
+    assertThat(statuses.stream().filter("PENDING"::equals)).hasSize(8);
+    assertThat(admitted.get()).isEqualTo(10);
+    // 방문자의 공식 호출 한도(20)는 그대로라 바로 이어진 매물 클릭은 200이다(전에는 429 CLIENT_RATE_LIMITED).
+    var listing =
+        get(
+            "/api/v1/markets/auctions/gems/listings?kind=" + encode("겁화") + "&level=10",
+            "203.0.113.40");
+    assertThat(listing.statusCode()).as(listing.body()).isEqualTo(200);
+    assertThat(admitted.get()).isEqualTo(11);
+    // 다른 방문자는 자기 몫으로 남은 칸을 채운다(전체 40 안).
+    var other =
+        get("/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER", "203.0.113.41");
+    assertThat(other.statusCode()).isEqualTo(200);
+    assertThat(statuses(other).stream().filter("READY"::equals)).hasSize(15);
   }
 
   private List<String> statuses(HttpResponse<String> response) throws Exception {

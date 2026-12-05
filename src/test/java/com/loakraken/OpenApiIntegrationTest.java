@@ -1039,15 +1039,42 @@ class OpenApiIntegrationTest {
           "/api/v1/stats/servers",
           "/api/v1/stats/distribution",
           "/api/v1/stats/snapshots",
+          "/api/v1/stats/class-share-trend",
           "/api/v1/rankings",
           "/api/v1/rankings/class-engravings",
-          "/api/v1/characters/rank"
+          "/api/v1/characters/rank",
+          "/api/v1/characters/rank-history"
         })
       assertThat(document.at("/paths/" + path.replace("/", "~1") + "/get").isMissingNode())
           .as(path)
           .isFalse();
+    // 캐릭터 순위 기록(v0.3.20): 모르는·처리정지·기록 없음이 같은 빈 답이라 이름·서버를 되돌려 주지 않는다.
+    assertThat(document.at("/components/schemas/StatsRankHistoryResponse/required").toString())
+        .contains("metric", "days", "points")
+        .doesNotContain("characterName", "serverName");
+    assertThat(document.at("/components/schemas/StatsRankHistoryPointResponse/required").toString())
+        .contains("date", "rankAll", "rankServer", "rankClass");
     assertThat(document.at("/components/schemas/StatsMetaResponse/required").toString())
         .contains("population", "conditions", "sampleStatus", "coverage", "minSample");
+    // 일별 스냅숏 읽기(v0.3.20): 어제 비교 필드는 비교하는 보기에서만 있다(필수 아님, null 가능).
+    assertThat(document.at("/components/schemas/StatsMetaResponse/required").toString())
+        .doesNotContain("previousSnapshotDate");
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/StatsMetaResponse/properties/previousSnapshotDate/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
+    assertThat(document.at("/components/schemas/StatsRankedCharacterResponse/required").toString())
+        .doesNotContain("previousRank");
+    assertThat(document.at("/components/schemas/StatsClassShareResponse/required").toString())
+        .contains("className", "characters", "dealers", "supports", "share");
+    assertThat(
+            document
+                .at(
+                    "/components/schemas/StatsClassShareResponse/properties/characters/anyOf/1/type")
+                .asText())
+        .isEqualTo("null");
     assertThat(
             document
                 .at("/components/schemas/StatsMetaResponse/properties/sampleStatus/enum")

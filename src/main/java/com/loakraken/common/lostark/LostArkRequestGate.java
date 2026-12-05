@@ -11,8 +11,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 
 /**
- * 공식 API 호출 게이트. 분당 예산(60초 창)과 공식 한도 대기는 {@link GateStore}가 지킨다. 기본은 Valkey라 같은 키를 쓰는 모든 인스턴스 합산
- * 90회/분이다(#107). 같은 예산을 인스턴스 안에서도 한 번 더 센다(두 번째 상한, 저장소와 무관). 동시 요청 수는 인스턴스 안에서만 센다.
+ * 공식 API 호출 게이트. 분당 예산(60초 창)과 공식 한도 대기는 {@link GateStore}가 지킨다. 기본은 Valkey라 같은 키를 쓰는 모든 인스턴스 합산 분당
+ * 예산(lostark.requests-per-minute, 기본 90)이다(#107). 같은 예산을 인스턴스 안에서도 한 번 더 센다(두 번째 상한, 저장소와 무관). 동시
+ * 요청 수는 인스턴스 안에서만 센다.
  *
  * <p><b>운영은 api 인스턴스 하나를 전제한다.</b> 두 번째 상한은 인스턴스마다 따로 세므로, 인스턴스를 늘린 상태에서 공유 저장소 기록까지 사라지면 합계가 예산 ×
  * 인스턴스 수가 될 수 있다. 인스턴스를 늘릴 때는 인스턴스별 예산을 나누어 정한다.
@@ -67,6 +68,7 @@ public class LostArkRequestGate {
     budget = properties.requestsPerMinute();
     permits = new Semaphore(properties.maxConcurrentRequests());
     this.metrics = metrics;
+    metrics.budget(budget);
     this.store = store;
     this.clients = clients;
   }
@@ -274,7 +276,13 @@ public class LostArkRequestGate {
     permits.release();
   }
 
+  /** 한도 헤더로 받는 값의 상한(이보다 크면 잘못된 값으로 본다). */
+  static final long MAX_UPSTREAM_LIMIT = 100_000;
+
   public void observe(HttpHeaders headers, boolean rateLimited) {
+    // 공식 응답이 알려 준 분당 한도를 지표로만 남긴다(새 호출 없음, 보안 12-05: 숫자만, 범위 밖은 무시).
+    var limit = upstreamLimit(headers.getFirst("X-RateLimit-Limit"));
+    if (limit > 0) metrics.upstreamLimit(limit);
     if (rateLimited) metrics.gate(GateEvent.UPSTREAM_429);
     if (!rateLimited && !"0".equals(headers.getFirst("X-RateLimit-Remaining"))) return;
     var now = clock.instant();
@@ -290,6 +298,15 @@ public class LostArkRequestGate {
     } catch (GateStore.GateUnavailableException exception) {
       metrics.gate(GateEvent.GATE_UNAVAILABLE);
     }
+  }
+
+  /** 숫자만 1..MAX_UPSTREAM_LIMIT. 아니면 0. */
+  static long upstreamLimit(String value) {
+    if (value == null || value.isEmpty() || value.length() > 6) return 0;
+    for (var i = 0; i < value.length(); i++)
+      if (value.charAt(i) < '0' || value.charAt(i) > '9') return 0;
+    var limit = Long.parseLong(value);
+    return limit >= 1 && limit <= MAX_UPSTREAM_LIMIT ? limit : 0;
   }
 
   private static int currentReserve() {

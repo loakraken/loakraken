@@ -64,6 +64,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove("arm-guard-off");
+    environment.getPropertySources().remove("removed-kinds");
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("character:v*완갑스위치*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
@@ -159,6 +160,46 @@ class SpecUpArmGuardSwitchIntegrationTest {
       var id = excluded.path("candidateId").asText();
       assertThat(id.matches("EQUIPMENT_(ADVANCED_)?REFINE:[1-9][0-9]*:.*")).as(id).isFalse();
     }
+  }
+
+  /**
+   * 없어지는 단계 종류 스위치(spec-up.removed-kinds, PM 총괄 12-04): 완갑 줄은 목록 종류가 EQUIPMENT_REFINE이고 변경 종류가
+   * ARM_GUARD다. ARM_GUARD를 넣으면 완갑 줄만, EQUIPMENT_REFINE을 넣으면 완갑을 뺀 재련 줄만 빠진다(한 이름이 정확히 그 종류만). 나머지
+   * 줄은 값까지 그대로다.
+   */
+  @Test
+  void 없어지는_단계_종류의_ARM_GUARD는_완갑_줄만_EQUIPMENT_REFINE은_완갑을_뺀_재련_줄만_뺀다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    search();
+    var on = rows(guide());
+    assertThat(on).containsKey(ARM_GUARD_ROW);
+    assertThat(on.values()).anyMatch(row -> refine(row) && !armGuard(row));
+
+    removedKinds("ARM_GUARD");
+    var withoutArmGuard = new LinkedHashMap<>(on);
+    withoutArmGuard.values().removeIf(SpecUpArmGuardSwitchIntegrationTest::armGuard);
+    assertThat(rows(guide())).isEqualTo(withoutArmGuard);
+
+    removedKinds("EQUIPMENT_REFINE");
+    var withoutRefine = new LinkedHashMap<>(on);
+    withoutRefine.values().removeIf(row -> refine(row) && !armGuard(row));
+    assertThat(rows(guide())).isEqualTo(withoutRefine);
+    assertThat(rows(guide())).containsKey(ARM_GUARD_ROW);
+  }
+
+  private void removedKinds(String value) {
+    environment.getPropertySources().remove("removed-kinds");
+    environment
+        .getPropertySources()
+        .addFirst(new MapPropertySource("removed-kinds", Map.of("spec-up.removed-kinds", value)));
+  }
+
+  private static boolean armGuard(JsonNode row) {
+    return "ARM_GUARD".equals(row.at("/change/kind").asText());
+  }
+
+  private static boolean refine(JsonNode row) {
+    return "EQUIPMENT_REFINE".equals(row.path("kind").asText());
   }
 
   private JsonNode path() throws Exception {

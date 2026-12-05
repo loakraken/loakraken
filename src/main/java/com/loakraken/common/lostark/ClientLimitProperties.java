@@ -8,7 +8,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param enabled 끄면 어떤 버킷도 세지 않는다
  * @param officialPerMinute 한 클라이언트 요청이 실제로 일으킨 공식 API 호출 수. 캐시 적중·단일 비행 합류는 세지 않는다
- * @param statsPerMinute /stats/**·/rankings·/rankings/**·/characters/rank 요청 수(DB 집계)
+ * @param statsPerMinute /stats/**·/rankings·/rankings/**·/characters/rank·/characters/rank-history
+ *     요청 수(DB 집계)
  * @param generalPerMinute /api/v1/** 전체 요청 수
  * @param botPerMinute 검색봇 표시 요청 수(봇 주소별). 봇 표시는 흉내 낼 수 있으므로 generalPerMinute보다 클 수 없다
  * @param rosterRefreshPerMinute 원정대 전투력 불러오기(POST /api/v1/characters/roster-combat-power/refresh)
@@ -30,6 +31,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param unverifiedBotOfficialPerMinute 검색봇 표시가 붙었지만 주소가 공식 크롤러로 확인되지 않은 요청이 모두 함께 일으킬 수 있는 공식 API
  *     호출 수(전체 상한). 확인된 크롤러의 botOfficialPerMinute와 따로 세어, 흉내 낸 요청이 진짜 크롤러 몫을 쓰지 못하게 한다. 그런 요청은 주소마다
  *     botAddressOfficialPerMinute도 받으므로 그보다 커야 한다
+ * @param boardFillPerMinute 경매장 시세 표(보석·장신구)의 빈 칸 채우기가 한 클라이언트 요청 중 일으킬 수 있는 공식 호출 수. 채운 칸은 모두가 함께
+ *     쓰므로(3분 캐시) 방문자의 officialPerMinute에 매기지 않는다(재시작 직후 표를 몇 번 보면 매물 목록이 막히던 문제, PM 총괄 12-05)
+ * @param boardFillAllPerMinute 경매장 시세 표 칸 채우기가 모든 클라이언트를 합쳐 분당 일으킬 수 있는 공식 호출 수
  * @param exemptInternal 연결 상대(소켓)가 루프백이면 세지 않는다(같은 호스트의 점검·도구). 신뢰 프록시를 거친 요청은 X-Forwarded-For 값과
  *     관계없이 세고, 프록시가 주소 없이 보낸 요청은 프록시 주소 하나로 센다
  */
@@ -50,7 +54,9 @@ public record ClientLimitProperties(
     @DefaultValue("3") int gemFilterPerMinute,
     @DefaultValue("15") int materialSearchPerMinute,
     @DefaultValue("36") int materialSearchAllPerMinute,
-    @DefaultValue("20") int unverifiedBotOfficialPerMinute) {
+    @DefaultValue("20") int unverifiedBotOfficialPerMinute,
+    @DefaultValue("10") int boardFillPerMinute,
+    @DefaultValue("40") int boardFillAllPerMinute) {
   @org.springframework.boot.context.properties.bind.ConstructorBinding
   public ClientLimitProperties {
     if (enabled && botPerMinute > generalPerMinute)
@@ -59,6 +65,47 @@ public record ClientLimitProperties(
       throw new IllegalArgumentException("봇 주소별 공식 호출 한도는 모든 봇 합계 상한보다 작아야 합니다.");
     if (enabled && botAddressOfficialPerMinute >= unverifiedBotOfficialPerMinute)
       throw new IllegalArgumentException("봇 주소별 공식 호출 한도는 확인되지 않은 봇 표시 합계 상한보다 작아야 합니다.");
+    if (enabled && (boardFillPerMinute < 1 || boardFillPerMinute > boardFillAllPerMinute))
+      throw new IllegalArgumentException("표 칸 채우기 클라이언트 한도는 1 이상, 전체 상한 이하여야 합니다.");
+  }
+
+  /** 표 칸 채우기 한도를 기본값(10·40)으로 둔다(기존 호출·테스트 호환). */
+  public ClientLimitProperties(
+      boolean enabled,
+      int officialPerMinute,
+      int statsPerMinute,
+      int generalPerMinute,
+      int botPerMinute,
+      boolean exemptInternal,
+      int rosterRefreshPerMinute,
+      int auctionSearchPerMinute,
+      int botOfficialPerMinute,
+      int botAddressOfficialPerMinute,
+      int alertSubscribePerMinute,
+      int materialPricesPerMinute,
+      int gemFilterPerMinute,
+      int materialSearchPerMinute,
+      int materialSearchAllPerMinute,
+      int unverifiedBotOfficialPerMinute) {
+    this(
+        enabled,
+        officialPerMinute,
+        statsPerMinute,
+        generalPerMinute,
+        botPerMinute,
+        exemptInternal,
+        rosterRefreshPerMinute,
+        auctionSearchPerMinute,
+        botOfficialPerMinute,
+        botAddressOfficialPerMinute,
+        alertSubscribePerMinute,
+        materialPricesPerMinute,
+        gemFilterPerMinute,
+        materialSearchPerMinute,
+        materialSearchAllPerMinute,
+        unverifiedBotOfficialPerMinute,
+        10,
+        40);
   }
 
   /** 확인되지 않은 봇 표시 합계 상한을 기본값(20)으로 둔다(기존 호출·테스트 호환). */
@@ -145,6 +192,8 @@ public record ClientLimitProperties(
       case MATERIAL_SEARCH -> materialSearchPerMinute;
       case MATERIAL_SEARCH_ALL -> materialSearchAllPerMinute;
       case UNVERIFIED_BOT_OFFICIAL -> unverifiedBotOfficialPerMinute;
+      case BOARD_FILL -> boardFillPerMinute;
+      case BOARD_FILL_ALL -> boardFillAllPerMinute;
     };
   }
 }

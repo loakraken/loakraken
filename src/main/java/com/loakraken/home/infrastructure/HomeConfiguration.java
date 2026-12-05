@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({
   HomeCacheProperties.class,
-  com.loakraken.home.application.ShopNoticePolicy.class
+  com.loakraken.home.application.ShopNoticePolicy.class,
+  com.loakraken.home.application.OfficialWatchPolicy.class
 })
 class HomeConfiguration {}

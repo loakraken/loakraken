@@ -96,6 +96,29 @@ public record SpecUpCost(
         BigDecimal.valueOf(pheon).setScale(2, RoundingMode.HALF_UP));
   }
 
+  /** 서포터 코어 젬 교체 비용의 기준 문장(서포터는 전투력 계산이 없어 점수만 말한다, 계산 검증 12-04). */
+  public static final String CORE_GEM_SWAP_SUPPORT_BASIS =
+      "젬 하나를 사서 가공해 바꿔 이 포인트를 맞출 때의 기대 비용(젬 시세·가공 골드)과 기대 서포터 점수 변화예요. 바꾸는 젬의 옵션이 빠지는 것까지 넣었어요. 페온은 골드에 넣지 않았고, 이 방법으로 셈한 기대 비용이라 실제보다 높을 수 있어요.";
+
+  /**
+   * 서포터 코어 젬 교체 기대 골드(PM 총괄·계산 검증 12-04): 비용 식은 딜러와 같고(역할과 상관없음) code·기준 문장만 서포터용이다(같은 code는 늘 같은
+   * 문장).
+   */
+  public static SpecUpCost coreGemSwapSupport(
+      double gold, double pheon, java.time.Instant observedAt) {
+    return new SpecUpCost(
+        "GOLD",
+        Math.round(gold),
+        "OK",
+        "CORE_GEM_SWAP_EXPECTED_SUPPORT",
+        CORE_GEM_SWAP_SUPPORT_BASIS,
+        gold,
+        observedAt,
+        false,
+        null,
+        BigDecimal.valueOf(pheon).setScale(2, RoundingMode.HALF_UP));
+  }
+
   /** 깨달음 카르마 레벨 기대 골드(반올림 전 값으로 효율 계산). */
   public static SpecUpCost karma(double gold) {
     return new SpecUpCost(
@@ -213,6 +236,43 @@ public record SpecUpCost(
           "UNKNOWN",
           "CORE_COST_UNCONFIRMED",
           "코어 포인트를 올리는 비용(젬 교체·가공)을 아직 확인하지 않아 비용을 계산하지 않았어요.");
+
+  /** 아바타 등급(PM 총괄 12-04): 아바타 시세(거래소)를 아직 쓰지 않아 올리는 비용을 계산하지 않는다. */
+  public static final SpecUpCost AVATAR_COST_UNCONFIRMED =
+      new SpecUpCost(
+          "GOLD",
+          null,
+          "UNKNOWN",
+          "AVATAR_COST_UNCONFIRMED",
+          "아바타를 사는 비용(거래소 시세)을 아직 받지 않아 비용을 계산하지 않았어요.");
+
+  /** 아바타 칸 시세를 아직 받지 못했거나 6시간이 지났을 때(예열이 채움). code·status는 보석과 같은 PRICE_PENDING(새 값 없음). */
+  public static final SpecUpCost AVATAR_PRICE_PENDING =
+      new SpecUpCost(
+          "GOLD", null, "PENDING", "PRICE_PENDING", "아바타 시세를 아직 받지 못했어요. 잠시 뒤 다시 확인해 주세요.");
+
+  /** 그 직업·부위·등급의 거래소 아바타 매물이 지금 없을 때. */
+  public static final SpecUpCost AVATAR_NO_LISTING =
+      new SpecUpCost(
+          "GOLD",
+          null,
+          "UNKNOWN",
+          "AVATAR_NO_LISTING",
+          "이 부위·등급의 거래소 아바타 매물이 지금 없어 비용을 계산하지 않았어요.");
+
+  /**
+   * 아바타 등급 줄 비용(PM 총괄 12-04): 그 직업이 입을 수 있는 그 부위·등급 거래소 아바타의 즉시 구매 최저가. 지금 아바타 판매가는 빼지 않아(거래 가능 여부를
+   * 알 수 없음) 실제보다 높을 수 있다(계산 검증 12-04, 연마 POLISH_BUY와 같음).
+   */
+  public static SpecUpCost avatarBuy(long amount, java.time.Instant observedAt) {
+    return new SpecUpCost(
+            "GOLD",
+            amount,
+            "OK",
+            "AVATAR_BUY",
+            "이 직업이 입을 수 있는 그 부위·등급 거래소 아바타의 즉시 구매 최저가예요. 지금 아바타 판매가는 빼지 않아 실제보다 높을 수 있어요.")
+        .withPrice(observedAt, false);
+  }
 
   /** 팔 보호구(완갑) 재련(#575). */
   public static final SpecUpCost ARM_GUARD_COST_UNCONFIRMED =

@@ -184,7 +184,9 @@ public interface StatsPort {
       ArkPassiveSummary arkPassive,
       EstherWeapon estherWeapon,
       String imageUrl,
-      String guildName) {}
+      String guildName,
+      /** 내부 캐릭터 ID(응답에 없음). 일별 스냅숏의 어제 순위를 찾는 데만 쓴다. */
+      java.util.UUID characterId) {}
 
   /** 아크 패시브 진화·깨달음·도약 포인트와 직업 각인(공식 ArkPassive.Title). 못 읽은 값은 null. */
   record ArkPassiveSummary(
@@ -524,6 +526,9 @@ public interface StatsPort {
   /** population: since 뒤에 프로필과 휘장 정보를 관측한 공개 캐릭터 수. withoutEmblem: 그중 휘장이 없는 캐릭터 수. */
   record EmblemEquip(long population, long withoutEmblem, List<EmblemRow> emblems) {}
 
-  /** 휘장 장착 분포. 캐릭터 단위(휘장은 캐릭터 프로필마다 있다). 공식 호출 없음. */
-  EmblemEquip emblemEquip(String server, Instant since);
+  /**
+   * 휘장 장착 분포. 캐릭터 단위(휘장은 캐릭터 프로필마다 있다). 모집단은 다른 통계와 같은 공통 모집단(조건 전부) 가운데 휘장 정보를 관측한 캐릭터다(QA P2-1).
+   * 공식 호출 없음.
+   */
+  EmblemEquip emblemEquip(StatsConditions conditions, Instant since);
 }

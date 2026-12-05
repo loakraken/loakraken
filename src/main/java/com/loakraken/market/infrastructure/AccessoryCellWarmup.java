@@ -30,6 +30,14 @@ class AccessoryCellWarmup {
   private final Clock clock;
   private final AtomicLong lastSuccess = new AtomicLong();
 
+  /**
+   * 기동 뒤 첫 판: 기동 뒤 아직 받지 않은 기본 보기 칸을 모두 받는다(보석 칸 예열과 같은 규칙, {@link GemCellWarmup}). 기동 뒤에 받은 칸은 새
+   * 칸으로 보므로 분당 상한에 걸려 여러 틱에 나눠 받아도 같은 칸을 다시 받지 않는다.
+   */
+  private volatile boolean bootPass = true;
+
+  private final java.time.Instant bootedAt;
+
   /** 앞 틱에서 다시 받은 칸 키. 이어진 두 틱이 같은 칸을 받으면 마지막 값 저장이 실패하고 있다는 뜻이다(보안 11-16 #985 메모). */
   private volatile String previousKey;
 
@@ -38,6 +46,8 @@ class AccessoryCellWarmup {
 
   private static final org.slf4j.Logger log =
       org.slf4j.LoggerFactory.getLogger(AccessoryCellWarmup.class);
+
+  private final BootPassBudget budget;
 
   AccessoryCellWarmup(
       MarketAuctionService auctions,
@@ -48,7 +58,9 @@ class AccessoryCellWarmup {
       LostArkRequestGate gate,
       LeaderLease lease,
       MeterRegistry registry,
-      Clock clock) {
+      Clock clock,
+      BootPassBudget budget) {
+    this.budget = budget;
     this.auctions = auctions;
     this.warmup = warmup;
     this.properties = properties;
@@ -58,6 +70,7 @@ class AccessoryCellWarmup {
     this.lease = lease;
     this.registry = registry;
     this.clock = clock;
+    this.bootedAt = clock.instant();
     registry.gauge("loakraken.market.warmup_accessories", lastSuccess);
   }
 
@@ -71,20 +84,41 @@ class AccessoryCellWarmup {
     }
   }
 
+  private static java.time.Duration max(java.time.Duration a, java.time.Duration b) {
+    return a.compareTo(b) >= 0 ? a : b;
+  }
+
   void warmAccessoryCells() {
     if (!properties.enabled() || lostArk.apiKey().isBlank()) return;
     // 다른 예열과 같은 임대·같은 길이(보석 칸 예열과 같음).
     if (!lease.hold(MarketHistoryWarmup.LEASE, warmupProperties.interval().plusMinutes(1))) return;
+    // 첫 판은 첫 판 하루 몫(Valkey)도 함께 잡는다(보안·PM 총괄 12-05).
+    var capped = new java.util.concurrent.atomic.AtomicBoolean();
     var result =
         auctions.warmAccessories(
-            1,
-            properties.interval(),
-            warmup::allowCall,
+            bootPass ? MarketAuctionService.ACCESSORY_WARM_QUERIES.size() : 1,
+            // 첫 판: 기동 전에 받았고 칸 캐시(3분)도 지난 칸만. 재시작이 이어져도 새로운 칸에는 호출이 없다(보안 12-05).
+            bootPass
+                ? max(java.time.Duration.between(bootedAt, clock.instant()), AuctionStore.CELL_TTL)
+                : properties.interval(),
+            bootPass ? budget.allow(warmup::allowCall, capped) : warmup::allowCall,
             search -> gate.withReserve(MarketHistoryWarmup.RESERVE, search));
     registry
         .counter("loakraken.market.warmup", "outcome", result.outcome(), "target", "accessories")
         .increment();
     if (result.refreshed() > 0) lastSuccess.set(clock.instant().getEpochSecond());
+    // 기동 뒤 받지 않은 칸이 없으면(idle) 첫 판이 끝난다. 상한·잠금·실패면 다음 틱에 이어 받는다.
+    if (bootPass && capped.get()) {
+      // 첫 판 하루 몫을 다 썼거나 카운터를 읽지 못함: 첫 판을 끝내고 평소 속도로.
+      bootPass = false;
+      registry
+          .counter("loakraken.market.warmup", "outcome", "boot_daily_cap", "target", "accessories")
+          .increment();
+      log.info("event=market_board_boot_warm_cap target=accessories");
+    } else if (bootPass && BootPass.done(result.outcome())) {
+      bootPass = false;
+      log.info("event=market_board_boot_warm target=accessories");
+    }
     var key = result.lastKey();
     if (key != null && key.equals(previousKey)) {
       // 같은 칸을 이어서 다시 받음: 마지막 값을 남기지 못해 늘 가장 오래된 칸으로 보인다(하루 최대 1,440회까지 같은 칸).

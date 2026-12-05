@@ -28,14 +28,18 @@ public record CharacterHistoryRequest(
     @Schema(description = "최근 관측 최대 개수", defaultValue = "100", minimum = "1", maximum = "500")
         @Min(1)
         @Max(500)
-        Integer limit) {
+        Integer limit,
+    @Schema(
+            description = "읽을 데이터 시기(1 개편 전, 2 2부부터). 없으면 지금 시기. 숫자만, 1..지금 시기가 아니면 400.",
+            example = "1")
+        String era) {
   public CharacterHistoryRequest {
     characterName = characterName == null ? null : characterName.strip();
     serverName = serverName == null ? null : serverName.strip();
     limit = limit == null ? 100 : limit;
   }
 
-  CharacterHistoryQuery toQuery() {
-    return new CharacterHistoryQuery(characterName, serverName, limit);
+  CharacterHistoryQuery toQuery(int gameEra) {
+    return new CharacterHistoryQuery(characterName, serverName, limit, gameEra);
   }
 }

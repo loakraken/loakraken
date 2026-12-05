@@ -175,6 +175,37 @@ class LostArkRequestGateTest {
     assertThat(gate.backgroundAvailable(30)).isTrue();
   }
 
+  /**
+   * 공식 한도 300 확인(PM 총괄 12-05): 이미 받는 공식 응답의 X-RateLimit-Limit를 지표 loakraken.lostark.upstream.limit로
+   * 보인다. 새 공식 호출 없이 실제로 적용되는 한도를 확인한다. 잘못된 값은 무시하고 마지막 정상 값을 둔다.
+   */
+  @Test
+  void 공식_응답의_한도_헤더를_지표로_보인다() {
+    var gate = gate(new MutableClock(), 90, 4);
+    var headers = new org.springframework.http.HttpHeaders();
+    headers.add("X-RateLimit-Limit", "300");
+    headers.add("X-RateLimit-Remaining", "250");
+    gate.observe(headers, false);
+    var gauge = registry.find("loakraken.lostark.upstream.limit").gauge();
+    assertThat(gauge).isNotNull();
+    assertThat(gauge.value()).isEqualTo(300.0);
+
+    for (var bad : new String[] {"", "abc", "-5", "0", "99999999999"}) {
+      var wrong = new org.springframework.http.HttpHeaders();
+      wrong.add("X-RateLimit-Limit", bad);
+      wrong.add("X-RateLimit-Remaining", "10");
+      gate.observe(wrong, false);
+      assertThat(gauge.value()).as("X-RateLimit-Limit=" + bad).isEqualTo(300.0);
+    }
+    // 헤더가 없는 응답도 값을 바꾸지 않는다.
+    gate.observe(new org.springframework.http.HttpHeaders(), false);
+    assertThat(gauge.value()).isEqualTo(300.0);
+    // 설정 예산도 지표로 보인다(경보가 예산을 따라가게).
+    var budget = registry.find("loakraken.lostark.gate.budget").gauge();
+    assertThat(budget).isNotNull();
+    assertThat(budget.value()).isEqualTo(90.0);
+  }
+
   @Test
   void 저장소가_거절하면_인스턴스_상한의_기록도_되돌린다() {
     // 저장소가 대기(429 뒤)로 거절한 호출은 두 번째 상한에도 남지 않는다.

@@ -4,6 +4,7 @@ import com.loakraken.character.application.CharacterHistoryPort;
 import com.loakraken.character.application.CharacterObservationPoint;
 import com.loakraken.character.application.CharacterTitleObservation;
 import com.loakraken.character.domain.CharacterProfile;
+import com.loakraken.common.gamedata.GameEra;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -19,25 +20,35 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
   private final JdbcClient jdbc;
+  private final GameEra era;
 
-  PostgresCharacterHistoryRepository(JdbcClient jdbc) {
+  PostgresCharacterHistoryRepository(JdbcClient jdbc, GameEra era) {
     this.jdbc = jdbc;
+    this.era = era;
   }
 
   @Override
   @Transactional(timeout = 3)
   public void record(CharacterProfile profile, Instant fetchedAt) {
     var at = fetchedAt.atOffset(ZoneOffset.UTC);
+    var now = era.current();
     // UPSERT가 캐릭터 행을 잠가 같은 캐릭터의 최신 관측 비교와 추가를 직렬화한다.
+    // 최고 전투력은 같은 시기 안에서만 GREATEST다. 시기가 바뀐 뒤 첫 관측은 그 값으로 바꾼다(개편 전 값과 섞지 않음, 계산 검증 12-04).
+    // 프로필만으로는 장비 관측 값(젬·효율·포지션)이 새로 오지 않으므로, 시기가 바뀐 첫 기록에서 비운다(GameEraSql, 다음 장비 관측이 채움).
     var characterId =
         jdbc.sql(
                 """
-      INSERT INTO characters (character_id, character_name, server_name, class_name, item_level, combat_power, best_combat_power, expedition_level, guild_name, guild_member_grade, image_url, last_synced_at, profile_refreshed_at, profile_checked_at)
-      VALUES (:id, :name, :server, :className, :itemLevel, :combatPower, :combatPower, :expeditionLevel, :guildName, :guildGrade, :imageUrl, :fetchedAt, :fetchedAt, :fetchedAt)
+      INSERT INTO characters (character_id, character_name, server_name, class_name, item_level, combat_power, best_combat_power, expedition_level, guild_name, guild_member_grade, image_url, last_synced_at, profile_refreshed_at, profile_checked_at, last_observed_era)
+      VALUES (:id, :name, :server, :className, :itemLevel, :combatPower, :combatPower, :expeditionLevel, :guildName, :guildGrade, :imageUrl, :fetchedAt, :fetchedAt, :fetchedAt, :era)
       ON CONFLICT (server_name, character_name) DO UPDATE SET
         class_name = EXCLUDED.class_name, item_level = EXCLUDED.item_level,
         combat_power = EXCLUDED.combat_power,
-        best_combat_power = GREATEST(characters.best_combat_power, EXCLUDED.combat_power),
+        best_combat_power = CASE WHEN characters.last_observed_era = EXCLUDED.last_observed_era
+          THEN GREATEST(characters.best_combat_power, EXCLUDED.combat_power) ELSE EXCLUDED.combat_power END,
+      """
+                    + GameEraSql.RESET_ON_ERA_CHANGE
+                    + """
+        last_observed_era = EXCLUDED.last_observed_era,
         expedition_level = COALESCE(EXCLUDED.expedition_level, characters.expedition_level),
         guild_name = EXCLUDED.guild_name, guild_member_grade = EXCLUDED.guild_member_grade,
         image_url = COALESCE(EXCLUDED.image_url, characters.image_url),
@@ -57,19 +68,22 @@ class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
             .param("guildGrade", guildGrade(profile))
             .param("imageUrl", imageUrl(profile.imageUrl()))
             .param("fetchedAt", at)
+            .param("era", now)
             .query(UUID.class)
             .optional();
     // 더 최신 수집이 이미 반영됐다면 오래된 결과로 최신 관측을 덮어쓰지 않는다.
     if (characterId.isEmpty()) return;
 
+    // 같은 시기의 마지막 관측과만 비교한다: 시기가 바뀌면 값이 같아도 새 관측 행을 만든다(시기를 이어 붙이지 않음).
     var latest =
         jdbc.sql(
                 """
       SELECT observation_id, class_name, character_level, item_level, combat_power, expedition_level
-      FROM character_observation WHERE character_id = :id
+      FROM character_observation WHERE character_id = :id AND game_era = :era
       ORDER BY observed_at DESC, observation_sequence DESC LIMIT 1
       """)
             .param("id", characterId.get())
+            .param("era", now)
             .query(
                 (rs, row) ->
                     new Latest(
@@ -118,9 +132,10 @@ class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
     jdbc.sql(
             """
       INSERT INTO character_observation (observation_id, character_id, observed_at, last_confirmed_at,
-        class_name, character_level, item_level, combat_power, expedition_level)
-      VALUES (:id, :characterId, :at, :at, :className, :characterLevel, :itemLevel, :combatPower, :expeditionLevel)
+        class_name, character_level, item_level, combat_power, expedition_level, game_era)
+      VALUES (:id, :characterId, :at, :at, :className, :characterLevel, :itemLevel, :combatPower, :expeditionLevel, :era)
       """)
+        .param("era", now)
         .param("id", UUID.randomUUID())
         .param("characterId", characterId.get())
         .param("at", at)
@@ -135,19 +150,21 @@ class PostgresCharacterHistoryRepository implements CharacterHistoryPort {
   @Override
   @Transactional(readOnly = true, timeout = 3)
   public List<CharacterObservationPoint> latest(
-      String characterName, String serverName, int limit) {
+      String characterName, String serverName, int gameEra, int limit) {
+    // 요청한 시기의 관측만(기본은 지금 시기). 처리정지 목록은 어느 시기를 읽든 지금 목록으로 거른다.
     var points =
         jdbc.sql(
                 """
       SELECT o.observed_at, o.last_confirmed_at, o.class_name, o.character_level, o.item_level,
         o.combat_power, o.expedition_level
       FROM character_observation o JOIN characters c ON c.character_id = o.character_id
-      WHERE c.server_name = :server AND c.character_name = :name
+      WHERE c.server_name = :server AND c.character_name = :name AND o.game_era = :era
       """
                     + StopListSql.NOT_EXCLUDED
                     + " ORDER BY o.observed_at DESC, o.observation_sequence DESC LIMIT :limit")
             .param("server", serverName)
             .param("name", characterName)
+            .param("era", gameEra)
             .param("limit", limit)
             .query(
                 (rs, row) ->

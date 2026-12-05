@@ -3,6 +3,7 @@ package com.loakraken.character.presentation;
 import com.loakraken.character.application.CharacterHistoryService;
 import com.loakraken.character.application.CharacterSnapshotQueryService;
 import com.loakraken.common.api.ApiResponse;
+import com.loakraken.common.gamedata.GameEra;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -22,18 +23,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class CharacterSnapshotController {
   private final CharacterSnapshotQueryService queryService;
   private final CharacterHistoryService historyService;
+  private final GameEra gameEra;
 
   public CharacterSnapshotController(
-      CharacterSnapshotQueryService queryService, CharacterHistoryService historyService) {
+      CharacterSnapshotQueryService queryService,
+      CharacterHistoryService historyService,
+      GameEra gameEra) {
     this.queryService = queryService;
     this.historyService = historyService;
+    this.gameEra = gameEra;
   }
 
   @GetMapping("/history")
   @Operation(
       summary = "캐릭터 관측 이력(그래프용)",
       description =
-          "검색할 때 저장한 아이템 레벨·전투력·원정대 레벨의 시계열입니다. 외부 API와 캐시를 사용하지 않습니다. 서버·캐릭터명이 함께 일치하는 기록만 반환하며 이름 변경·서버 이동은 자동 연결하지 않습니다. 기록이 없으면 빈 목록입니다.")
+          "검색할 때 저장한 아이템 레벨·전투력·원정대 레벨의 시계열입니다. 외부 API와 캐시를 사용하지 않습니다. 서버·캐릭터명이 함께 일치하는 기록만 반환하며 이름 변경·서버 이동은 자동 연결하지 않습니다. 기록이 없으면 빈 목록입니다. 데이터 시기(era)가 다른 관측은 섞지 않습니다: 기본은 지금 시기의 관측만이고, era로 지난 시기를 따로 읽습니다. 응답 era는 요청한 시기입니다.")
   @ApiResponses({
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "200",
@@ -49,7 +54,7 @@ public class CharacterSnapshotController {
   })
   public ApiResponse<CharacterHistoryResponse> observationHistory(
       @Valid @ModelAttribute @ParameterObject CharacterHistoryRequest request) {
-    var query = request.toQuery();
+    var query = request.toQuery(gameEra.requested(request.era()));
     return ApiResponse.of(
         CharacterSuccessCode.CHARACTER_HISTORY_SUCCESS,
         CharacterHistoryResponse.from(
@@ -87,6 +92,7 @@ public class CharacterSnapshotController {
       @Valid @ModelAttribute @ParameterObject CharacterSnapshotHistoryRequest request) {
     return ApiResponse.of(
         CharacterSuccessCode.CHARACTER_HISTORY_SUCCESS,
-        CharacterSnapshotHistoryResponse.from(queryService.history(request.toQuery())));
+        CharacterSnapshotHistoryResponse.from(
+            queryService.history(request.toQuery()), gameEra.current()));
   }
 }

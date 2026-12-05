@@ -428,11 +428,14 @@ class AuctionBoardIntegrationTest {
    */
   @Test
   void 시세표_칸_채우기는_방문자_공식_한도가_아니라_표_채우기_몫에_매긴다() throws Exception {
-    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다.
+    // 가짜 검색도 실제 클라이언트처럼 호출마다 공유 게이트를 지난다. 게이트가 거절한 시도도 search() 호출로 잡히므로
+    // (몫에 닿은 요청은 한 번 거절되고 멈춘다), 공식 호출 수는 게이트를 통과한 호출만 따로 센다.
+    var admitted = new java.util.concurrent.atomic.AtomicInteger();
     when(search.search(any()))
         .thenAnswer(
             invocation -> {
               gate.acquire();
+              admitted.incrementAndGet();
               try {
                 return page(invocation.getArgument(0));
               } finally {
@@ -452,14 +455,14 @@ class AuctionBoardIntegrationTest {
     assertThat(statuses).hasSize(18);
     assertThat(statuses.stream().filter("READY"::equals)).hasSize(10);
     assertThat(statuses.stream().filter("PENDING"::equals)).hasSize(8);
-    verify(search, times(10)).search(any());
+    assertThat(admitted.get()).isEqualTo(10);
     // 방문자의 공식 호출 한도(20)는 그대로라 바로 이어진 매물 클릭은 200이다(전에는 429 CLIENT_RATE_LIMITED).
     var listing =
         get(
             "/api/v1/markets/auctions/gems/listings?kind=" + encode("겁화") + "&level=10",
             "203.0.113.40");
     assertThat(listing.statusCode()).as(listing.body()).isEqualTo(200);
-    verify(search, times(11)).search(any());
+    assertThat(admitted.get()).isEqualTo(11);
     // 다른 방문자는 자기 몫으로 남은 칸을 채운다(전체 40 안).
     var other =
         get("/api/v1/markets/auctions/accessories?grade=ANCIENT&role=DEALER", "203.0.113.41");

@@ -378,6 +378,11 @@ public class MarketAuctionService {
         if (refreshed >= count) break;
         // 오래된 순이라 이 칸이 아직 새로우면 나머지도 새롭다.
         if (newer != null && last.get(query.key()).isAfter(newer)) break;
+        // 잠금을 기다리는 사이 사용자 채우기가 받았으면 다시 받지 않는다(장신구 예열과 같음, 코드 리뷰 #1341).
+        if (newer != null) {
+          var now = auctions.findLastCell(query.key()).map(AuctionCell::observedAt);
+          if (now.isPresent() && now.get().isAfter(newer)) continue;
+        }
         if (!allow.getAsBoolean()) return new GemWarm(refreshed, "capped");
         try {
           var cell = toCell(call.apply(() -> search.search(query)));

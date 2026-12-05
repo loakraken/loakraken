@@ -1,4 +1,5 @@
 {
+  "status": "2025-07-23 이전 분배 수수료 규칙 때의 대조 기록. 두 계산기는 분배 수수료를 계산하지 않았고, 표본은 모두 10만 골드 이하라 그때 규칙과 값이 같았다. 공식 업데이트 공지(2025-07-23)부터 분배 수수료는 낙찰액 전체의 5%라 이 기대값은 지금 규칙과 다르다. 기록으로만 둔다. 지금 규칙 표본은 official-share-fee-whole-bid-2026-12-05.json(2026-12-05).",
   "model": "raid-auction-bid",
   "implementation": "loakraken-web lib/tools/auction.ts (성장 도구, 비교 기준 C 방식, PM 총괄 결정 2026-10-08)",
   "rules": {

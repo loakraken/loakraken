@@ -1,0 +1,408 @@
+{
+  "model": "raid-auction-bid",
+  "status": "현재 규칙 표본 (2026-12-05). 분배 수수료는 낙찰액 전체의 5%다. 2026-10-09 표본은 이 규칙 이전 기록으로만 둔다.",
+  "implementation": "loakraken-web lib/tools/auction.ts (web #2414, bea4daeb)",
+  "sources": {
+    "shareFeeBasis": "공식 업데이트 공지 2025-07-23: 분배금 수수료 적용 기준을 \"10만 골드 초과 낙찰 금액\"에서 \"낙찰 금액 전체\"로 변경",
+    "shareFeeRate": "공식 업데이트 공지 2023-01-18: 전리품 경매 분배금 수수료 5%",
+    "marketFeeRate": "공식 업데이트 공지 2023-04-12: 판매 수수료 (5%). 여러 개 판매는 개당 수수료 × 수량 (공식 업데이트 공지 2026-01-07)",
+    "marketFeeFree": "공식 게임 가이드 「거래소」: 1골드 이하 판매는 수수료 없음",
+    "bidCap": "공식 업데이트 공지 2025-08-06·2025-08-13: 최근 7일 평균 낙찰가의 1,000%, 적어도 30,000골드 (계산에는 쓰지 않고 화면 안내만)"
+  },
+  "rules": {
+    "fee": "⌈가격 × 5%⌉, 가격 1골드 이하는 0. 올림은 공식 문구 없음",
+    "saleGold": "가격 − 수수료",
+    "share": "⌊입찰가 × 19 ÷ (20 × (인원 − 1))⌋ = ⌊입찰가 × 0.95 ÷ (인원 − 1)⌋, 금액과 상관없이 같음",
+    "saleBreakEven": "⌊판매 골드 × 20 × (인원 − 1) ÷ (20 × 인원 − 1)⌋ = ⌊S × (n − 1) ÷ (n − 0.05)⌋",
+    "useMyself": "⌊가격 × 20 × (인원 − 1) ÷ (20 × 인원 − 1)⌋ (거래소 수수료 없음, PM 총괄 결정 2026-10-08)",
+    "strategies": "선점 ⌊손익 분기 × 10 ÷ 11⌋, 이득 75% ×40÷43, 50% ×20÷21, 25% ×40÷41 (10% 상회 입찰 규칙은 공식 문구 없음 → 화면에 추정 표시)",
+    "rounding": "입찰가와 분배금은 모두 골드 단위로 내림",
+    "breakEvenCheck": "손익 분기 y에서 낙찰자 몫 S − y ≥ 내림 전 1인 분배금(입찰가 × 0.95 ÷ (인원 − 1))이고, y + 1에서는 아니다 (인원 2~30에서 확인). 내림한 분배금과 비교하면 y + 1에서 같아질 수 있다"
+  },
+  "cases": [
+    {
+      "price": 100000,
+      "party": 4,
+      "expected": {
+        "fee": 5000,
+        "saleGold": 95000,
+        "saleBreakEven": 72151,
+        "breakEvenShare": 22847,
+        "useMyself": 75949,
+        "preempt": 65591,
+        "keep75": 67117,
+        "keep50": 68715,
+        "keep25": 70391,
+        "shares": {
+          "preempt": 20770,
+          "keep75": 21253,
+          "keep50": 21759,
+          "keep25": 22290,
+          "breakEven": 22847,
+          "useMyself": 24050
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 99999,
+      "party": 8,
+      "expected": {
+        "fee": 5000,
+        "saleGold": 94999,
+        "saleBreakEven": 83646,
+        "breakEvenShare": 11351,
+        "useMyself": 88049,
+        "preempt": 76041,
+        "keep75": 77810,
+        "keep50": 79662,
+        "keep25": 81605,
+        "shares": {
+          "preempt": 10319,
+          "keep75": 10559,
+          "keep50": 10811,
+          "keep25": 11074,
+          "breakEven": 11351,
+          "useMyself": 11949
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 100000,
+      "party": 8,
+      "expected": {
+        "fee": 5000,
+        "saleGold": 95000,
+        "saleBreakEven": 83647,
+        "breakEvenShare": 11352,
+        "useMyself": 88050,
+        "preempt": 76042,
+        "keep75": 77811,
+        "keep50": 79663,
+        "keep25": 81606,
+        "shares": {
+          "preempt": 10319,
+          "keep75": 10560,
+          "keep50": 10811,
+          "keep25": 11075,
+          "breakEven": 11352,
+          "useMyself": 11949
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 300000,
+      "party": 8,
+      "expected": {
+        "fee": 15000,
+        "saleGold": 285000,
+        "saleBreakEven": 250943,
+        "breakEvenShare": 34056,
+        "useMyself": 264150,
+        "preempt": 228130,
+        "keep75": 233435,
+        "keep50": 238993,
+        "keep25": 244822,
+        "shares": {
+          "preempt": 30960,
+          "keep75": 31680,
+          "keep50": 32434,
+          "keep25": 33225,
+          "breakEven": 34056,
+          "useMyself": 35848
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 280000,
+      "party": 4,
+      "expected": {
+        "fee": 14000,
+        "saleGold": 266000,
+        "saleBreakEven": 202025,
+        "breakEvenShare": 63974,
+        "useMyself": 212658,
+        "preempt": 183659,
+        "keep75": 187930,
+        "keep50": 192404,
+        "keep25": 197097,
+        "shares": {
+          "preempt": 58158,
+          "keep75": 59511,
+          "keep50": 60927,
+          "keep25": 62414,
+          "breakEven": 63974,
+          "useMyself": 67341
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 100000,
+      "party": 6,
+      "expected": {
+        "fee": 5000,
+        "saleGold": 95000,
+        "saleBreakEven": 79831,
+        "breakEvenShare": 15167,
+        "useMyself": 84033,
+        "preempt": 72573,
+        "keep75": 74261,
+        "keep50": 76029,
+        "keep25": 77883,
+        "shares": {
+          "preempt": 13788,
+          "keep75": 14109,
+          "keep50": 14445,
+          "keep25": 14797,
+          "breakEven": 15167,
+          "useMyself": 15966
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 100000,
+      "party": 30,
+      "expected": {
+        "fee": 5000,
+        "saleGold": 95000,
+        "saleBreakEven": 91986,
+        "breakEvenShare": 3013,
+        "useMyself": 96828,
+        "preempt": 83623,
+        "keep75": 85568,
+        "keep50": 87605,
+        "keep25": 89742,
+        "shares": {
+          "preempt": 2739,
+          "keep75": 2803,
+          "keep50": 2869,
+          "keep25": 2939,
+          "breakEven": 3013,
+          "useMyself": 3171
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 1000000,
+      "party": 8,
+      "expected": {
+        "fee": 50000,
+        "saleGold": 950000,
+        "saleBreakEven": 836477,
+        "breakEvenShare": 113521,
+        "useMyself": 880503,
+        "preempt": 760433,
+        "keep75": 778118,
+        "keep50": 796644,
+        "keep25": 816075,
+        "shares": {
+          "preempt": 103201,
+          "keep75": 105601,
+          "keep50": 108115,
+          "keep25": 110753,
+          "breakEven": 113521,
+          "useMyself": 119496
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    },
+    {
+      "price": 9999999,
+      "party": 8,
+      "expected": {
+        "fee": 500000,
+        "saleGold": 9499999,
+        "saleBreakEven": 8364778,
+        "breakEvenShare": 1135219,
+        "useMyself": 8805030,
+        "preempt": 7604343,
+        "keep75": 7781188,
+        "keep50": 7966455,
+        "keep25": 8160759,
+        "shares": {
+          "preempt": 1032017,
+          "keep75": 1056018,
+          "keep50": 1081161,
+          "keep25": 1107531,
+          "breakEven": 1135219,
+          "useMyself": 1194968
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    },
+    {
+      "price": 1000000000,
+      "party": 8,
+      "expected": {
+        "fee": 50000000,
+        "saleGold": 950000000,
+        "saleBreakEven": 836477987,
+        "breakEvenShare": 113522012,
+        "useMyself": 880503144,
+        "preempt": 760434533,
+        "keep75": 778119057,
+        "keep50": 796645701,
+        "keep25": 816076084,
+        "shares": {
+          "preempt": 103201829,
+          "keep75": 105601872,
+          "keep50": 108116202,
+          "keep25": 110753182,
+          "breakEven": 113522012,
+          "useMyself": 119496855
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 1000000000,
+      "party": 2,
+      "expected": {
+        "fee": 50000000,
+        "saleGold": 950000000,
+        "saleBreakEven": 487179487,
+        "breakEvenShare": 462820512,
+        "useMyself": 512820512,
+        "preempt": 442890442,
+        "keep75": 453190220,
+        "keep50": 463980463,
+        "keep25": 475297060,
+        "shares": {
+          "preempt": 420745919,
+          "keep75": 430530709,
+          "keep50": 440781439,
+          "keep25": 451532207,
+          "breakEven": 462820512,
+          "useMyself": 487179486
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    },
+    {
+      "price": 1000000000,
+      "party": 30,
+      "expected": {
+        "fee": 50000000,
+        "saleGold": 950000000,
+        "saleBreakEven": 919866444,
+        "breakEvenShare": 30133555,
+        "useMyself": 968280467,
+        "preempt": 836242221,
+        "keep75": 855689715,
+        "keep50": 876063280,
+        "keep25": 897430677,
+        "shares": {
+          "preempt": 27394141,
+          "keep75": 28031214,
+          "keep50": 28698624,
+          "keep25": 29398591,
+          "breakEven": 30133555,
+          "useMyself": 31719532
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    },
+    {
+      "price": 21,
+      "party": 4,
+      "expected": {
+        "fee": 2,
+        "saleGold": 19,
+        "saleBreakEven": 14,
+        "breakEvenShare": 4,
+        "useMyself": 15,
+        "preempt": 12,
+        "keep75": 13,
+        "keep50": 13,
+        "keep25": 13,
+        "shares": {
+          "preempt": 3,
+          "keep75": 4,
+          "keep50": 4,
+          "keep25": 4,
+          "breakEven": 4,
+          "useMyself": 4
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 20,
+      "party": 4,
+      "expected": {
+        "fee": 1,
+        "saleGold": 19,
+        "saleBreakEven": 14,
+        "breakEvenShare": 4,
+        "useMyself": 15,
+        "preempt": 12,
+        "keep75": 13,
+        "keep50": 13,
+        "keep25": 13,
+        "shares": {
+          "preempt": 3,
+          "keep75": 4,
+          "keep50": 4,
+          "keep25": 4,
+          "breakEven": 4,
+          "useMyself": 4
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    },
+    {
+      "price": 2,
+      "party": 2,
+      "expected": {
+        "fee": 1,
+        "saleGold": 1,
+        "saleBreakEven": 0,
+        "breakEvenShare": 0,
+        "useMyself": 1,
+        "preempt": 0,
+        "keep75": 0,
+        "keep50": 0,
+        "keep25": 0,
+        "shares": {
+          "preempt": 0,
+          "keep75": 0,
+          "keep50": 0,
+          "keep25": 0,
+          "breakEven": 0,
+          "useMyself": 0
+        }
+      },
+      "observed": "web 화면에서 같은 값 확인 (2026-12-05, 전략 6줄 입찰가·1인 분배금·판매 시 손익 포함)"
+    },
+    {
+      "price": 1,
+      "party": 2,
+      "expected": {
+        "fee": 0,
+        "saleGold": 1,
+        "saleBreakEven": 0,
+        "breakEvenShare": 0,
+        "useMyself": 0,
+        "preempt": 0,
+        "keep75": 0,
+        "keep50": 0,
+        "keep25": 0,
+        "shares": {
+          "preempt": 0,
+          "keep75": 0,
+          "keep50": 0,
+          "keep25": 0,
+          "breakEven": 0,
+          "useMyself": 0
+        }
+      },
+      "observed": "계산식 표본 (화면 미확인)"
+    }
+  ]
+}

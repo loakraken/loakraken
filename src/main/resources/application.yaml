@@ -146,6 +146,11 @@ market:
     initial-delay: ${MARKET_VOLUME_WARMUP_INITIAL_DELAY:2m}
     max-calls-per-minute: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE:15}
     max-calls-per-day: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY:2000}
+  # 거래소 일별 시세 표 보관 기간(#1337): 하루 한 번(04:40 KST) 리더 하나가 오늘에서 days일보다 오래된 날짜를 작은 묶음으로 지운다.
+  # 기본 꺼짐, 정확히 true·on일 때만 켜짐. days는 366 이상(차트 최대 1년보다 길게). 날짜 색인(V38)이 없거나 INVALID면 건너뛴다.
+  price-retention:
+    enabled: ${MARKET_PRICE_RETENTION_ENABLED:off}
+    days: ${MARKET_PRICE_RETENTION_DAYS:400}
   # 경매장 스위치(2부 대비). 2부 업데이트로 공식 경매장이 닫히면 false로 둔다. 정확히 false일 때만 꺼지고(빈 값·다른 값은 켜짐), 꺼지면
   # 경매장 공식 호출이 0이다(예열·표 채우기·매물·보석 필터·장신구 검색·연마 시세). 보석 비용은 PRICE_PENDING, 표 칸은 PENDING, 매물은 빈 목록.
   auction:

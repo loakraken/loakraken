@@ -5,6 +5,7 @@ import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,6 +26,11 @@ public final class CombatPowerBraceletModel {
   private static final Pattern WEAPON_BUFF = Pattern.compile("^무기 공격력이 (\\d+) 증가한다");
   private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
   public static final String REMOVE = "없음";
+
+  /** 계열 문구별 맞춤 식(Family.regex). 계수 파일의 계열은 13개다. 한도를 넘으면 기억하지 않을 뿐 맞추는 결과는 같다. */
+  static final int PATTERN_LIMIT = 64;
+
+  private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
 
   private CombatPowerBraceletModel() {}
 
@@ -62,8 +68,22 @@ public final class CombatPowerBraceletModel {
       return value.y() == null ? text : text.replace("{y}", plain(value.y()));
     }
 
-    /** 공식 문구와 같은지 볼 때 쓰는 식. 띄어쓰기·'X.0%'를 무시한다(compact). */
+    /**
+     * 공식 문구와 같은지 볼 때 쓰는 식. 띄어쓰기·'X.0%'를 무시한다(compact). 식은 계열 문구에만 달려 있으므로 문구마다 한 번 만들어 둔다: 열쇠는 계수
+     * 파일의 계열 문구(팔찌 줄 입력이 아님)이고, PATTERN_LIMIT개가 차면 더 기억하지 않고 그때마다 만든다.
+     */
     private Pattern regex() {
+      var cached = PATTERNS.get(pattern);
+      if (cached != null) return cached;
+      var built = build(pattern);
+      synchronized (PATTERNS) {
+        if (PATTERNS.size() >= PATTERN_LIMIT) return built;
+        var prior = PATTERNS.putIfAbsent(pattern, built);
+        return prior == null ? built : prior;
+      }
+    }
+
+    private static Pattern build(String pattern) {
       var normalized = compact(pattern);
       var builder = new StringBuilder("^");
       int at = 0;

@@ -715,6 +715,8 @@ public class CombatPowerSimulationService {
    * 보석 모델 하나의 전투력 비 기억(PM 총괄 12-06 (b), 계산 시간). 비는 보석 모델(바꾸지 않는 기록: 칸·티어 표·보석 밖 기본 공격력·이유)과 칸별 레벨만
    * 읽는다. 레벨은 도는 순서대로 곱하며 반올림하므로, 키는 레벨 맵 내용이 아니라 도는 순서대로의 (칸, 레벨) 목록이다. 같은 모델·같은 키면 값이 같아, 후보 여럿을 잴
    * 때 같은 보석 상태의 비를 다시 계산하지 않는다. 계산 모델(Models)마다 하나이고 여러 스레드에서 써도 된다.
+   *
+   * <p>요청 하나 안에서만 쓴다: 기억에는 크기 한도가 없으므로, 이 기억이 붙은 Models를 요청 사이에 캐시하면 안 된다(코드 리뷰 #1369 P3).
    */
   public static final class GemRatios {
     private final CombatPowerGemModel.Model model;

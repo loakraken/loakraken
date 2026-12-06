@@ -475,9 +475,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
   }
 
   /**
-   * 각인서 시세가 만들기 전 지문과 만들기 사이에 바뀌었다 돌아오면(A → B → A, 관측 시각도 바뀜) 앞뒤 지문은 같아 목록을 캐시할 수 있다. 그 목록은 키의
-   * 시세(A)로 만든 것이어야 한다 — 만들기가 스캔을 따로 읽던 때는 B로 만든 목록이 A 키에 남았다(코드 리뷰 #1379 P3-1). 기준은 시세가 A 그대로일 때 만든
-   * 목록(쿨 보석 포함을 주어 다른 키)이다.
+   * 각인서 시세가 키와 만들기 사이에 바뀌었다 돌아와도(A → B → A, 관측 시각도 바뀜) 캐시에 남는 목록은 키의 시세(A)로 만든 것이어야 한다. 만들기가 스캔을 따로
+   * 읽던 때는 B로 만든 목록이 A 키에 남았다(코드 리뷰 #1379 P3-1). 지금은 키와 만들기가 같은 스냅숏을 쓰고, 만든 뒤 지문이 B를 보면 캐시하지 않는다.
+   * 기준은 시세가 A 그대로일 때 만든 목록(쿨 보석 포함을 주어 다른 키)이다.
    */
   @Test
   void 각인서_시세가_키와_만들기_사이에_바뀌었다_돌아와도_캐시한_목록은_키의_시세로_만든다() throws Exception {
@@ -487,7 +487,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
     var expected = engravingCosts(guideAt(path("EFFICIENCY", 50) + "&includeCooldownGems=true"));
     assertThat(expected).isNotEmpty();
 
-    // 스캔 읽기 2번째만 B(값 3배, 관측 시각 1분 뒤). 예전 순서: 1 만들기 전 지문(A), 2 만들기(B), 3 만든 뒤 지문(A).
+    // 스캔 읽기 2번째만 B(값 3배, 관측 시각 1분 뒤). 읽는 순서: 첫 요청 1 키와 만들기(A), 2 만든 뒤 지문(B, 캐시 안 함). 둘째 요청 3 키와
+    // 만들기(A), 4 만든 뒤 지문(A, 캐시함). 셋째 요청은 캐시에서 꺼낸다.
     var a = marketCache.findRelicBooks().orElseThrow();
     var tripled = new ArrayList<com.loakraken.market.domain.MarketPrice>();
     for (var item : a.items())
@@ -517,13 +518,18 @@ class SpecUpGuideCacheSeatIntegrationTest {
     double hits = outcome("cache_hit");
     var built = guide("EFFICIENCY", 50);
     var next = guide("EFFICIENCY", 50);
+    double hitsAfterTwo = outcome("cache_hit");
+    var third = guide("EFFICIENCY", 50);
 
     assertThat(calls.get()).as("B를 준 읽기까지 감").isGreaterThanOrEqualTo(2);
     // 첫 요청의 만든 뒤 지문이 B를 보아 캐시하지 않으므로, 둘째 요청도 키의 시세로 다시 만든다(꺼냄 0번).
     assertThat(outcome("computed") - computed).isEqualTo(2);
-    assertThat(outcome("cache_hit") - hits).isEqualTo(0);
+    assertThat(hitsAfterTwo - hits).isEqualTo(0);
+    // 둘째 요청이 캐시에 넣었으므로 셋째는 꺼낸다(코드 리뷰 #1384 P3-3).
+    assertThat(outcome("cache_hit") - hitsAfterTwo).isEqualTo(1);
     assertThat(engravingCosts(built)).isEqualTo(expected);
     assertThat(engravingCosts(next)).isEqualTo(expected);
+    assertThat(engravingCosts(third)).isEqualTo(expected);
   }
 
   /** 각인 레벨 줄의 id → 비용. */

@@ -8,12 +8,14 @@ import static com.loakraken.specup.application.SpecUpKrakenCopyFixtures.text;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.HashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 후보가 쓰는 곳만 새로 복사한 사본(copyFor)이 오늘의 전체 깊은 복사와 같은 사본인가(PM 총괄 12-07 S1): 편집 종류마다 모든 고정 자료에서, 적용 여부와
- * 적용한 사본(순서까지)이 같고, 원본 입력은 그대로이며, 쓰지 않는 맨 위 부분은 원본과 같은 노드를 함께 쓴다.
+ * 적용한 사본(순서까지)이 같고, 원본 입력은 그대로이며, 쓰지 않는 부분은 안쪽 가지까지 원본과 같은 노드를 함께 쓴다.
  */
 class SpecUpKrakenScoreCopyShapeTest {
 
@@ -91,11 +93,34 @@ class SpecUpKrakenScoreCopyShapeTest {
     if (part == null) return;
     assertThat(part).as(label + " 사본").isEqualTo(full);
     assertThat(text(part)).as(label + " 사본 순서").isEqualTo(text(full));
-    var written = new HashSet<String>();
-    for (var path : writes) written.add(path[0]);
-    for (var name : input.propertyNames())
-      if (written.contains(name))
-        assertThat(part.get(name)).as(label + " 새로 복사한 " + name).isNotSameAs(input.get(name));
-      else assertThat(part.get(name)).as(label + " 함께 쓰는 " + name).isSameAs(input.get(name));
+    identity(label, input, part, java.util.Arrays.asList(writes), 0);
+  }
+
+  /**
+   * 쓰는 경로 위의 노드는 새 노드이고, 그 옆 가지는 안쪽까지 원본과 같은 노드다(코드 리뷰 #1384 P3-2). 경로 끝이나 객체가 아닌 곳은 통째로 깊게 복사하므로
+   * 거기서 멈춘다.
+   */
+  private static void identity(
+      String label, JsonNode input, JsonNode part, List<String[]> paths, int depth) {
+    for (var name : input.propertyNames()) {
+      var on = paths.stream().filter(p -> p.length > depth && p[depth].equals(name)).toList();
+      var in = input.get(name);
+      var out = part.get(name);
+      var at =
+          label
+              + " "
+              + String.join(
+                  ".", java.util.Arrays.copyOf(on.isEmpty() ? new String[0] : on.get(0), depth))
+              + "/"
+              + name;
+      if (on.isEmpty()) {
+        assertThat(out).as(at + " 함께 씀").isSameAs(in);
+        continue;
+      }
+      assertThat(out).as(at + " 새로 복사함").isNotSameAs(in);
+      boolean end = on.stream().anyMatch(p -> p.length == depth + 1);
+      if (!end && in.isObject() && out != null && out.isObject())
+        identity(label, in, out, on, depth + 1);
+    }
   }
 }

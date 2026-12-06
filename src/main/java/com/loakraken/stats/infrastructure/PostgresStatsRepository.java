@@ -344,7 +344,7 @@ class PostgresStatsRepository implements StatsPort {
     var select = new StringBuilder("SELECT ");
     for (int i = 0; i < slices.size(); i++) {
       var slice = slices.get(i);
-      var scope = slice(slice.server(), slice.className(), i, params);
+      var scope = slice(slice.server(), slice.className(), slice.classNames(), i, params);
       if (i > 0) select.append(", ");
       select
           .append("COUNT(*) FILTER (WHERE ")
@@ -391,7 +391,7 @@ class PostgresStatsRepository implements StatsPort {
           .append("(SELECT ")
           .append(column)
           .append(" FROM pop WHERE ")
-          .append(slice(pick.server(), pick.className(), i, params))
+          .append(slice(pick.server(), pick.className(), pick.classNames(), i, params))
           .append("TRUE ORDER BY ")
           .append(column)
           .append(" DESC LIMIT 1 OFFSET :skip")
@@ -402,8 +402,12 @@ class PostgresStatsRepository implements StatsPort {
     return select.toString();
   }
 
-  /** 칸 i를 좁히는 조건(끝에 " AND "까지, 좁히지 않으면 빈 문자열). 값은 params에 넣는다. */
-  private static String slice(String server, String className, int i, Map<String, Object> params) {
+  /**
+   * 칸 i를 좁히는 조건(끝에 " AND "까지, 좁히지 않으면 빈 문자열). 값은 모두 params에 넣는다. 직업 여러 개는 모집단(population)과 같은 IN
+   * 조건이다(Slice·Pick이 빈 목록을 null로 바꾼다).
+   */
+  private static String slice(
+      String server, String className, List<String> classNames, int i, Map<String, Object> params) {
     var where = new StringBuilder();
     if (server != null) {
       where.append("server_name = :sliceServer").append(i).append(" AND ");
@@ -412,6 +416,10 @@ class PostgresStatsRepository implements StatsPort {
     if (className != null) {
       where.append("class_name = :sliceClass").append(i).append(" AND ");
       params.put("sliceClass" + i, className);
+    }
+    if (classNames != null) {
+      where.append("class_name IN (:sliceClasses").append(i).append(") AND ");
+      params.put("sliceClasses" + i, classNames);
     }
     return where.toString();
   }

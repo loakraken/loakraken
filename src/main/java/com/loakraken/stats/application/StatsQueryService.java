@@ -1444,8 +1444,9 @@ public class StatsQueryService {
 
   /**
    * 캐릭터 순위의 칸들(지표마다 전체·서버·직업·서버 내 직업, 이 순서). 칸마다 따로 읽으면 첫 요청이 문장 약 38개였다(랭킹 첫 요청, PM 총괄 12-07). 칸의
-   * standing은 한 문장, 캐시에 없는 다음 티어 경계도 한 문장으로 읽는다. 칸의 모집단은 서버·직업 조건을 뺀 conditions 모집단을 칸 조건의 서버·직업으로
-   * 좁힌 것이라(모집단 조건은 서로 따로 거는 AND) 칸마다 읽을 때와 값이 같다.
+   * standing은 한 문장, 캐시에 없는 다음 티어 경계도 한 문장으로 읽는다. 칸의 모집단은 서버·직업·직업 여러 개 조건을 뺀 conditions 모집단을 칸 조건의
+   * 서버·직업·직업 여러 개로 좁힌 것이라(모집단 조건은 서로 따로 거는 AND) 칸마다 읽을 때와 값이 같다. 전체·서버 칸은 직업 여러 개를 지키고, 직업 칸은
+   * withClassName처럼 그 직업 하나로 센다(코드 리뷰 #1371 P3).
    */
   private List<RankEntry> rankEntries(
       StatsConditions conditions, Instant since, StatsPort.Target target) {
@@ -1479,6 +1480,7 @@ public class StatsQueryService {
                             slot.metric(),
                             slot.conditions().server(),
                             slot.conditions().className(),
+                            slot.conditions().classNames(),
                             slot.value()))
                 .toList());
     var placed = new ArrayList<Placed>();
@@ -1495,6 +1497,7 @@ public class StatsQueryService {
                 slot.metric(),
                 slot.conditions().server(),
                 slot.conditions().className(),
+                slot.conditions().classNames(),
                 place.boundaryRank()));
     }
     var boundaries = tierBoundaries(base, since, wanted);

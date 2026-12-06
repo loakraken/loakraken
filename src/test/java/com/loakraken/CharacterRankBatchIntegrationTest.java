@@ -80,8 +80,14 @@ class CharacterRankBatchIntegrationTest {
     for (var name : targets()) {
       var target = stats.target(name).orElseThrow();
       var otherServer = target.serverName().equals(P + "서버0") ? P + "서버1" : P + "서버0";
+      var otherClass = target.className().equals(P + "직업0") ? P + "직업1" : P + "직업0";
       for (var conditions :
           List.of(
+              // 직업 여러 개(랭킹 직업군 필터): 전체·서버 칸은 직업군을 지키고 직업 칸은 그 직업 하나로 센다(코드 리뷰 #1371 P3).
+              StatsConditions.defaults()
+                  .withClassNames(List.of(target.className(), otherClass, P + "직업2")),
+              conditions(target.serverName(), null, null, 30, null, null, null, false)
+                  .withClassNames(List.of(target.className(), otherClass)),
               StatsConditions.defaults(),
               conditions(null, null, null, 30, null, null, null, true),
               conditions(null, StatsRules.Role.SUPPORT, null, 30, null, null, null, false),

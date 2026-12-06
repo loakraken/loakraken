@@ -5,7 +5,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -78,7 +81,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
   /** 만들기 안의 고리: 재료 읽기 순서는 1 = 만들기 전 지문, 2 = 만들기 안, 3 = 만든 뒤 지문(보석 칸은 만들기가 키의 읽기를 같이 씀). */
   @MockitoSpyBean RefiningMaterialPriceService materials;
 
-  @Autowired com.loakraken.market.application.MarketCache marketCache;
+  /** 각인서 시세 읽기를 센다(값은 진짜 저장소). */
+  @MockitoSpyBean com.loakraken.market.application.MarketCache marketCache;
+
   private final JsonMapper mapper = new JsonMapper();
 
   /** 시험 재련 재료 시세의 관측 시각(지우고 다시 넣어도 같은 지문이 되게 고정). */
@@ -445,6 +450,85 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(outcome("cache_hit") - hits).isEqualTo(1);
     assertThat(gemCosts(built)).isEqualTo(expected);
     assertThat(gemCosts(fromCache)).isEqualTo(expected);
+  }
+
+  /**
+   * 각인서 시세(PM 총괄 12-07): 목록 만들기는 스캔을 한 번 읽어 모든 각인 줄이 같이 쓴다(#1369 요청 스냅숏). 캐시 없는 목록 하나의 스캔 읽기는 만들기 전
+   * 지문과 만들기가 같이 쓰는 한 번, 만든 뒤 지문의 한 번으로 2번이다(#1379 P3-1). 줄마다 서비스의 price·icon을 부르면 줄 수만큼 다시 읽었다.
+   */
+  @Test
+  void 캐시_없는_목록은_각인서_시세를_만들기_안에서_한_번만_읽는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    seedMarket();
+    double computed = outcome("computed");
+
+    clearInvocations(marketCache);
+    var guide = guide("EFFICIENCY", 50);
+
+    assertThat(outcome("computed") - computed).isEqualTo(1);
+    assertNoPending(guide);
+    assertThat(ids(guide).stream().filter(id -> id.startsWith("ENGRAVING_LEVEL:")).count())
+        .isGreaterThan(1);
+    verify(marketCache, times(2)).findRelicBooks();
+    verify(marketCache, atMost(1)).findRelicBookIcons();
+  }
+
+  /**
+   * 각인서 시세가 만들기 전 지문과 만들기 사이에 바뀌었다 돌아오면(A → B → A, 관측 시각도 바뀜) 앞뒤 지문은 같아 목록을 캐시할 수 있다. 그 목록은 키의
+   * 시세(A)로 만든 것이어야 한다 — 만들기가 스캔을 따로 읽던 때는 B로 만든 목록이 A 키에 남았다(코드 리뷰 #1379 P3-1). 기준은 시세가 A 그대로일 때 만든
+   * 목록(쿨 보석 포함을 주어 다른 키)이다.
+   */
+  @Test
+  void 각인서_시세가_키와_만들기_사이에_바뀌었다_돌아와도_캐시한_목록은_키의_시세로_만든다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    seedMarket();
+    var expected = engravingCosts(guideAt(path("EFFICIENCY", 50) + "&includeCooldownGems=true"));
+    assertThat(expected).isNotEmpty();
+
+    // 스캔 읽기 2번째만 B(값 3배, 관측 시각 1분 뒤). 예전 순서: 1 만들기 전 지문(A), 2 만들기(B), 3 만든 뒤 지문(A).
+    var a = marketCache.findRelicBooks().orElseThrow();
+    var tripled = new ArrayList<com.loakraken.market.domain.MarketPrice>();
+    for (var item : a.items())
+      tripled.add(
+          new com.loakraken.market.domain.MarketPrice(
+              item.id(),
+              item.name(),
+              item.grade(),
+              item.icon(),
+              item.bundleCount(),
+              item.tradeRemainCount(),
+              item.yDayAvgPrice(),
+              item.recentPrice(),
+              item.currentMinPrice().multiply(BigDecimal.valueOf(3))));
+    var b =
+        new com.loakraken.market.application.RelicBookScan(
+            a.observedAt().plusSeconds(60), a.totalItems(), tripled);
+    var calls = new AtomicInteger();
+    doAnswer(
+            invocation ->
+                calls.incrementAndGet() == 2
+                    ? java.util.Optional.of(b)
+                    : invocation.callRealMethod())
+        .when(marketCache)
+        .findRelicBooks();
+    var built = guide("EFFICIENCY", 50);
+    var fromCache = guide("EFFICIENCY", 50);
+
+    assertThat(calls.get()).as("B를 준 읽기까지 감").isGreaterThanOrEqualTo(2);
+    assertThat(engravingCosts(built)).isEqualTo(expected);
+    assertThat(engravingCosts(fromCache)).isEqualTo(expected);
+  }
+
+  /** 각인 레벨 줄의 id → 비용. */
+  private static java.util.Map<String, Long> engravingCosts(JsonNode guide) {
+    var costs = new java.util.TreeMap<String, Long>();
+    for (var candidate : guide.path("candidates")) {
+      var id = candidate.path("id").asText();
+      if (id.startsWith("ENGRAVING_LEVEL:")) costs.put(id, candidate.at("/cost/amount").asLong());
+    }
+    return costs;
   }
 
   /** 보석 레벨 줄의 id → 비용. */

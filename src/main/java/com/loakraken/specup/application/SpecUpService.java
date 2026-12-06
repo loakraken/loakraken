@@ -1010,7 +1010,10 @@ public class SpecUpService {
     var planned = new ArrayList<Planned>();
     gems(loadout, gemCoefficients, prices, pricesAt, planned);
     quality(loadout, planned);
-    engravings(loadout, books::price, books::icon, pricesAt, planned);
+    // 각인서 시세는 만들기 하나에 한 번 읽는다(#1369의 요청 스냅숏, 목표 경로와 같음). 서비스의 price·icon을 줄마다 부르면 부를 때마다 스캔을
+    // 저장소에서 다시 읽고 다시 풀었다(PM 총괄 12-07). 값은 같다. 만든 뒤 지문은 각인서 관측 시각을 새로 읽는 그대로다.
+    var bookPrices = books.snapshot();
+    engravings(loadout, bookPrices::price, bookPrices::icon, pricesAt, planned);
     var refinePrices = withFree(materials.cached(), free);
     refines(loadout, refinePrices, pricesAt, planned);
     if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);

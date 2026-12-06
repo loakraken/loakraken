@@ -18,9 +18,15 @@ public final class KrakenScoreEngine {
   private KrakenScoreEngine() {}
 
   /** 원본 표(엔진이 읽는 것만, 키 이름은 원본 그대로). */
-  public record Tables(String savedAt, JsonNode tables) {
+  public record Tables(String savedAt, JsonNode tables, KrakenTextMemo text) {
+    /** 표마다 글 메모 하나(S2). 표 빈이 하나라 운영에서는 메모도 하나다. */
+    public Tables(String savedAt, JsonNode tables) {
+      this(savedAt, tables, new KrakenTextMemo());
+    }
+
     public Tables {
       Objects.requireNonNull(tables, "tables");
+      Objects.requireNonNull(text, "text");
       for (var key :
           List.of(
               "RK",
@@ -83,17 +89,18 @@ public final class KrakenScoreEngine {
     var bonus = attackBonus(e, tables, vambrace);
     double m =
         Math.floor(
-            (pow(stat(e, false, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
+            (pow(stat(e, tables, false, true) * weapon(e, tables, true) / 6, 0.5)
+                    + vambrace.baseAtkFlat)
                 * bonus.baseAtkBonus);
     double g = (m + 0 + bonus.atkPlus) * bonus.atkPer;
     double o =
-        (pow(stat(e, true, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
+        (pow(stat(e, tables, true, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
             * bonus.baseAtkBonus;
     double u = (o + 0 + bonus.atkPlus) * bonus.atkPer;
     double noBracelet =
         jsRound(
             (Math.floor(
-                        (pow(stat(e, false, false) * weapon(e, tables, false) / 6, 0.5)
+                        (pow(stat(e, tables, false, false) * weapon(e, tables, false) / 6, 0.5)
                                 + vambrace.baseAtkFlat)
                             * bonus.baseAtkBonus)
                     + 0
@@ -165,7 +172,7 @@ public final class KrakenScoreEngine {
   }
 
   /** 원본 d(t)·팔찌 제외 경로: 힘민지 합 × (1 + 아바타 % + 펫 %). combat이면 전투력 경로(powerIndex_combat·펫 스탯). */
-  private static double stat(JsonNode e, boolean combat, boolean withBracelet) {
+  private static double stat(JsonNode e, Tables tables, boolean combat, boolean withBracelet) {
     double equipment = 0;
     for (var entry : e.path("armory").path("equipment").properties())
       if (!entry.getKey().equals("weapon")) equipment += entry.getValue().path("stat").asDouble(0);
@@ -173,7 +180,7 @@ public final class KrakenScoreEngine {
     for (var entry : e.path("armory").path("accessory").properties())
       if (!entry.getKey().equals("bangle"))
         accessories += entry.getValue().path("stat").asDouble(0);
-    double bracelet = withBracelet ? braceletStats(e) : 0;
+    double bracelet = withBracelet ? braceletStats(e, tables) : 0;
     double index = combat ? e.path("stats").path("powerIndex_combat").asDouble() : 0;
     double pet = combat ? e.path("baseEffect").path("petStat").asDouble() : 1;
     double avatar = e.path("avatar").path("avatarStats").asDouble();
@@ -181,14 +188,10 @@ public final class KrakenScoreEngine {
         (equipment + accessories + bracelet + index) * (1 + avatar / 100 + pet / 100));
   }
 
-  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+(\\d[\\d,]*)");
-
-  private static double braceletStats(JsonNode e) {
+  private static double braceletStats(JsonNode e, Tables tables) {
     double sum = 0;
-    for (var line : e.path("armory").path("accessory").path("bangle").path("option")) {
-      var match = BRACELET_STAT.matcher(line.asString(""));
-      while (match.find()) sum += Double.parseDouble(match.group(1).replace(",", ""));
-    }
+    for (var line : e.path("armory").path("accessory").path("bangle").path("option"))
+      sum += tables.text().line(line.asString("")).mainStatSum();
     return sum;
   }
 

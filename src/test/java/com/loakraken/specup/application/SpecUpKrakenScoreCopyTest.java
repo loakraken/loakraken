@@ -79,7 +79,10 @@ class SpecUpKrakenScoreCopyTest {
               candidate.edit() != null
                   ? scorer.delta(context, candidate.edit())
                   : scorer.delta(context, sample.loadout(), candidate.change());
-          var expected = reference(scorer, sample.loadout(), input, base, support, candidate);
+          // 원본은 편집마다 그대로여야 한다(마지막에 한 번만 보면 쓰고 되돌린 것을 놓친다, 코드 리뷰 #1384 P3-1).
+          assertThat(input).as("%s %s %s 뒤 입력 그대로", id, support, candidate).isEqualTo(before);
+          // 기준은 손대지 않은 스냅숏에서 만든다.
+          var expected = reference(scorer, sample.loadout(), before, base, support, candidate);
           assertThat(delta).as("%s %s %s", id, support, candidate).isEqualTo(expected);
           if (delta != null) applied.merge(candidate.kind(), 1, Integer::sum);
         }
@@ -95,7 +98,10 @@ class SpecUpKrakenScoreCopyTest {
                     "고대",
                     Map.of(out, 1.0),
                     new HashMap<>());
-            var copy = (ObjectNode) input.deepCopy();
+            assertThat(input)
+                .as("%s %s core %s 뒤 입력 그대로", id, support, slot.index())
+                .isEqualTo(before);
+            var copy = (ObjectNode) before.deepCopy();
             Double expected =
                 SpecUpKrakenScore.arkGridCore(copy, sample.loadout(), slot.index(), "고대", 20)
                         && SpecUpKrakenScore.gemEffects(copy, out)

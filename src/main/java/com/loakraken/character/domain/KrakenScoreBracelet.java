@@ -41,7 +41,7 @@ public final class KrakenScoreBracelet {
     var tier = n.path("tier");
     var entries = new ArrayList<JsonNode>();
     for (var option : l) entries.add(entry(tables, tier, option));
-    var stats = optionStats(n);
+    var stats = optionStats(n, tables);
     double g = attackRatio(e, tables, l, tier);
     double p = addDamageRatio(e, tables);
     double r = statRatio(e, stats);
@@ -74,13 +74,7 @@ public final class KrakenScoreBracelet {
         s += entry.get("weaponAtkPlus").asDouble();
     }
     double f = 0;
-    for (var option : v) {
-      var matcher = STAT_ANY.matcher(option);
-      while (matcher.find()) {
-        var number = PLUS_NUMBER.matcher(matcher.group());
-        if (number.find()) f += Double.parseDouble(number.group(1).replace(",", ""));
-      }
-    }
+    for (var option : v) f += tables.text().line(option).attackStatSum();
     if (s == 0) {
       double other = finalAttack(u, tables).finalAttack;
       return other != 0 ? other / c : 1;
@@ -100,10 +94,6 @@ public final class KrakenScoreBracelet {
       double attackPercentRatio,
       double attackFlat,
       double baseAttackFlat) {}
-
-  private static final Pattern STR = Pattern.compile("힘\\s*\\+(\\d+)");
-  private static final Pattern DEX = Pattern.compile("민첩\\s*\\+(\\d+)");
-  private static final Pattern INT = Pattern.compile("지능\\s*\\+(\\d+)");
 
   /** 85041 ZQ: 최종 공격력과 분해 값. */
   private static FinalAttack finalAttack(JsonNode e, KrakenScoreEngine.Tables tables) {
@@ -133,12 +123,10 @@ public final class KrakenScoreBracelet {
     double dex = 0;
     double intl = 0;
     for (var option : strings(e.path("armory").path("accessory").path("bangle").path("option"))) {
-      var a = STR.matcher(option);
-      if (a.find()) str += Double.parseDouble(a.group(1));
-      var b2 = DEX.matcher(option);
-      if (b2.find()) dex += Double.parseDouble(b2.group(1));
-      var c2 = INT.matcher(option);
-      if (c2.find()) intl += Double.parseDouble(c2.group(1));
+      var line = tables.text().line(option);
+      str += line.str();
+      dex += line.dex();
+      intl += line.intl();
     }
     double percent = v[1] + p + s[1];
     double base = weapon + v[0] + s[0] + y[0];
@@ -196,7 +184,7 @@ public final class KrakenScoreBracelet {
     Double ether = null;
     for (var item : engraving) {
       var raw = item.path("name").asString("");
-      var name = raw.replaceAll("\\s", "");
+      var name = tables.text().compactName(raw);
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
@@ -262,19 +250,16 @@ public final class KrakenScoreBracelet {
     return e / 100 * 4.1 / 100 + 1.3;
   }
 
-  private static final Pattern OPTION_STAT =
-      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+(\\d[\\d,]*(?:\\.\\d+)?)");
-
   /** 35724 r: 팔찌 특성 [치명, 특화, 신속]. */
-  private static double[] optionStats(JsonNode bangle) {
+  private static double[] optionStats(JsonNode bangle, KrakenScoreEngine.Tables tables) {
     double critical = 0;
     double special = 0;
     double haste = 0;
     for (var option : strings(bangle.path("option"))) {
-      var m = OPTION_STAT.matcher(option);
-      if (!m.find()) continue;
-      double value = Double.parseDouble(m.group(2).replace(",", ""));
-      switch (m.group(1)) {
+      var line = tables.text().line(option);
+      if (line.optionStat() == null) continue;
+      double value = line.optionStatValue();
+      switch (line.optionStat()) {
         case "치명" -> critical += value;
         case "특화" -> special += value;
         case "신속" -> haste += value;
@@ -392,7 +377,7 @@ public final class KrakenScoreBracelet {
     var daggerRelic = new double[] {3, 3.75, 4.5, 5.25, 6};
     var stone = Map.of("1", 3.0, "2", 3.75, "3", 5.25, "4", 6.0);
     for (var item : e.path("engraving")) {
-      var name = item.path("name").asString("").replaceAll("\\s", "");
+      var name = tables.text().compactName(item.path("name").asString(""));
       var grade = item.path("grade").asString("");
       int level = item.path("level").asInt();
       if (name.equals("아드레날린")) {
@@ -508,7 +493,7 @@ public final class KrakenScoreBracelet {
     double f = 0;
     for (var item : e.path("engraving")) {
       var raw = item.path("name").asString("");
-      var name = raw.replaceAll("\\s", "");
+      var name = tables.text().compactName(raw);
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
@@ -558,7 +543,7 @@ public final class KrakenScoreBracelet {
 
   private static Speeds speeds(JsonNode e, KrakenScoreEngine.Tables tables) {
     double haste = e.path("stats").path("haste").asDouble(0);
-    var bangleStats = optionStats(e.path("armory").path("accessory").path("bangle"));
+    var bangleStats = optionStats(e.path("armory").path("accessory").path("bangle"), tables);
     double p = bangleStats[2];
     double k = e.path("stats").path("special").asDouble(0);
     double specialWith = e.path("stats").path("special").asDouble(0) + bangleStats[1];
@@ -632,7 +617,7 @@ public final class KrakenScoreBracelet {
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
-      var value = s0Value(tables, raw, raw.replaceAll("\\s", ""), grade, level, "atkSpeed");
+      var value = s0Value(tables, raw, tables.text().compactName(raw), grade, level, "atkSpeed");
       engravingAtk += value != null ? value : 0;
     }
     double bangleMove = 0;
@@ -693,7 +678,7 @@ public final class KrakenScoreBracelet {
     double finalDmg = 1;
     double devilDmg = 1;
     for (var option : strings(bangle.path("option"))) {
-      var i = row.path(option.replaceAll("\\s", ""));
+      var i = row.path(tables.text().line(option).compact());
       if (!truthy(i)) continue;
       if (truthy(i.path("devilDmg"))) devilDmg *= i.path("devilDmg").asDouble();
       if (truthy(i.path("finalDmg"))
@@ -715,19 +700,6 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 대체 비(12921 x)
 
-  private static final Pattern MAIN_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+[\\d,]+");
-  private static final Pattern SUB_STAT = Pattern.compile("(?:치명|특화|신속)\\s*\\+[\\d,]+");
-
-  /** 피해에 영향이 없는 스탯 줄(체력·제압·인내·숙련). 원본도 배율 1로 지나가며, 실제 원문 33명에서 알아보지 못한 줄은 체력 +N뿐이었다(10-25). */
-  private static final Pattern ZERO_EFFECT_STAT = Pattern.compile("(?:체력|제압|인내|숙련)\\s*\\+[\\d,]+");
-
-  /**
-   * 피해에 영향이 없는 팔찌 줄: 아직 효과를 부여하지 않은 빈 칸("효과 부여 가능")과 회복만 하는 T3 옵션([긴급수혈]). 원본도 배율 1로 지나간다. 저장된 요약
-   * 746명 가운데 빈 칸 7명, 긴급수혈 1명(계산 검증 10-25).
-   */
-  private static final Pattern ZERO_EFFECT_LINE =
-      Pattern.compile("^\\s*(?:효과\\s*부여\\s*가능\\s*$|\\[긴급수혈\\])");
-
   private static double fallbackRatio(
       JsonNode e,
       KrakenScoreEngine.Tables tables,
@@ -744,8 +716,9 @@ public final class KrakenScoreBracelet {
     for (int index = 0; index < options.size(); index++) {
       var option = options.get(index);
       var o = entries.get(index);
-      if (MAIN_STAT.matcher(option).find()
-          || SUB_STAT.matcher(option).find()
+      var line = tables.text().line(option);
+      if (line.mainStat()
+          || line.subStat()
           || o != null
               && (o.has("weaponAtkPlus")
                   || o.has("addDmg")
@@ -789,9 +762,6 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 공통
 
-  private static final Pattern STAT_ANY = Pattern.compile("(?:힘|민첩|지능)\\s*\\+[\\d,]+");
-  private static final Pattern PLUS_NUMBER = Pattern.compile("\\+(\\d[\\d,]*)");
-
   private static JsonNode bangle(JsonNode e) {
     var b = e.path("armory").path("accessory").path("bangle");
     return b.isMissingNode() || b.isNull() ? null : b;
@@ -806,14 +776,16 @@ public final class KrakenScoreBracelet {
     if (bangle == null) return List.of();
     var tier = bangle.path("tier");
     var unparsed = new ArrayList<String>();
-    for (var option : strings(bangle.path("option")))
-      if (!MAIN_STAT.matcher(option).find()
-          && !SUB_STAT.matcher(option).find()
-          && !ZERO_EFFECT_STAT.matcher(option).find()
-          && !ZERO_EFFECT_LINE.matcher(option).find()
+    for (var option : strings(bangle.path("option"))) {
+      var line = tables.text().line(option);
+      if (!line.mainStat()
+          && !line.subStat()
+          && !line.zeroEffectStat()
+          && !line.zeroEffectLine()
           // 옵션 표(we)에 없어도 추가 공격 표에 있으면 총배율 계산식이 쓴다([반격]·[투자] 등, 계산 검증 10-25).
           && !tables.get("braceletAddonAttack").has(option)
           && entry(tables, tier, option) == null) unparsed.add(option);
+    }
     return List.copyOf(unparsed);
   }
 
@@ -824,14 +796,14 @@ public final class KrakenScoreBracelet {
     if (!truthy(row)) return null;
     var direct = row.path(option);
     if (!direct.isMissingNode() && !direct.isNull()) return direct;
-    var compact = row.path(option.replaceAll("\\s", ""));
+    var compact = row.path(tables.text().line(option).compact());
     return compact.isMissingNode() || compact.isNull() ? null : compact;
   }
 
   /** 원본 h: 힘민지 줄이거나 무기 공격력 옵션. */
   private static boolean isAttackOption(
       KrakenScoreEngine.Tables tables, JsonNode tier, String option) {
-    if (MAIN_STAT.matcher(option).find()) return true;
+    if (tables.text().line(option).mainStat()) return true;
     var entry = entry(tables, tier, option);
     return entry != null && entry.has("weaponAtkPlus");
   }

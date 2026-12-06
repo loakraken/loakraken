@@ -170,11 +170,18 @@ public class MarketAuctionService {
    */
   public List<GemCell> cachedGems() {
     if (!auctionSwitch.on()) return pendingGems();
+    // 20칸을 왕복 한 번으로 읽는다(칸마다 GET이면 목록 하나에 왕복 60번, PM 총괄 12-07). 값은 칸마다 읽던 것과 같다.
+    var keys = new ArrayList<String>();
+    for (var kind : AuctionCatalog.GEM_KINDS)
+      for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
+        keys.add(gemQuery(kind, level, 1).key());
+    var cells = auctions.findCells(keys);
     var result = new ArrayList<GemCell>();
+    int index = 0;
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--) {
-        var key = gemQuery(kind, level, 1).key();
-        var cell = auctions.findCell(key).orElse(null);
+        var key = keys.get(index++);
+        var cell = cells.get(key);
         // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25).
         var last = cell == null ? auctions.findLastCell(key).orElse(null) : null;
         result.add(

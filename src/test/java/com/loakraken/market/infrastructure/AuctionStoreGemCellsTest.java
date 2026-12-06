@@ -1,0 +1,219 @@
+package com.loakraken.market.infrastructure;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.loakraken.common.lostark.LostArkRequestGate;
+import com.loakraken.market.application.AuctionPort;
+import com.loakraken.market.application.AuctionPort.AuctionCell;
+import com.loakraken.market.application.AuctionSearchPort;
+import com.loakraken.market.application.AuctionSwitch;
+import com.loakraken.market.application.MarketAuctionService;
+import com.loakraken.market.application.MarketMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * 보석 표 캐시 읽기(PM 총괄 12-07): 20칸을 왕복 한 번(MGET)으로 읽고, 칸 값은 칸마다 GET으로 읽던 것과 같다 — 모두 있음, 일부 없음(마지막 값 또는
+ * PENDING), 한 칸 JSON 깨짐, 저장소 장애, 경매장 스위치 꺼짐.
+ */
+class AuctionStoreGemCellsTest {
+  private static final Instant NOW = Instant.parse("2026-12-07T03:00:00Z");
+  private static final Instant OBSERVED = Instant.parse("2026-12-07T02:58:00Z");
+  private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+  private final JsonMapper mapper = JsonMapper.builder().build();
+  private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+
+  @SuppressWarnings("unchecked")
+  private final ValueOperations<String, String> values = mock(ValueOperations.class);
+
+  @SuppressWarnings("unchecked")
+  private final HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+
+  /** 3분 칸(market:v1:auction-cell:키)과 마지막 값(market:v1:auction-last:키의 v). */
+  private final Map<String, String> cells = new HashMap<>();
+
+  private final Map<String, String> lasts = new HashMap<>();
+  private boolean down;
+  private final AuctionStore store = new AuctionStore(redis, mapper, mock(JdbcClient.class), clock);
+
+  @BeforeEach
+  void 저장소() {
+    when(redis.opsForValue()).thenReturn(values);
+    doReturn(hashes).when(redis).opsForHash();
+    when(values.get(anyString()))
+        .thenAnswer(
+            invocation -> {
+              if (down) throw new RedisConnectionFailureException("down");
+              return cells.get(invocation.<String>getArgument(0));
+            });
+    when(values.multiGet(anyCollection()))
+        .thenAnswer(
+            invocation -> {
+              if (down) throw new RedisConnectionFailureException("down");
+              var result = new ArrayList<String>();
+              for (var key : invocation.<Collection<String>>getArgument(0))
+                result.add(cells.get(key));
+              return result;
+            });
+    when(hashes.get(anyString(), eq("v")))
+        .thenAnswer(
+            invocation -> {
+              if (down) throw new RedisConnectionFailureException("down");
+              return lasts.get(invocation.<String>getArgument(0));
+            });
+  }
+
+  @Test
+  void 보석_표는_20칸을_왕복_한_번에_읽는다() throws Exception {
+    for (var key : gemKeys()) putCell(key, 1_000L);
+
+    var gems = service(store, AuctionSwitch.ON).cachedGems();
+
+    assertThat(gems).hasSize(20).allMatch(cell -> cell.cell() != null && !cell.stale());
+    verify(values, times(1)).multiGet(anyCollection());
+    verify(values, never()).get(any());
+    verifyNoInteractions(hashes);
+  }
+
+  @Test
+  void 모든_칸이_있으면_칸마다_읽던_것과_같다() throws Exception {
+    long price = 1_000L;
+    for (var key : gemKeys()) putCell(key, price += 1_000L);
+
+    assertSameAsPerKey();
+  }
+
+  @Test
+  void 없는_칸은_마지막_값이나_PENDING으로_칸마다_읽던_것과_같다() throws Exception {
+    var keys = gemKeys();
+    for (int i = 0; i < keys.size(); i++) {
+      if (i % 3 == 0) putCell(keys.get(i), 10_000L + i);
+      else if (i % 3 == 1) putLast(keys.get(i), 20_000L + i);
+    }
+
+    var gems = assertSameAsPerKey();
+    assertThat(gems).anyMatch(MarketAuctionService.GemCell::stale);
+    assertThat(gems).anyMatch(cell -> cell.status() == MarketAuctionService.Status.PENDING);
+    assertThat(gems).anyMatch(cell -> cell.cell() != null && !cell.stale());
+  }
+
+  @Test
+  void JSON이_깨진_칸만_비고_나머지는_칸마다_읽던_것과_같다() throws Exception {
+    var keys = gemKeys();
+    for (var key : keys) putCell(key, 5_000L);
+    cells.put(AuctionStore.CELL_PREFIX + keys.get(3), "{not json");
+    putLast(keys.get(3), 4_000L);
+    cells.put(AuctionStore.CELL_PREFIX + keys.get(7), "{not json");
+
+    var gems = assertSameAsPerKey();
+    assertThat(gems.get(3).stale()).isTrue();
+    assertThat(gems.get(7).status()).isEqualTo(MarketAuctionService.Status.PENDING);
+    assertThat(gems.stream().filter(cell -> cell.cell() != null && !cell.stale())).hasSize(18);
+  }
+
+  @Test
+  void 저장소를_못_쓰면_모든_칸이_PENDING으로_칸마다_읽던_것과_같다() throws Exception {
+    for (var key : gemKeys()) putCell(key, 5_000L);
+    down = true;
+
+    var gems = assertSameAsPerKey();
+    assertThat(gems)
+        .hasSize(20)
+        .allMatch(cell -> cell.status() == MarketAuctionService.Status.PENDING);
+  }
+
+  @Test
+  void 경매장_스위치가_꺼지면_캐시를_읽지_않는다() throws Exception {
+    for (var key : gemKeys()) putCell(key, 5_000L);
+
+    var gems = service(store, AuctionSwitch.OFF).cachedGems();
+
+    assertThat(gems).isEqualTo(service(perKey(), AuctionSwitch.OFF).cachedGems());
+    assertThat(gems)
+        .hasSize(20)
+        .allMatch(cell -> cell.status() == MarketAuctionService.Status.PENDING);
+    verifyNoInteractions(redis);
+  }
+
+  /** 저장소(MGET)로 읽은 표가 칸마다 findCell·findLastCell로 읽은 표와 같다. */
+  private List<MarketAuctionService.GemCell> assertSameAsPerKey() {
+    var gems = service(store, AuctionSwitch.ON).cachedGems();
+    assertThat(gems).hasSize(20).isEqualTo(service(perKey(), AuctionSwitch.ON).cachedGems());
+    return gems;
+  }
+
+  /** 칸마다 읽는 기준: findCell·findLastCell만 같은 저장소로 보내고, 그 밖은 포트의 기본 동작. */
+  private AuctionPort perKey() {
+    var port = mock(AuctionPort.class, CALLS_REAL_METHODS);
+    doAnswer(invocation -> store.findCell(invocation.getArgument(0)))
+        .when(port)
+        .findCell(anyString());
+    doAnswer(invocation -> store.findLastCell(invocation.getArgument(0)))
+        .when(port)
+        .findLastCell(anyString());
+    return port;
+  }
+
+  private MarketAuctionService service(AuctionPort port, AuctionSwitch auctionSwitch) {
+    return new MarketAuctionService(
+        port,
+        mock(AuctionSearchPort.class),
+        mock(LostArkRequestGate.class),
+        clock,
+        new MarketMetrics(new SimpleMeterRegistry()),
+        auctionSwitch);
+  }
+
+  /** 보석 표 칸의 캐시 키(겁화·작열 10 → 1레벨, 표 순서). */
+  private static List<String> gemKeys() throws Exception {
+    var gemQuery =
+        MarketAuctionService.class.getDeclaredMethod(
+            "gemQuery", String.class, int.class, int.class);
+    gemQuery.setAccessible(true);
+    var keys = new ArrayList<String>();
+    for (var kind : List.of("겁화", "작열"))
+      for (int level = 10; level >= 1; level--)
+        keys.add(((AuctionPort.AuctionQuery) gemQuery.invoke(null, kind, level, 1)).key());
+    return keys;
+  }
+
+  private void putCell(String key, long price) {
+    cells.put(
+        AuctionStore.CELL_PREFIX + key,
+        mapper.writeValueAsString(new AuctionCell(price, 5, OBSERVED)));
+  }
+
+  private void putLast(String key, long price) {
+    lasts.put(
+        AuctionStore.LAST_PREFIX + key,
+        mapper.writeValueAsString(new AuctionCell(price, 3, OBSERVED.minusSeconds(600))));
+  }
+}

@@ -50,6 +50,34 @@ class AuctionStore implements AuctionPort {
     return read(CELL_PREFIX + key, AuctionCell.class);
   }
 
+  /**
+   * 칸 여러 개를 MGET 한 번으로 읽는다(보석 표 20칸을 GET 20번 대신). 키마다 findCell과 같다: 없는 칸·읽지 못한 칸은 빠지고, 저장소를 못 쓰면 모두
+   * 빠진다(GET마다 실패하던 것과 같음). 같은 연결·같은 명령 타임아웃을 쓴다. 단일 노드 Valkey라 키가 어느 슬롯이든 된다.
+   */
+  @Override
+  public Map<String, AuctionCell> findCells(List<String> keys) {
+    var cells = new java.util.LinkedHashMap<String, AuctionCell>();
+    if (keys.isEmpty()) return cells;
+    List<String> values;
+    try {
+      values = redis.opsForValue().multiGet(keys.stream().map(key -> CELL_PREFIX + key).toList());
+    } catch (DataAccessException | IllegalArgumentException exception) {
+      return cells;
+    }
+    if (values == null) return cells;
+    for (int i = 0; i < keys.size() && i < values.size(); i++) {
+      var json = values.get(i);
+      if (json == null) continue;
+      try {
+        var cell = mapper.readValue(json, AuctionCell.class);
+        if (cell != null) cells.put(keys.get(i), cell);
+      } catch (JacksonException | IllegalArgumentException exception) {
+        // 읽지 못한 칸만 빠진다(findCell과 같음).
+      }
+    }
+    return cells;
+  }
+
   @Override
   public void saveCell(String key, AuctionCell cell) {
     write(CELL_PREFIX + key, cell, CELL_TTL);

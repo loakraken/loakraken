@@ -903,13 +903,17 @@ public class SpecUpService {
                   true,
                   new MarketAuctionService.PolishFill(false),
                   free,
-                  auctions.cachedGems()));
+                  auctions.cachedGems(),
+                  books.snapshot()));
     // 캐시 키 = 만들기 전 입력 지문(SHA-256). 연마 칸은 만들 때 무엇을 읽을지 미리 모르므로, 캐시에 읽은 칸을 같이 두고 꺼낼 때 그 칸이
     // 그대로인지 다시 본다(코드 리뷰 #1146 P1-1).
     // 보석 칸은 한 번 읽어 키와 만들기가 같이 쓴다 — 캐시한 목록이 그 키의 시세로 만든 것이 된다(만들기가 따로 읽으면 시세가 A → B → A로
     // 바뀔 때 B로 만든 목록이 A 키에 남았다, PM 총괄 12-07). 만든 뒤 지문은 아래에서 새로 읽는다.
+    // 각인서 시세도 같다: 스냅숏 하나를 키와 만들기가 같이 쓴다. 키의 관측 시각과 만들기의 값이 같은 스캔에서 온다(코드 리뷰 #1379 P3-1, PM 총괄
+    // 12-07).
     var gems = auctions.cachedGems();
-    var before = guideSignature(snapshot, requested, includeCooldownGems, free, gems);
+    var bookPrices = books.snapshot();
+    var before = guideSignature(snapshot, requested, includeCooldownGems, free, gems, bookPrices);
     var key = sha256(before);
     var cached = guideCache.find(key, this::polishUnchanged);
     if (cached != null) {
@@ -938,14 +942,16 @@ public class SpecUpService {
                               false,
                               fill,
                               free,
-                              gems));
+                              gems,
+                              bookPrices));
               guideOutcome("computed");
               // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
               // 채운 연마 칸은 읽은 기록에 있어 다음 요청이 그대로 쓴다.
               // 시세를 아직 받지 못한 줄(비용 PENDING — 보석·재련 재료·각인서·연마, 어디서 왔든)이 있는 목록도 두지 않는다. 캐시에서 꺼내면
               // 채우기가 다시 돌지 않고, 만드는 동안 한 번 비었던 재료 칸이 멀쩡한 키에 60초 남을 수 있어서다(계산 검증·코드 리뷰 #1146, PM 총괄
               // 22:40). 다음 요청이 새로 만든다.
-              // 만든 뒤 지문은 보석 칸까지 새로 읽는다(위 gems를 다시 쓰지 않음). 만드는 동안 바뀐 입력을 보는 유일한 확인이다(PM 총괄 12-07).
+              // 만든 뒤 지문은 보석 칸과 각인서 시세까지 새로 읽는다(위 gems·bookPrices를 다시 쓰지 않음). 만드는 동안 바뀐 입력을 보는 유일한
+              // 확인이다(PM 총괄 12-07).
               if (!pricePending(built)
                   && before.equals(guideSignature(snapshot, requested, includeCooldownGems, free)))
                 guideCache.save(key, built, fill.reads());
@@ -1001,7 +1007,8 @@ public class SpecUpService {
       boolean allRefineStages,
       MarketAuctionService.PolishFill fill,
       Set<com.loakraken.specup.domain.FreeCurrency> free,
-      List<MarketAuctionService.GemCell> gemCells) {
+      List<MarketAuctionService.GemCell> gemCells,
+      RelicBookPriceService.Snapshot bookPrices) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     var prices = new HashMap<String, MarketAuctionService.GemCell>();
@@ -1011,8 +1018,8 @@ public class SpecUpService {
     gems(loadout, gemCoefficients, prices, pricesAt, planned);
     quality(loadout, planned);
     // 각인서 시세는 만들기 하나에 한 번 읽는다(#1369의 요청 스냅숏, 목표 경로와 같음). 서비스의 price·icon을 줄마다 부르면 부를 때마다 스캔을
-    // 저장소에서 다시 읽고 다시 풀었다(PM 총괄 12-07). 값은 같다. 만든 뒤 지문은 각인서 관측 시각을 새로 읽는 그대로다.
-    var bookPrices = books.snapshot();
+    // 저장소에서 다시 읽고 다시 풀었다(PM 총괄 12-07). 목록은 캐시 키를 만든 스냅숏을 넘긴다(#1379 P3-1). 만든 뒤 지문은 각인서 관측 시각을
+    // 새로 읽는 그대로다.
     engravings(loadout, bookPrices::price, bookPrices::icon, pricesAt, planned);
     var refinePrices = withFree(materials.cached(), free);
     refines(loadout, refinePrices, pricesAt, planned);
@@ -1265,16 +1272,18 @@ public class SpecUpService {
       Sort requested,
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
-    return guideSignature(snapshot, requested, includeCooldownGems, free, auctions.cachedGems());
+    return guideSignature(
+        snapshot, requested, includeCooldownGems, free, auctions.cachedGems(), books.snapshot());
   }
 
-  /** gemCells: 이 지문에 넣을 보석 칸(만들기 전 키는 만들기와 같은 읽기를 넘긴다). */
+  /** gemCells·bookPrices: 이 지문에 넣을 보석 칸과 각인서 시세(만들기 전 키는 만들기와 같은 읽기를 넘긴다). */
   private String guideSignature(
       CharacterResult snapshot,
       Sort requested,
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free,
-      List<MarketAuctionService.GemCell> gemCells) {
+      List<MarketAuctionService.GemCell> gemCells,
+      RelicBookPriceService.Snapshot bookPrices) {
     var profile = snapshot.details().profile();
     var gems = new StringBuilder();
     for (var cell : gemCells)
@@ -1296,7 +1305,7 @@ public class SpecUpService {
             String.valueOf(includeCooldownGems),
             gems.toString(),
             String.valueOf(materials.cached().map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
-            String.valueOf(books.observedAt().map(Instant::toEpochMilli).orElse(0L)),
+            String.valueOf(bookPrices.observedAt().map(Instant::toEpochMilli).orElse(0L)),
             RULE_VERSION,
             simulator.ruleVersion(),
             costRuleVersions(),

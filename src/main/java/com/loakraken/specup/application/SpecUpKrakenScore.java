@@ -173,7 +173,27 @@ public class SpecUpKrakenScore {
               context, loadout, Map.of("GEM_LEVEL:" + change.slot(), List.of(change)), Map.of());
       return scored == null ? null : scored.score() - context.before();
     }
-    var copy = (ObjectNode) context.input().deepCopy();
+    var copy = edited(copyFor(context.input(), writes(change)), loadout, change);
+    return rescore(context, copy, copy != null);
+  }
+
+  /**
+   * 목록 후보 change가 점수 입력에서 쓰는 곳(맨 위부터의 경로). copyFor는 이 경로만 새로 복사하고 나머지는 원본 입력을 함께 쓴다(PM 총괄 12-07
+   * S1). 편집 함수가 쓰는 곳을 바꾸면 여기도 바꾼다. 시험이 편집 종류마다 전체 복사와 같은 사본인지 본다.
+   */
+  static String[][] writes(Change change) {
+    return switch (change.kind()) {
+      case GEM_LEVEL -> new String[][] {{"gem"}};
+      case ENGRAVING_LEVEL -> new String[][] {{"engraving"}};
+      case EQUIPMENT_QUALITY, EQUIPMENT_REFINE, EQUIPMENT_ADVANCED_REFINE, ARM_GUARD ->
+          new String[][] {{"armory", "equipment"}};
+      case ARK_GRID_CORE -> new String[][] {{"arkGrid"}};
+      default -> new String[0][];
+    };
+  }
+
+  /** 목록 후보 change를 copy에 적용한다. 적용하지 못하면 null. */
+  ObjectNode edited(ObjectNode copy, CharacterLoadout loadout, Change change) {
     boolean applied =
         switch (change.kind()) {
           case GEM_LEVEL -> gem(copy, loadout, change.slot(), change.level());
@@ -191,7 +211,38 @@ public class SpecUpKrakenScore {
               arkGridCore(copy, loadout, change.slotIndex(), change.grade(), change.point());
           default -> false;
         };
-    return rescore(context, copy, applied);
+    return applied ? copy : null;
+  }
+
+  /**
+   * 점수 입력 input의 사본: paths의 경로마다 가는 길의 객체는 얕게, 경로 끝은 깊게 복사하고, 나머지 부분은 input과 같은 노드를 함께 쓴다. 후보마다 입력
+   * 전체를 깊게 복사하던 것을 바꾼 것이다(PM 총괄 12-07 S1, 목록 CPU의 약 5%). 함께 쓰는 부분은 편집 함수가 쓰지 않고(writes) 점수 엔진은 입력을
+   * 읽기만 한다(시험이 모든 고정 자료로 확인). 후보 채점은 요청 스레드 하나에서만 하고, 입력은 그 요청이 읽은 캐릭터에서 온다. 후보를 여러 스레드에서 채점하게 되면
+   * 함께 쓰는 부분을 읽기 전용 형으로 바꿔야 한다.
+   */
+  static ObjectNode copyFor(JsonNode input, String[][] paths) {
+    var root = shallow((ObjectNode) input);
+    for (var path : paths) {
+      ObjectNode parent = root;
+      for (int i = 0; i < path.length; i++) {
+        var child = parent.get(path[i]);
+        if (child == null) break;
+        if (i < path.length - 1 && child instanceof ObjectNode next) {
+          var copy = shallow(next);
+          parent.set(path[i], copy);
+          parent = copy;
+        } else {
+          parent.set(path[i], child.deepCopy());
+          break;
+        }
+      }
+    }
+    return root;
+  }
+
+  /** 같은 순서·같은 노드 팩토리의 얕은 복사(자식 노드는 함께 씀). */
+  private static ObjectNode shallow(ObjectNode node) {
+    return node.objectNode().setAll(node);
   }
 
   /**
@@ -234,7 +285,7 @@ public class SpecUpKrakenScore {
           cache.computeIfAbsent(
               key,
               k -> {
-                var copy = (ObjectNode) context.input().deepCopy();
+                var copy = copyFor(context.input(), new String[][] {{"arkGrid"}});
                 boolean applied =
                     arkGridCore(copy, loadout, slotIndex, grade, outcome.point())
                         && gemEffects(copy, outcome);
@@ -309,7 +360,22 @@ public class SpecUpKrakenScore {
   /** 점수 입력에서 만든 후보 하나를 적용한 Δ점수(반올림 전). 계산할 수 없으면 null. */
   Double delta(Context context, Edit edit) {
     if (context == null || !context.available() || edit == null) return null;
-    var copy = (ObjectNode) context.input().deepCopy();
+    var copy = edited(copyFor(context.input(), writes(edit)), edit);
+    return rescore(context, copy, copy != null);
+  }
+
+  /** 점수 입력에서 만든 후보 edit가 쓰는 곳(writes(Change)와 같은 뜻). */
+  static String[][] writes(Edit edit) {
+    return switch (edit) {
+      case Karma karma -> new String[][] {{"arkPassive", "enlightenment"}};
+      case Stone stone -> new String[][] {{"engraving"}, {"armory", "abilityStone"}};
+      case Polish polish -> new String[][] {{"armory", "accessory"}};
+      case Avatar avatar -> new String[][] {{"avatar"}};
+    };
+  }
+
+  /** 점수 입력에서 만든 후보 edit를 copy에 적용한다. 적용하지 못하면 null. */
+  static ObjectNode edited(ObjectNode copy, Edit edit) {
     boolean applied =
         switch (edit) {
           case Karma karma -> karma(copy, karma.level());
@@ -317,7 +383,7 @@ public class SpecUpKrakenScore {
           case Polish polish -> polish(copy, polish.slot(), polish.option());
           case Avatar avatar -> avatar(copy, avatar);
         };
-    return rescore(context, copy, applied);
+    return applied ? copy : null;
   }
 
   /**

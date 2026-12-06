@@ -123,21 +123,21 @@ class KrakenTextMemoTest {
 
   // ---------------------------------------------------------------- 도움
 
-  /** 딜러 점수(잴 수 없으면 NaN). Double로 견주어 비트까지 같은지 본다. */
+  /**
+   * 딜러 점수. Double로 견주어 비트까지 같은지 본다. 예외를 삼키지 않고 유한한 값을 요구한다(코드 리뷰 #1387 P3): 삼키면 두 번 다 던지는 회귀도 같은
+   * 값으로 지나간다.
+   */
   private static Double dealer(JsonNode input, KrakenScoreEngine.Tables tables) {
-    try {
-      return KrakenScoreEngine.dealerScore(input, tables);
-    } catch (RuntimeException exception) {
-      return Double.NaN;
-    }
+    double score = KrakenScoreEngine.dealerScore(input, tables);
+    assertThat(score).as("딜러 점수").isFinite();
+    return score;
   }
 
+  /** 서포터 점수(딜러와 같이 유한한 값을 요구한다). */
   private static Double support(JsonNode input, KrakenScoreEngine.Tables tables) {
-    try {
-      return KrakenScoreSupport.score(input, tables);
-    } catch (RuntimeException exception) {
-      return Double.NaN;
-    }
+    double score = KrakenScoreSupport.score(input, tables);
+    assertThat(score).as("서포터 점수").isFinite();
+    return score;
   }
 
   private static void collect(JsonNode input, Set<String> lines, Set<String> names) {

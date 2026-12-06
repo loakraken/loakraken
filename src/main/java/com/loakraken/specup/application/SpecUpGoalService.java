@@ -858,6 +858,8 @@ public class SpecUpGoalService {
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
       List<SpecUpService.PolishStep> polish) {
     var pricesAt = new Instant[1];
+    // 후보마다 같은 처음 캐릭터로 재므로 계산 모델은 처음 쓸 때 한 번만 만든다(같은 입력이면 결과도 같음, 계산 시간).
+    var models = new SimModels(snapshot);
     var result = new ArrayList<Excluded>();
     for (var option :
         options(
@@ -872,7 +874,7 @@ public class SpecUpGoalService {
       if (option.cost() != null && option.cost().amount() != null) continue;
       // '상·상 뒤' 후보는 처음 상태에서 고를 수 없다.
       if (afterTop(polish, option.id())) continue;
-      var simulated = simulator.simulate(snapshot, option.changes());
+      var simulated = simulator.simulate(snapshot, models.get(), option.changes());
       if (simulated.unsupportedCount() > 0 || simulated.after() == null) continue;
       var delta = simulated.after().subtract(before);
       if (delta.signum() <= 0) continue;
@@ -1257,6 +1259,8 @@ public class SpecUpGoalService {
       SpecUpKrakenScore.Context kraken,
       boolean scoreOnly) {
     var pricesAt = new Instant[1];
+    // 후보마다 같은 처음 캐릭터로 재므로 계산 모델은 처음 쓸 때 한 번만 만든다(같은 입력이면 결과도 같음, 계산 시간).
+    var models = new SimModels(snapshot);
     var steps = new ArrayList<Step>();
     // KRAKEN(spec-up.support-order.enabled): 단계마다 크라켄 점수로 고른다. 점수는 처음 입력에 칸마다 마지막 단계 변경(연마는 점수 입력
     // 편집)을
@@ -1369,7 +1373,7 @@ public class SpecUpGoalService {
         BigDecimal after = null;
         // KRAKEN 고르기는 점수·비용·id만 쓰므로 전투력은 고른 뒤에 잰다(아래, 계산 시간, 고르는 결과는 같음).
         if (!scoreOnly && kraken == null) {
-          var simulated = simulator.simulate(snapshot, flatten(trial));
+          var simulated = simulator.simulate(snapshot, models.get(), flatten(trial));
           // 지금까지 적용한 단계는 모두 계산된 것이므로, 계산하지 못한 변경이 있으면 이 후보다.
           if (simulated.unsupportedCount() > 0 || simulated.after() == null) continue;
           after = simulated.after();
@@ -1438,7 +1442,7 @@ public class SpecUpGoalService {
             var trial = new LinkedHashMap<>(applied);
             for (var slot : cpNullSlots) trial.remove(slot);
             trial.put(top.option().slot(), top.option().changes());
-            var simulated = simulator.simulate(snapshot, flatten(trial));
+            var simulated = simulator.simulate(snapshot, models.get(), flatten(trial));
             if (simulated.unsupportedCount() > 0 || simulated.after() == null) {
               // 문이 열렸어도 방어구 단계를 모델이 계산하지 못하면(단계표 밖 등) 문 전처럼 전투력을 비우고 남긴다(코드 리뷰 #1036 P2-3: 빼면 점수로
               // 고른 단계가 사라진다). 그 밖의 계산 못 함은 지금처럼 뺀다.
@@ -2818,6 +2822,24 @@ public class SpecUpGoalService {
         default -> {}
       }
       return new State(gems, refines, advanced, quality, engravings, armGuard, stone, karma);
+    }
+  }
+
+  /**
+   * 경로 하나(또는 처음 가격 없는 후보 고르기 한 번)에서 나눠 쓰는 시뮬레이터 계산 모델. 모델은 처음 캐릭터로만 만들고 바꾸지 않으므로 처음 쓸 때 한 번 만들어
+   * 후보마다 다시 쓴다(simulate(snapshot, changes)와 같은 결과).
+   */
+  private final class SimModels {
+    private final CharacterResult snapshot;
+    private CombatPowerSimulationService.Models value;
+
+    SimModels(CharacterResult snapshot) {
+      this.snapshot = snapshot;
+    }
+
+    CombatPowerSimulationService.Models get() {
+      if (value == null) value = simulator.models(snapshot);
+      return value;
     }
   }
 }

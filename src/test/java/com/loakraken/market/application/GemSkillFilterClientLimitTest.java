@@ -63,6 +63,45 @@ class GemSkillFilterClientLimitTest {
     verify(search, never()).search(any());
   }
 
+  /** 경매장 스위치가 꺼지면(2부 대비) 필터는 꺼진 것과 같다: 404 GEM_FILTER_DISABLED, 캐시·몫·공식 검색 없음. */
+  @Test
+  void 경매장_스위치가_꺼지면_필터는_꺼진_것과_같고_공식_검색이_없다() {
+    var off =
+        new GemSkillFilterService(
+            new GemSkillCatalog(
+                "test",
+                "2026-10-18",
+                Map.of("겁화", 500),
+                List.of(
+                    new GemSkillCatalog.GemClass(
+                        "데모닉",
+                        List.of(new GemSkillCatalog.GemSkill(27960, "블러드 피어싱", List.of("겁화")))))),
+            new GemFilterPolicy(true, 10, 40),
+            mock(MarketAuctionService.class),
+            auctions,
+            search,
+            gate,
+            Clock.systemUTC(),
+            mock(MarketMetrics.class),
+            AuctionSwitch.OFF);
+    assertThatThrownBy(off::catalog)
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.errorCode()).isEqualTo(MarketErrorCode.GEM_FILTER_DISABLED));
+    assertThatThrownBy(() -> off.listings("겁화", 10, 1, "데모닉", 27960))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            exception ->
+                assertThat(exception.errorCode()).isEqualTo(MarketErrorCode.GEM_FILTER_DISABLED));
+    // 스펙업 크라켄 점수 빈 칸 채우기의 정적 목록은 공식 호출이 없어 그대로 읽는다.
+    assertThat(off.skillNames("데모닉", "겁화")).containsExactly("블러드 피어싱");
+    verify(auctions, never()).findListings(anyString());
+    verify(auctions, never()).acquireGemFilterQuota(anyInt());
+    verify(gate, never()).chargeClient(any());
+    verify(search, never()).search(any());
+  }
+
   @Test
   void 버킷은_기능_몫보다_먼저_세고_캐시에_맞으면_세지_않는다() {
     when(auctions.findListings(anyString())).thenReturn(Optional.empty());

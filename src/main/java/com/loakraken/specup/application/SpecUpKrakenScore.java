@@ -133,7 +133,13 @@ public class SpecUpKrakenScore {
    * 시뮬레이터 입력으로 나타낼 수 없는 후보(점수 입력에서 만든 후보)의 바꿀 값. Karma = 깨달음 카르마 레벨, Stone = 스톤 증가 각인 두 개의 세공 레벨(스톤
    * 줄 순서), Polish = 장신구 한 부위(입력 키 necklace·earing1·…)의 연마 줄 전체.
    */
-  sealed interface Edit permits Karma, Stone, Polish {}
+  sealed interface Edit permits Karma, Stone, Polish, Avatar {}
+
+  /**
+   * 아바타 등급 줄(PM 총괄 12-04): deltaPct = 목표 % − 그 부위 지금 %(%p, 시뮬레이터가 읽은 값), simulatorSum = 시뮬레이터가 읽은 네
+   * 부위 % 합. 점수 입력의 합이 simulatorSum과 다르면 재지 않는다.
+   */
+  record Avatar(double deltaPct, double simulatorSum) implements Edit {}
 
   record Karma(int level) implements Edit {}
 
@@ -214,7 +220,16 @@ public class SpecUpKrakenScore {
               + "|"
               + outcome.addDamage()
               + "|"
-              + outcome.bossDamage();
+              + outcome.bossDamage()
+              // 서포터 끝(계산 검증 12-04): 서포터 젬 효과 셋도 열쇠에 넣는다. 딜러 열쇠는 예전과 같다.
+              + (outcome.support()
+                  ? "|s|"
+                      + outcome.allyAttack()
+                      + "|"
+                      + outcome.allyDamage()
+                      + "|"
+                      + outcome.brand()
+                  : "");
       double delta =
           cache.computeIfAbsent(
               key,
@@ -242,6 +257,13 @@ public class SpecUpKrakenScore {
         grid.get("gemEffects") instanceof ArrayNode existing
             ? existing
             : grid.putArray("gemEffects");
+    if (outcome.support()) {
+      // 서포터 끝(계산 검증 12-04): 서포터 점수식이 읽는 젬 효과 셋.
+      setGemEffect(effects, "아군 공격 강화", outcome.allyAttack());
+      setGemEffect(effects, "아군 피해 강화", outcome.allyDamage());
+      setGemEffect(effects, "낙인력", outcome.brand());
+      return true;
+    }
     setGemEffect(effects, "공격력", outcome.attack());
     setGemEffect(effects, "추가 피해", outcome.addDamage());
     setGemEffect(effects, "보스 피해", outcome.bossDamage());
@@ -293,8 +315,35 @@ public class SpecUpKrakenScore {
           case Karma karma -> karma(copy, karma.level());
           case Stone stone -> stone(copy, stone.levels());
           case Polish polish -> polish(copy, polish.slot(), polish.option());
+          case Avatar avatar -> avatar(copy, avatar);
         };
     return rescore(context, copy, applied);
+  }
+
+  /**
+   * 아바타 등급 줄(PM 총괄·계산 검증 12-04): 점수 입력의 아바타 주스탯 % 합(avatar.avatarStats)을 그 부위의 (목표 % − 지금 %)만큼 바꾼다.
+   * 점수 입력의 합이 시뮬레이터가 읽은 네 부위 합과 다르면(0.01 넘게) 적용하지 않는다(두 읽기가 다른 칸이 있을 수 있음, 지금 값에서 잴 수 없음).
+   */
+  static boolean avatar(ObjectNode copy, Avatar avatar) {
+    var node = copy.path("avatar");
+    if (!(node instanceof ObjectNode avatarNode) || !node.path("avatarStats").isNumber())
+      return false;
+    double sum = node.path("avatarStats").asDouble();
+    if (!avatarMatches(sum, avatar.simulatorSum())) return false;
+    avatarNode.put("avatarStats", sum + avatar.deltaPct());
+    return true;
+  }
+
+  /** 점수 입력의 아바타 % 합과 시뮬레이터의 네 부위 합이 같은가(0.01 안). */
+  static boolean avatarMatches(double inputSum, double simulatorSum) {
+    return Math.abs(inputSum - simulatorSum) <= 0.01 + 1e-9;
+  }
+
+  /** 점수 입력의 아바타 % 합. 없으면 null. */
+  static Double avatarSum(Context context) {
+    if (context == null || context.input() == null) return null;
+    var node = context.input().path("avatar").path("avatarStats");
+    return node.isNumber() ? node.asDouble() : null;
   }
 
   /**
@@ -399,6 +448,8 @@ public class SpecUpKrakenScore {
               case Karma karma -> karma(copy, karma.level());
               case Stone levels -> stone(copy, levels.levels());
               case Polish polish -> polish(copy, polish.slot(), polish.option());
+              // 아바타 줄은 추천 순서·목표 경로에 없다(목록에만). 들어와도 적용하지 않는다.
+              case Avatar avatar -> false;
             };
         if (!applied) return null;
       }

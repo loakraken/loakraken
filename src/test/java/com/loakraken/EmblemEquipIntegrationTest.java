@@ -148,6 +148,68 @@ class EmblemEquipIntegrationTest {
       assertThat(get("/api/v1/emblems/equipped?limit=" + bad).statusCode()).as(bad).isEqualTo(400);
   }
 
+  /**
+   * QA P2-1(12-05): 휘장 표본은 위 공통 필터 상자와 같은 모집단(헤더)에서 센다. 기본 조건에서 아이템 레벨 1,640 미만은 빠지고, 역할·레벨 같은 필터가
+   * 휘장 목록에도 적용되며, 휘장 표본은 같은 조건의 헤더 표본을 넘지 않는다. 적용한 필터는 appliedFilters로 알린다.
+   */
+  @Test
+  void 휘장_표본은_헤더와_같은_모집단에서_세고_모든_필터가_적용된다() throws Exception {
+    many("휘장딜", 6, List.of(A));
+    many("휘장폿", 5, List.of(B));
+    many("휘장높", 5, List.of(C));
+    jdbc.sql(
+            "UPDATE characters SET position = CASE WHEN character_name LIKE '휘장폿%' THEN 'SUPPORT' ELSE 'DEALER' END"
+                + " WHERE server_name = :s")
+        .param("s", SERVER)
+        .update();
+    jdbc.sql(
+            "UPDATE characters SET item_level = 1720 WHERE server_name = :s AND character_name LIKE '휘장높%'")
+        .param("s", SERVER)
+        .update();
+    // 아이템 레벨 1,640 미만: 헤더 모집단 밖이라 휘장 표본에도 들지 않는다.
+    record("휘장낮음", new CharacterProfile.Decorations(null, List.of(A)));
+    jdbc.sql("UPDATE characters SET item_level = 1600 WHERE character_name = '휘장낮음'").update();
+
+    var base = "?server=" + encode(SERVER);
+    for (var filter : List.of("", "&role=SUPPORT", "&role=DEALER", "&itemLevelMin=1710")) {
+      redis.delete(redis.keys("stats:v1:*"));
+      var emblems = data(get("/api/v1/emblems/equipped" + base + filter));
+      var header = data(get("/api/v1/stats/summary" + base + filter));
+      assertThat(emblems.at("/meta/population").asLong())
+          .as("emblems%s ≤ header", filter)
+          .isLessThanOrEqualTo(header.at("/meta/population").asLong());
+    }
+    assertThat(data(get("/api/v1/emblems/equipped" + base)).at("/meta/population").asLong())
+        .isEqualTo(16);
+    var supports = data(get("/api/v1/emblems/equipped" + base + "&role=SUPPORT"));
+    assertThat(supports.at("/meta/population").asLong()).isEqualTo(5);
+    assertThat(supports.at("/emblems/0/iconUrl").asText()).isEqualTo(B);
+    var high = data(get("/api/v1/emblems/equipped" + base + "&itemLevelMin=1710"));
+    assertThat(high.at("/meta/population").asLong()).isEqualTo(5);
+    assertThat(high.at("/emblems/0/iconUrl").asText()).isEqualTo(C);
+    assertThat(supports.path("appliedFilters"))
+        .extracting(JsonNode::asText)
+        .containsExactly(
+            "server",
+            "role",
+            "className",
+            "activeDays",
+            "itemLevelMin",
+            "itemLevelMax",
+            "combatPowerMin",
+            "combatPowerMax",
+            "representativeOnly");
+  }
+
+  /** 칭호 표는 원정대 단위·일별 스냅숏이라 서버·기간만 적용한다. 화면이 그 둘만 보이게 appliedFilters로 알린다(QA P2-1). */
+  @Test
+  void 칭호_표는_서버와_기간만_적용한다고_알린다() throws Exception {
+    var titles = data(get("/api/v1/titles/equipped?server=" + encode(SERVER)));
+    assertThat(titles.path("appliedFilters"))
+        .extracting(JsonNode::asText)
+        .containsExactly("server", "activeDays");
+  }
+
   private JsonNode data(HttpResponse<String> response) throws Exception {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return mapper.readTree(response.body()).path("data");

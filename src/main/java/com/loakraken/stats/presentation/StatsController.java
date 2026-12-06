@@ -1,6 +1,7 @@
 package com.loakraken.stats.presentation;
 
 import com.loakraken.common.api.ApiResponse;
+import com.loakraken.common.gamedata.GameEra;
 import com.loakraken.stats.application.StatsPort;
 import com.loakraken.stats.application.StatsQueryService;
 import com.loakraken.stats.domain.ClassEngravingCatalog;
@@ -42,9 +43,19 @@ public class StatsController {
   private final StatsQueryService stats;
   private final ClassEngravingCatalog classEngravings;
 
-  public StatsController(StatsQueryService stats, ClassEngravingCatalog classEngravings) {
+  private final GameEra gameEra;
+
+  /** 데이터 시기 설명(2부 대비 12-04). */
+  static final String ERA_NOTE =
+      "데이터 시기(era)가 다른 날짜는 섞지 않습니다: 기본은 지금 시기의 날짜만이고, era로 지난 시기를 따로 읽습니다. 응답 era는 요청한 시기입니다. ";
+
+  static final String ERA_PARAM = "읽을 데이터 시기(1 개편 전, 2 2부부터). 없으면 지금 시기. 숫자만, 1..지금 시기가 아니면 400.";
+
+  public StatsController(
+      StatsQueryService stats, ClassEngravingCatalog classEngravings, GameEra gameEra) {
     this.stats = stats;
     this.classEngravings = classEngravings;
+    this.gameEra = gameEra;
   }
 
   @GetMapping(value = "/api/v1/stats/summary", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -170,10 +181,35 @@ public class StatsController {
             stats.levelCombatPower(filter.toConditions())));
   }
 
+  @GetMapping(
+      value = "/api/v1/stats/class-share-trend",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "직업 비율 추이",
+      description =
+          "일별 스냅숏(매일 03:10 KST, 랭킹·통계 기본 조건)으로 센 직업별 인원과 비율의 추이입니다. 전체 서버만 줍니다(서버별 칸 없음). 1~4명 칸은 비우고(null), 비율의 분모는 보이는 칸의 합입니다. 만든 날만 있습니다. 처리정지 목록이 바뀌면 그 전에 만든 날은 빠집니다. "
+              + ERA_NOTE
+              + "400 INVALID_REQUEST(days가 7~365 밖, era 값), 503 STATS_UNAVAILABLE")
+  @StandardErrors
+  public ApiResponse<StatsResponses.StatsClassShareTrendResponse> classShareTrend(
+      @Parameter(description = "기간(일, 오늘 포함, 7~365)")
+          @RequestParam(required = false)
+          @Min(7)
+          @Max(365)
+          Integer days,
+      @Parameter(description = ERA_PARAM) @RequestParam(required = false) String era) {
+    int gameEra = this.gameEra.requested(era);
+    return ApiResponse.of(
+        StatsSuccessCode.STATS_CLASS_SHARE_TREND_SUCCESS,
+        StatsResponses.StatsClassShareTrendResponse.from(
+            stats.classShareTrend(days == null ? 30 : days, gameEra)));
+  }
+
   @GetMapping(value = "/api/v1/stats/snapshots", produces = MediaType.APPLICATION_JSON_VALUE)
   @Operation(
       summary = "기준일 목록",
-      description = "현재는 latest(마지막 집계)만 제공합니다. 일별 06:00 KST 스냅샷은 다음 단계입니다. 503 STATS_UNAVAILABLE")
+      description =
+          "latest(마지막 집계)와 그 뒤 일별 스냅숏 날짜(KST, 최신순, 최대 35개, 만든 날만)입니다. 일별 날짜의 population은 그날 직업 비율 분모입니다. 503 STATS_UNAVAILABLE")
   @StandardErrors
   public ApiResponse<StatsResponses.StatsSnapshotsResponse> snapshots() {
     return ApiResponse.of(
@@ -322,6 +358,46 @@ public class StatsController {
         StatsSuccessCode.CHARACTER_RANK_SUCCESS,
         StatsResponses.StatsCharacterRankResponse.from(
             stats.characterRank(characterName.strip(), filter.toConditions())));
+  }
+
+  @GetMapping(
+      value = "/api/v1/characters/rank-history",
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @Operation(
+      summary = "캐릭터 순위 기록",
+      description =
+          "일별 스냅숏(매일 03:10 KST, 랭킹 기본 조건)에 남은 이 캐릭터의 날짜별 전체·서버·직업 순위입니다(오늘 포함 "
+              + StatsQueryService.RANK_HISTORY_DAYS
+              + "일, 날짜순, 만든 날만). 처리정지 목록이 바뀌면 그 전에 만든 날은 반영될 때까지 빠집니다. 모르는 캐릭터·처리정지 캐릭터·기록이 없는 캐릭터는 모두 같은 빈 목록(200)입니다. "
+              + ERA_NOTE
+              + "400 INVALID_REQUEST(이름·서버 빠짐·형식, metric 값, era 값), "
+              + ERRORS)
+  @StandardErrors
+  public ApiResponse<StatsResponses.StatsRankHistoryResponse> characterRankHistory(
+      @Parameter(description = "캐릭터명", required = true)
+          @RequestParam
+          @NotBlank
+          @Size(max = 64)
+          @Pattern(regexp = "[\\p{L}\\p{N}]+")
+          String characterName,
+      @Parameter(description = "서버명", required = true)
+          @RequestParam
+          @NotBlank
+          @Size(max = 64)
+          @Pattern(regexp = "[\\p{L}\\p{N}]+")
+          String serverName,
+      @Parameter(description = "COMBAT_POWER(기본) 또는 ITEM_LEVEL") @RequestParam(required = false)
+          Metric metric,
+      @Parameter(description = ERA_PARAM) @RequestParam(required = false) String era) {
+    int gameEra = this.gameEra.requested(era);
+    return ApiResponse.of(
+        StatsSuccessCode.CHARACTER_RANK_HISTORY_SUCCESS,
+        StatsResponses.StatsRankHistoryResponse.from(
+            stats.characterRankHistory(
+                characterName.strip(),
+                serverName.strip(),
+                metric == null ? Metric.COMBAT_POWER : metric,
+                gameEra)));
   }
 
   @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)

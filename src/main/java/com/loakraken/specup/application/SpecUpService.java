@@ -164,6 +164,14 @@ public class SpecUpService {
   }
 
   /**
+   * 아바타 등급 줄(spec-up.avatar-grade.enabled, 기본 끔, PM 총괄 12-04). 켜면 아바타 부위마다 더 높은 등급(영웅·전설)을 목표로 한 줄씩
+   * 낸다. 시뮬레이터 아바타 등급 스위치(combat-power-sim.avatar-grade.enabled)도 켜져 있어야 줄이 생긴다. 요청마다 읽는다.
+   */
+  boolean avatarGradeRowsEnabled() {
+    return environment.getProperty("spec-up.avatar-grade.enabled", Boolean.class, false);
+  }
+
+  /**
    * 깨달음 카르마 줄의 Δ전투력(spec-up.karma-cp.enabled, 기본 끔, PM 총괄 11-15 (f)). 켜면 딜러 카르마 줄에 레벨마다 무기 공격력
    * +0.1%(W 항)로 전투력을 낸다. 서포터는 비교 기준과 식이 달라 점수만.
    */
@@ -503,6 +511,15 @@ public class SpecUpService {
 
     static final String CORE_GEM_SWAP_KRAKEN_TEXT = "젬 교체의 크라켄 점수 변화는 셀 수 없어 매기지 않았어요.";
 
+    /**
+     * 아바타 등급 줄(PM 총괄·계산 검증 12-04): 점수 입력의 아바타 % 합이 시뮬레이터가 읽은 네 부위 합과 달라(덧입기만 있는 부위 등) 지금 값에서 Δ를 잴 수
+     * 없음.
+     */
+    static final String AVATAR_KRAKEN = "KRAKEN_SCORE_AVATAR_MISMATCH";
+
+    static final String AVATAR_KRAKEN_TEXT =
+        "이 캐릭터의 아바타 주스탯 %를 읽지 못했거나 점수와 전투력이 다르게 읽어 크라켄 점수를 매기지 않았어요.";
+
     Candidate withKrakenReason(String code, String text) {
       return new Candidate(
           id,
@@ -767,6 +784,14 @@ public class SpecUpService {
     this.guard = guard;
   }
 
+  /** 아바타 등급 줄 비용(PM 총괄 12-04). 없으면(시험 객체) 아바타 줄은 비용 미확정 그대로. 저장소만 읽는다(공식 호출 0). */
+  private com.loakraken.market.application.AvatarPriceService avatarPrices;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void avatarPrices(com.loakraken.market.application.AvatarPriceService prices) {
+    this.avatarPrices = prices;
+  }
+
   /** 코어 줄 비용(PM 총괄 12-01). 없으면(시험 객체) 코어 줄은 비용 미확정 그대로. */
   private CorePointPricing corePointPricing;
 
@@ -979,14 +1004,20 @@ public class SpecUpService {
     var refinePrices = withFree(materials.cached(), free);
     refines(loadout, refinePrices, pricesAt, planned);
     if (armGuardEnabled()) armGuard(loadout, refinePrices, pricesAt, planned);
+    if (avatarGradeRowsEnabled()) avatarGrades(snapshot, planned);
     var krakenContext = kraken.context(snapshot);
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
     var coreSwapScores = new HashMap<String, Double>();
-    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps);
+    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = removedKinds();
-    if (!removed.isEmpty()) planned.removeIf(plan -> removed.removes(plan.kind()));
+    if (!removed.isEmpty())
+      planned.removeIf(
+          plan ->
+              removed.removes(
+                  SpecUpRemovedKinds.kindOf(
+                      plan.kind(), plan.change() == null ? null : plan.change().kind().name())));
 
     // 점수를 낼 수 없으면 KRAKEN도 효율 순으로 되돌리고 그 이유를 응답에 둔다.
     var sort = requested == Sort.KRAKEN && !krakenContext.available() ? Sort.EFFICIENCY : requested;
@@ -1008,7 +1039,8 @@ public class SpecUpService {
         continue;
       // 코어 젬 교체 줄(PM 총괄 12-01 계획 (a) 1단계): 전투력은 그 교체의 기대 변화(바꾸는 젬의 옵션이 빠지는 것까지)라 효율 순위에 든다.
       // Δ크라켄 점수는 단계 2라 비우고 이유를 준다.
-      var swap = roleReason == null ? coreSwaps.get(plan.id()) : null;
+      // 서포터 코어 줄도 교체 가정이 있으면 그 기대 Δ점수·비용을 쓴다(전투력은 역할 이유로 UNSUPPORTED 그대로, PM 총괄·계산 검증 12-04).
+      var swap = coreSwaps.get(plan.id());
       var candidate =
           roleReason != null
               ? plan.candidate(
@@ -1044,6 +1076,10 @@ public class SpecUpService {
               candidate.withKrakenReason(
                   Candidate.CORE_GEM_SWAP_KRAKEN, Candidate.CORE_GEM_SWAP_KRAKEN_TEXT);
       }
+      // 아바타 줄의 Δ크라켄 점수를 잴 수 없으면(두 읽기가 다름) 이유를 준다(PM 총괄·계산 검증 12-04).
+      if (raw == null && krakenContext.available() && Kind.AVATAR_GRADE.name().equals(plan.kind()))
+        candidate =
+            candidate.withKrakenReason(Candidate.AVATAR_KRAKEN, Candidate.AVATAR_KRAKEN_TEXT);
       // 점수를 낼 수 있는 캐릭터의 빈 보석 칸 줄은 점수를 매기지 않은 이유를 준다(PM 총괄 11-21 (a)).
       if (raw == null && krakenContext.available() && Boolean.TRUE.equals(plan.emptySlot()))
         candidate =
@@ -1231,7 +1267,13 @@ public class SpecUpService {
                 + (polishPathEnabled() ? "pp" : "-")
                 + (supportOrderEnabled() ? "so" : "-")
                 + (simulator.armorGateEnabled() ? "acg" : "-")
-                + (polishPriceFill ? "pf" : "-"))
+                + (polishPriceFill ? "pf" : "-")
+                + (avatarGradeRowsEnabled()
+                    ? "av"
+                        + (avatarPrices == null
+                            ? ""
+                            : "[" + avatarPrices.signature(profile.className()) + "]")
+                    : "-"))
         + removedKinds().signature()
         + (corePointPricing == null ? "" : corePointPricing.signature())
         + (free == null || free.isEmpty()
@@ -2476,7 +2518,8 @@ public class SpecUpService {
       SpecUpKrakenScore.Context context,
       Instant[] pricesAt,
       MarketAuctionService.PolishFill fill,
-      Map<String, CorePointPricing.Swap> coreSwaps) {
+      Map<String, CorePointPricing.Swap> coreSwaps,
+      Map<String, Double> coreSwapScores) {
     var loadout = snapshot.details().loadout();
     boolean bracelet =
         loadout.equipment().stream()
@@ -2508,7 +2551,7 @@ public class SpecUpService {
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      arkGridCores(snapshot, planned, coreSwaps);
+      arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -2531,8 +2574,13 @@ public class SpecUpService {
   private void arkGridCores(
       CharacterResult snapshot,
       List<Planned> planned,
-      Map<String, CorePointPricing.Swap> coreSwaps) {
+      Map<String, CorePointPricing.Swap> coreSwaps,
+      SpecUpKrakenScore.Context context,
+      Map<String, Double> coreSwapScores) {
     var loadout = snapshot.details().loadout();
+    // 서포터 코어 젬 교체(PM 총괄·계산 검증 12-04): 서포터 점수를 낼 수 있으면 교체 값을 성공한 끝의 기대 Δ서포터 점수로 잰다(끝마다 한 번만, 목록과 같은
+    // 기억). 딜러·점수를 낼 수 없는 캐릭터는 쓰지 않는다(예전과 같음).
+    boolean supportScored = context != null && context.available() && context.support();
     boolean unsupported = false;
     int before = planned.size();
     for (var slot : loadout.arkGrid().slots()) {
@@ -2549,7 +2597,20 @@ public class SpecUpService {
       var swaps =
           corePointPricing == null || targets.isEmpty()
               ? java.util.Map.<Integer, CorePointPricing.Swap>of()
-              : corePointPricing.swaps(snapshot, slot, targets);
+              : corePointPricing.swaps(
+                  snapshot,
+                  slot,
+                  targets,
+                  supportScored
+                      ? outcomes ->
+                          kraken.coreSwapDelta(
+                              context,
+                              loadout,
+                              slot.index(),
+                              slot.grade(),
+                              outcomes,
+                              coreSwapScores)
+                      : null);
       for (var point : targets) {
         var id = "ARK_GRID_CORE:" + slot.index() + ":" + point;
         var swap = swaps.get(point);
@@ -2591,6 +2652,112 @@ public class SpecUpService {
     }
     if (planned.size() == before && unsupported)
       planned.add(Planned.line(Kind.ARK_GRID_CORE, "아크 그리드 코어"));
+  }
+
+  /** 아바타 부위 요청 값 → 줄 이름(공식 아바타 Type). */
+  private static final Map<String, String> AVATAR_TARGETS =
+      Map.of(
+          "WEAPON", "무기 아바타",
+          "HEAD", "머리 아바타",
+          "TOP", "상의 아바타",
+          "BOTTOM", "하의 아바타");
+
+  private static final Map<String, String> AVATAR_GRADE_LABELS =
+      Map.of("NONE", "없음", "RARE", "희귀", "HERO", "영웅", "LEGENDARY", "전설");
+
+  /** 지금 등급보다 높은 목표 등급(낮은 것부터). 전설·읽지 못함은 없다. */
+  static List<String> avatarTargetGrades(String current) {
+    return switch (current) {
+      case "NONE", "RARE" -> List.of("HERO", "LEGENDARY");
+      case "HERO" -> List.of("LEGENDARY");
+      default -> List.of();
+    };
+  }
+
+  /**
+   * 아바타 등급 줄(PM 총괄 12-04): 부위(무기·머리·상의·하의)마다 지금 등급(툴팁 주스탯 %, 시뮬레이터 avatarGrades와 같음)보다 높은 영웅·전설을
+   * 목표로 한 줄씩. 전투력은 시뮬레이터 AVATAR_GRADE(같은 부위·등급)로 잰다. 한벌 아바타 부위는 상의·하의를 함께 바꿔 한 부위 줄로 나타낼 수 없어 내지
+   * 않는다. 비용은 미확정(AVATAR_COST_UNCONFIRMED)이라 효율 순위 밖이고, 목록에만 있고 추천 순서·목표 경로에는 넣지 않는다. 시뮬레이터 아바타 스위치가
+   * 꺼져 있으면 줄이 없다.
+   */
+  private void avatarGrades(CharacterResult snapshot, List<Planned> planned) {
+    var className = snapshot.details().profile().className();
+    var parts = simulator.avatarGrades(snapshot);
+    // Δ크라켄 점수(PM 총괄·계산 검증 12-04): 시뮬레이터가 읽은 네 부위 % 합. 읽지 못한 부위가 있으면 null(점수를 재지 않음).
+    Double simulatorSum = 0.0;
+    for (var part : parts) {
+      var pct = AVATAR_GRADE_PCT.get(part.grade());
+      if (pct == null) {
+        simulatorSum = null;
+        break;
+      }
+      simulatorSum += pct;
+    }
+    for (var part : parts) {
+      if (part.onePiece()) continue;
+      var target = AVATAR_TARGETS.get(part.part());
+      if (target == null) continue;
+      for (var grade : avatarTargetGrades(part.grade()))
+        planned.add(
+            new Planned(
+                "AVATAR_GRADE:" + part.part() + ":" + grade,
+                Kind.AVATAR_GRADE.name(),
+                target,
+                AVATAR_GRADE_LABELS.get(part.grade()),
+                AVATAR_GRADE_LABELS.get(grade),
+                null,
+                null,
+                null,
+                new Change(
+                    Kind.AVATAR_GRADE,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    grade,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    part.part()),
+                avatarCost(className, part.part(), grade),
+                null,
+                null,
+                null,
+                null,
+                simulatorSum == null
+                    ? null
+                    : new SpecUpKrakenScore.Avatar(
+                        AVATAR_GRADE_PCT.get(grade) - AVATAR_GRADE_PCT.get(part.grade()),
+                        simulatorSum)));
+    }
+  }
+
+  /** 아바타 등급 → 부위 주스탯 %(시뮬레이터 등급 읽기와 같은 표: 전설 2·영웅 1·희귀 0.5·없음 0). 읽지 못함(UNKNOWN)은 없다. */
+  private static final Map<String, Double> AVATAR_GRADE_PCT =
+      Map.of("LEGENDARY", 2.0, "HERO", 1.0, "RARE", 0.5, "NONE", 0.0);
+
+  /**
+   * 아바타 줄 비용(PM 총괄·보안·계산 검증 12-04): 예열이 채운 거래소 아바타 칸 시세만 읽는다(공식 호출 0). 6시간 안의 값이면 즉시 구매
+   * 최저가(AVATAR_BUY), 매물 없음이면 AVATAR_NO_LISTING, 없거나 오래됐으면 PRICE_PENDING(그 칸을 원함으로 남김), 정해진 직업 목록
+   * 밖이면 미확정.
+   */
+  private SpecUpCost avatarCost(String className, String part, String grade) {
+    if (avatarPrices == null) return SpecUpCost.AVATAR_COST_UNCONFIRMED;
+    var lookup = avatarPrices.lookup(className, part, grade);
+    return switch (lookup.status()) {
+      case OK -> SpecUpCost.avatarBuy(lookup.price(), lookup.observedAt());
+      case NO_LISTING -> SpecUpCost.AVATAR_NO_LISTING;
+      case PENDING -> SpecUpCost.AVATAR_PRICE_PENDING;
+      case UNCONFIRMED -> SpecUpCost.AVATAR_COST_UNCONFIRMED;
+    };
   }
 
   /** 연마 교체 줄의 비용(비교 기준 B: 목표 조합 시세 − 지금 조합 시세(거래 가능할 때)). 계산할 수 없으면 미확정, 채우는 중이면 PENDING. */

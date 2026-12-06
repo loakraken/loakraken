@@ -29,6 +29,20 @@ class GemCellWarmup {
   private final Clock clock;
   private final AtomicLong lastSuccess = new AtomicLong();
 
+  /**
+   * 기동 뒤 첫 판(PM 총괄 12-05): 표 20칸을 한 번에 받는다(평소는 분당 몇 칸). 예열 분당 상한·예약 40·임대는 그대로라 상한에 걸리면 다음 틱에 이어
+   * 받고, 한 판을 다 받으면 평소 속도로 돌아간다. 재시작 직후 첫 방문자가 빈 칸(집계 중)을 덜 보게 한다.
+   */
+  private volatile boolean bootPass = true;
+
+  /** 첫 판에서 아직 받지 않은 칸 수(오래된 칸부터 받으므로 남은 칸이 먼저 온다). */
+  private int bootLeft = MarketAuctionService.GEM_CELLS;
+
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(GemCellWarmup.class);
+
+  private final BootPassBudget budget;
+
   GemCellWarmup(
       MarketAuctionService auctions,
       MarketHistoryWarmup warmup,
@@ -38,7 +52,9 @@ class GemCellWarmup {
       LostArkRequestGate gate,
       LeaderLease lease,
       MeterRegistry registry,
-      Clock clock) {
+      Clock clock,
+      BootPassBudget budget) {
+    this.budget = budget;
     this.auctions = auctions;
     this.warmup = warmup;
     this.properties = properties;
@@ -65,15 +81,34 @@ class GemCellWarmup {
     if (!properties.enabled() || lostArk.apiKey().isBlank()) return;
     // 다른 예열과 같은 임대·같은 길이로 잡는다(짧게 잡아 다른 예열의 임대를 줄이지 않게).
     if (!lease.hold(MarketHistoryWarmup.LEASE, warmupProperties.interval().plusMinutes(1))) return;
-    int count = properties.cellsPerMinute(MarketAuctionService.GEM_CELLS);
+    int count = bootPass ? bootLeft : properties.cellsPerMinute(MarketAuctionService.GEM_CELLS);
+    // 첫 판은 칸 캐시(3분)가 아직 살아 있는 칸을 다시 부르지 않고, 첫 판 하루 몫(Valkey)도 함께 잡는다(보안·PM 총괄 12-05).
+    var capped = new java.util.concurrent.atomic.AtomicBoolean();
     var result =
         auctions.warmGems(
             count,
-            warmup::allowCall,
+            bootPass ? AuctionStore.CELL_TTL : java.time.Duration.ZERO,
+            bootPass ? budget.allow(warmup::allowCall, capped) : warmup::allowCall,
             search -> gate.withReserve(MarketHistoryWarmup.RESERVE, search));
     registry
         .counter("loakraken.market.warmup", "outcome", result.outcome(), "target", "gems")
         .increment();
     if (result.refreshed() > 0) lastSuccess.set(clock.instant().getEpochSecond());
+    if (bootPass && capped.get()) {
+      // 첫 판 하루 몫을 다 썼거나 카운터를 읽지 못함: 첫 판을 끝내고 평소 속도로.
+      bootPass = false;
+      registry
+          .counter("loakraken.market.warmup", "outcome", "boot_daily_cap", "target", "gems")
+          .increment();
+      log.info("event=market_board_boot_warm_cap target=gems");
+      return;
+    }
+    if (bootPass) {
+      bootLeft -= result.refreshed();
+      if (bootLeft <= 0 || BootPass.done(result.outcome())) {
+        bootPass = false;
+        log.info("event=market_board_boot_warm target=gems left={}", Math.max(bootLeft, 0));
+      }
+    }
   }
 }

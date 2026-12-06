@@ -39,6 +39,14 @@ public record PatchNotice(
     }
   }
 
+  /** 공식 공지 주소의 공지 번호. 공식 공지 주소가 아니면 null(공식 소식 감시도 같은 규칙으로 쓴다). */
+  public static Long noticeId(String url) {
+    var official = NewsFeed.officialUrl(url);
+    if (official == null) return null;
+    var matcher = NOTICE_ID.matcher(official);
+    return matcher.matches() ? Long.parseLong(matcher.group(1)) : null;
+  }
+
   /** 공식 공지면 패치 공지로 바꾼다. 분류 밖이거나 공식 공지 주소(번호)가 아니면 empty. */
   public static Optional<PatchNotice> from(NewsFeed.Notice notice) {
     if (notice == null || notice.publishedAt() == null) return Optional.empty();

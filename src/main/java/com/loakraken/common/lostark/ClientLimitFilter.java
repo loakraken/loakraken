@@ -132,7 +132,9 @@ class ClientLimitFilter extends OncePerRequestFilter {
     return path.startsWith("/api/v1/stats/")
         || path.equals("/api/v1/rankings")
         || path.startsWith("/api/v1/rankings/")
-        || path.equals("/api/v1/characters/rank");
+        || path.equals("/api/v1/characters/rank")
+        // 캐릭터 순위 기록(보안 12-03 조건 3): 정확히 이 경로만(일반 칸 240/분이 아니라 통계 칸).
+        || path.equals("/api/v1/characters/rank-history");
   }
 
   /**

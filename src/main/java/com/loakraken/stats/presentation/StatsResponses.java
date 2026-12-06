@@ -36,9 +36,32 @@ public final class StatsResponses {
               description =
                   "population을 세는 단위: CHARACTER(캐릭터), ROSTER(원정대), GUILD(길드). 문자열이며 값이 늘 수 있음",
               example = "CHARACTER")
-          String populationUnit) {
+          String populationUnit,
+      @Schema(
+              description =
+                  "랭킹만: 어제(KST) 일별 스냅숏과 비교했을 때 그 날짜. 비교하는 보기(필터 없음·server만·className 하나만)이고 어제 스냅숏이 있을 때만 있고, 그 밖에는 빠진다. 이때 rows[].previousRank가 어제 같은 보기의 순위다",
+              example = "2026-12-05")
+          @NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          java.time.LocalDate previousSnapshotDate) {
     static StatsMetaResponse from(Meta meta) {
       return from(meta, "CHARACTER");
+    }
+
+    StatsMetaResponse withPreviousSnapshotDate(java.time.LocalDate date) {
+      return new StatsMetaResponse(
+          population,
+          conditions,
+          aggregatedAt,
+          snapshot,
+          ruleVersion,
+          minSample,
+          sampleStatus,
+          coverage,
+          populationUnit,
+          date);
     }
 
     static StatsMetaResponse from(Meta meta, String populationUnit) {
@@ -51,7 +74,8 @@ public final class StatsResponses {
           meta.minSample(),
           meta.sampleStatus().name(),
           StatsCoverageResponse.from(meta.coverage()),
-          populationUnit);
+          populationUnit,
+          null);
     }
   }
 
@@ -435,7 +459,88 @@ public final class StatsResponses {
       @Schema(description = "기준 순위(내림차순)") long rank,
       @Schema(description = "그 순위의 값") BigDecimal value) {}
 
-  public record StatsSnapshotResponse(String snapshot, Instant aggregatedAt, long population) {}
+  public record StatsSnapshotResponse(
+      @Schema(
+              description =
+                  "latest(마지막 집계) 또는 일별 스냅숏 날짜(KST, yyyy-MM-dd). 일별은 최신순으로 latest 뒤에 온다(만든 날만)",
+              example = "latest")
+          String snapshot,
+      @Schema(description = "latest는 집계 시각, 일별은 만든 시각") Instant aggregatedAt,
+      @Schema(description = "latest는 기본 조건 모집단, 일별은 그날 직업 비율의 분모(1~4명 칸을 뺀 합)") long population) {}
+
+  @Schema(description = "직업 비율 추이(전체 서버만). dates는 날짜순이고, 만든 날만 있다(빠진 날은 그리지 않음)")
+  public record StatsClassShareTrendResponse(
+      @Schema(description = "요청한 기간(일, 오늘 포함)", example = "30") int days,
+      @Schema(description = "이 응답의 데이터 시기(요청한 시기, 1 개편 전, 2 2부부터)", example = "1") int era,
+      List<StatsClassShareDayResponse> dates) {
+    static StatsClassShareTrendResponse from(StatsQueryService.ClassShareTrendResult result) {
+      return new StatsClassShareTrendResponse(
+          result.days(),
+          result.era(),
+          result.dates().stream()
+              .map(
+                  day ->
+                      new StatsClassShareDayResponse(
+                          day.date(),
+                          day.population(),
+                          day.classes().stream()
+                              .map(
+                                  row ->
+                                      new StatsClassShareResponse(
+                                          row.className(),
+                                          row.characters(),
+                                          row.dealers(),
+                                          row.supports(),
+                                          row.share()))
+                              .toList()))
+              .toList());
+    }
+  }
+
+  @Schema(
+      description =
+          "캐릭터 순위 기록. points는 날짜순이고 만든 날만 있다(빠진 날은 그리지 않음). 모르는 캐릭터·처리정지 캐릭터·기록 없는 캐릭터는 모두 points가 빈 같은 답이다(이름·서버를 되돌려 주지 않음)")
+  public record StatsRankHistoryResponse(
+      @Schema(description = "순위 지표: COMBAT_POWER 또는 ITEM_LEVEL", example = "COMBAT_POWER")
+          String metric,
+      @Schema(description = "기간(일, 오늘 포함) = 순위 보관 기간", example = "35") int days,
+      @Schema(description = "이 응답의 데이터 시기(요청한 시기, 1 개편 전, 2 2부부터)", example = "1") int era,
+      List<StatsRankHistoryPointResponse> points) {
+    static StatsRankHistoryResponse from(StatsQueryService.RankHistoryResult result) {
+      return new StatsRankHistoryResponse(
+          result.metric().name(),
+          result.days(),
+          result.era(),
+          result.points().stream()
+              .map(
+                  point ->
+                      new StatsRankHistoryPointResponse(
+                          point.date(), point.rankAll(), point.rankServer(), point.rankClass()))
+              .toList());
+    }
+  }
+
+  public record StatsRankHistoryPointResponse(
+      @Schema(description = "스냅숏 날짜(KST)") java.time.LocalDate date,
+      @Schema(description = "전체 순위(/rankings 필터 없음과 같은 RANK, 동률 같은 순위)") long rankAll,
+      @Schema(description = "같은 서버 안 순위(/rankings server만)") long rankServer,
+      @Schema(description = "같은 직업 안 순위(전체 서버, /rankings className 하나만)") long rankClass) {}
+
+  public record StatsClassShareDayResponse(
+      @Schema(description = "스냅숏 날짜(KST)") java.time.LocalDate date,
+      @Schema(description = "그날 분모: 보이는 직업 칸(characters가 있는 칸)의 합") long population,
+      List<StatsClassShareResponse> classes) {}
+
+  @Schema(
+      description =
+          "직업 한 칸. 1~4명 칸은 비운다(null): characters가 1~4면 characters·share, 딜러·서포터·역할 모름 가운데 하나라도 1~4면 dealers·supports")
+  public record StatsClassShareResponse(
+      String className,
+      @NullableResponse Long characters,
+      @NullableResponse Long dealers,
+      @NullableResponse Long supports,
+      @NullableResponse @Schema(description = "characters / population %, 소수 둘째 자리")
+          BigDecimal share) {}
 
   public record StatsSnapshotsResponse(List<StatsSnapshotResponse> snapshots) {
     static StatsSnapshotsResponse from(StatsQueryService.SnapshotsResult result) {
@@ -479,7 +584,16 @@ public final class StatsResponses {
           @com.loakraken.common.api.OptionalResponse
           @com.fasterxml.jackson.annotation.JsonInclude(
               com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-          String guildName) {}
+          String guildName,
+      @Schema(
+              description =
+                  "meta.previousSnapshotDate가 있을 때만: 그날 같은 보기(필터 없음이면 전체, server만이면 그 서버, className 하나만이면 그 직업)에서의 순위. 그날 순위에 없던 캐릭터(새로 들어옴)면 빠진다. 변화 = previousRank − rank(양수면 오름)",
+              example = "12")
+          @NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          Long previousRank) {}
 
   static final String IMAGE_URL =
       "캐릭터 이미지 주소(공식 프로필 CharacterImage, 공식 이미지 서버 주소 그대로). 이미지는 저장하지 않고 주소만 줍니다. 받은 적이 없으면 null";
@@ -511,7 +625,16 @@ public final class StatsResponses {
       int page,
       int size,
       @Schema(description = "효율 높은 순. 전체 순위 대상 수는 meta.population")
-          List<StatsEfficiencyRankedCharacterResponse> rows) {
+          List<StatsEfficiencyRankedCharacterResponse> rows,
+      @Schema(
+              description =
+                  "2부 대비 끄기 스위치로 이 랭킹을 계산하지 않을 때만: GAME_UPDATE_UNSUPPORTED(전투력 화면의 reasonCode와 같은 코드). 이때 rows는 비고 meta.population은 0입니다. 보통의 빈 랭킹(표본 모으는 중)과 가르는 데 씁니다. 스위치가 꺼져 있으면 빠집니다(응답이 예전과 같음)",
+              example = "GAME_UPDATE_UNSUPPORTED")
+          @NullableResponse
+          @com.loakraken.common.api.OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String unavailableReasonCode) {
     static final String POPULATION = "캐릭터 검색으로 장비를 관측해 효율을 계산한 캐릭터만 순위에 들어갑니다.";
 
     static StatsEfficiencyRankingResponse from(StatsQueryService.EfficiencyRankingResult result) {
@@ -538,7 +661,8 @@ public final class StatsResponses {
                           row.topPercent(),
                           row.tier() == null ? null : row.tier().name(),
                           row.imageUrl()))
-              .toList());
+              .toList(),
+          result.unavailableReasonCode());
     }
   }
 
@@ -573,7 +697,8 @@ public final class StatsResponses {
           Long classEngravingUnknown) {
     static StatsRankingResponse from(StatsQueryService.RankingResult result) {
       return new StatsRankingResponse(
-          StatsMetaResponse.from(result.meta()),
+          StatsMetaResponse.from(result.meta())
+              .withPreviousSnapshotDate(result.previousSnapshotDate()),
           result.metric().name(),
           result.page(),
           result.size(),
@@ -606,7 +731,8 @@ public final class StatsResponses {
                               : new StatsEstherWeaponResponse(
                                   row.estherWeapon().refineLevel(), row.estherWeapon().ellaStage()),
                           row.imageUrl(),
-                          row.guildName()))
+                          row.guildName(),
+                          row.previousRank()))
               .toList(),
           result.classEngraving(),
           result.classEngravingUnknown());

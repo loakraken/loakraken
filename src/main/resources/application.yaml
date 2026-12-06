@@ -40,9 +40,11 @@ lostark:
   api-key: ${LOSTARK_API_KEY:}
   connect-timeout: 3s
   read-timeout: 5s
-  # 공식 한도 100회/분에 여유를 둔 예산입니다. 게이트가 Valkey면 같은 키를 쓰는 모든 인스턴스 합산입니다(#107).
-  requests-per-minute: 90
-  max-concurrent-requests: 4
+  # 공식 한도에 여유를 둔 분당 예산입니다. 게이트가 Valkey면 같은 키를 쓰는 모든 인스턴스 합산입니다(#107).
+  # 운영 클라이언트 공식 한도는 300회/분(12-05). 기본 90·동시 4는 그대로이고, 새 값은 PM 승인 뒤 운영 환경 값으로만 바꾼다.
+  # 상한: 예산 285(300의 95%), 동시 16. 넘거나 예약·몫과 맞지 않으면 시작하지 않는다(OfficialBudgetGuard).
+  requests-per-minute: ${LOSTARK_REQUESTS_PER_MINUTE:90}
+  max-concurrent-requests: ${LOSTARK_MAX_CONCURRENT_REQUESTS:4}
   summary-ttl: 5m
   gate:
     store: ${LOSTARK_GATE_STORE:valkey}
@@ -69,8 +71,11 @@ lostark:
     gem-filter-per-minute: ${CLIENT_LIMIT_GEM_FILTER:3}
     # 재료 시세 요청 안의 공식 검색: 클라이언트당 분당 공식 호출 수(공식 호출 한도 official과 따로)
     material-search-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH:15}
-    # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산 90의 40%, 수집기·예열 사용과 따로 셈)
+    # 재료 시세 검색: 모든 클라이언트 합계 분당 공식 호출 수(공유 예산의 40%, 기본 예산 90이면 36. 수집기·예열 사용과 따로 셈)
     material-search-all-per-minute: ${CLIENT_LIMIT_MATERIAL_SEARCH_ALL:36}
+    # 경매장 시세 표(보석·장신구) 빈 칸 채우기: 클라이언트당·전체 분당 공식 호출 수. 방문자의 공식 호출 한도(official)와 따로 센다(재시작 직후 표를 몇 번 보면 매물이 막히던 문제)
+    board-fill-per-minute: ${CLIENT_LIMIT_BOARD_FILL:10}
+    board-fill-all-per-minute: ${CLIENT_LIMIT_BOARD_FILL_ALL:40}
     # 크롤러로 확인된 검색봇 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(봇 주소별 한도와 별도)
     bot-official-per-minute: ${CLIENT_LIMIT_BOT_OFFICIAL:20}
     # 검색봇 표시가 붙었지만 크롤러로 확인되지 않은 요청이 모두 함께 일으킬 수 있는 분당 공식 호출 수(확인된 봇 합계와 따로, 봇 주소별 한도보다 커야 함 — 기본 5면 6 이상)
@@ -82,6 +87,10 @@ lostark:
     # 공식 문서가 든 크롤러 역방향 이름 도메인(쉼표로 구분). 클라우드 고객 이름(googleusercontent.com 등)은 넣지 않는다.
     suffixes: ${CRAWLER_VERIFY_SUFFIXES:googlebot.com,google.com,search.msn.com,applebot.apple.com}
     timeout: ${CRAWLER_VERIFY_TIMEOUT:300ms}
+
+# 데이터 시기(2부 대비): 1 개편 전, 2 2부부터. 숫자 1..2만, 아니면 시작하지 않는다. 2부 날 점검 중 2로 바꾼다.
+game:
+  era: ${GAME_ERA:1}
 
 character:
   snapshots:
@@ -127,6 +136,16 @@ market:
     accessories:
       enabled: ${MARKET_WARMUP_ACCESSORIES_ENABLED:false}
       interval: ${MARKET_WARMUP_ACCESSORIES_INTERVAL:60m}
+    # 보석·장신구 칸 예열의 기동 뒤 첫 판(표 칸을 한 번에 받음) 하루(KST) 공식 호출 상한. 모든 인스턴스 합계(Valkey 카운터).
+    # 넘거나 카운터를 읽지 못하면 첫 판을 끝내고 평소 속도로 돈다. 0이면 첫 판을 하지 않는다(보안·PM 총괄 12-05).
+    boot-pass:
+      max-calls-per-day: ${MARKET_WARMUP_BOOT_PASS_MAX_CALLS_PER_DAY:200}
+    # 아바타 칸 시세(스펙업 아바타 비용, PM 총괄·보안 12-04). 기본 끔. 스펙업이 원한 칸(직업·부위·등급)만 1분마다 칸당 1페이지씩 받는다(요청 경로는
+    # 공식 호출 0). 하루 페이지 상한을 넘으면 받지 않는다(cap_reached). 스펙업·아바타 줄·시뮬레이터 아바타 스위치가 꺼졌거나 스펙업 끄기 스위치가 켜지면 0.
+    avatar-prices:
+      enabled: ${MARKET_WARMUP_AVATAR_PRICES_ENABLED:false}
+      per-minute: ${MARKET_WARMUP_AVATAR_PRICES_PER_MINUTE:2}
+      max-pages-per-day: ${MARKET_WARMUP_AVATAR_PRICES_MAX_PAGES_PER_DAY:300}
   # 거래량 정렬용 거래량 채우기. 하루(KST) 한 바퀴, 탭 기본 티어 스캔 품목의 상세 이력에서 완료일 거래량을 Valkey(TTL 8일)에 둔다.
   # 재련 재료 → 재련 추가 → 각인서 → 생활 → 아크 그리드 → 무기 진화 → 전투 용품 → 요리 → 아바타(돌림: 남은 몫만큼 날마다 이어 받음) 순서.
   # 이 작업만의 상한: 분당 15·하루 2,000 공식 호출(사용자 몫 40을 남기는 관문 판정은 그대로). 리더 임대로 한 인스턴스만 돈다.
@@ -136,6 +155,15 @@ market:
     initial-delay: ${MARKET_VOLUME_WARMUP_INITIAL_DELAY:2m}
     max-calls-per-minute: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_MINUTE:15}
     max-calls-per-day: ${MARKET_VOLUME_WARMUP_MAX_CALLS_PER_DAY:2000}
+  # 거래소 일별 시세 표 보관 기간(#1337): 하루 한 번(04:40 KST) 리더 하나가 오늘에서 days일보다 오래된 날짜를 작은 묶음으로 지운다.
+  # 기본 꺼짐, 정확히 true·on일 때만 켜짐. days는 366 이상(차트 최대 1년보다 길게). 날짜 색인(V38)이 없거나 INVALID면 건너뛴다.
+  price-retention:
+    enabled: ${MARKET_PRICE_RETENTION_ENABLED:off}
+    days: ${MARKET_PRICE_RETENTION_DAYS:400}
+  # 경매장 스위치(2부 대비). 2부 업데이트로 공식 경매장이 닫히면 false로 둔다. 정확히 false일 때만 꺼지고(빈 값·다른 값은 켜짐), 꺼지면
+  # 경매장 공식 호출이 0이다(예열·표 채우기·매물·보석 필터·장신구 검색·연마 시세). 보석 비용은 PRICE_PENDING, 표 칸은 PENDING, 매물은 빈 목록.
+  auction:
+    enabled: ${MARKET_AUCTION_ENABLED:true}
   # 악세 경매 검색기(N13). 기능 몫은 모든 사용자 합 분당 공식 호출 수, reserve는 사용자 경로 몫(docs/accessory-auction-search.md).
   auction-search:
     quota-per-minute: ${MARKET_AUCTION_SEARCH_QUOTA:20}
@@ -264,7 +292,7 @@ spec-up:
   support-order:
     enabled: ${SPEC_UP_SUPPORT_ORDER_ENABLED:false}
   # 게임 업데이트로 없어지는 시스템의 단계 종류를 목록·추천 순서·목표 경로에서 뺀다(쉼표 목록, 기본 빈 값 = 지금과 같음, 캐시 키도 그대로).
-  # 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL. 깨달음 포인트(ARK_PASSIVE_POINT)는 빠지지 않는다.
+  # 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL(2부 날 값), 개편 규칙을 기다리는 EQUIPMENT_REFINE·ARM_GUARD·ENGRAVING_LEVEL(기본은 넣지 않음). 깨달음 포인트(ARK_PASSIVE_POINT)는 빠지지 않는다.
   # 모르는 값은 무시하고 시작 때 경고 로그(event=spec_up_removed_kinds_ignored) 한 줄.
   removed-kinds: ${SPEC_UP_REMOVED_KINDS:}
   # 연마 교체 비용의 시세 칸을 요청에서 채우는가(요청마다 최대 5칸, 사용자 요청 한도 안). 꺼져 있으면 캐시된 칸만 쓰고 없으면 비용 미확정.
@@ -273,6 +301,10 @@ spec-up:
   # 팔 보호구(완갑) 재련 줄: 기본 켬. 끄면 목록과 줄 상세에서 완갑 줄을 뺀다(되돌리기 없이 숨김).
   arm-guard:
     enabled: ${SPEC_UP_ARM_GUARD_ENABLED:true}
+  # 아바타 등급 줄: 기본 끔. 켜면 부위마다 더 높은 영웅·전설 목표 줄(전투력은 시뮬레이터 AVATAR_GRADE, 비용 미확정). 시뮬레이터 아바타 등급
+  # 스위치(COMBAT_POWER_SIM_AVATAR_GRADE_ENABLED)도 켜져 있어야 줄이 생긴다. 계산 검증 판정·웹 짝 뒤 켠다. 요청마다 읽는다.
+  avatar-grade:
+    enabled: ${SPEC_UP_AVATAR_GRADE_ENABLED:false}
   # 스펙업 목록·줄 상세를 새로 만드는 동시 수(인스턴스). 0이면 처리기 수의 절반(최소 1). 같은 입력의 목록은 60초 캐시, 주소마다 하나.
   list:
     max-concurrent: ${SPEC_UP_LIST_MAX_CONCURRENT:0}
@@ -325,6 +357,12 @@ shop-notice:
   enabled: ${SHOP_NOTICE_ENABLED:false}
   cron: ${SHOP_NOTICE_CRON:0 10 10 * * *}
   slack-webhook-file: ${SHOP_NOTICE_SLACK_WEBHOOK_FILE:}
+
+# 공식 소식 감시(일일 배치 ③): 홈 소식이 공지·이벤트를 새로 받을 때 처음 보는 것을 기록하고 로그·지표로 알린다. 30분마다 안전 확인(캐시가 지났을 때만
+# 공식 호출 2회). 본문은 읽지 않는다. 기본 꺼짐, 운영은 api에만 켠다. PART2 말(경보)·UPDATE 말(정기 업데이트, 경보 없음)·상점 말은 설정으로 바꾼다.
+official-watch:
+  enabled: ${OFFICIAL_WATCH_ENABLED:false}
+  interval: ${OFFICIAL_WATCH_INTERVAL:30m}
 
 management:
   metrics:

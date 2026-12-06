@@ -1,5 +1,6 @@
 package com.loakraken.stats.infrastructure;
 
+import com.loakraken.common.gamedata.GameEra;
 import com.loakraken.stats.application.StatsPort;
 import com.loakraken.stats.application.StatsPort.GuildSort;
 import com.loakraken.stats.application.StatsPort.RosterAggregate;
@@ -40,10 +41,12 @@ class PostgresStatsRepository implements StatsPort {
 
   private final JdbcClient jdbc;
   private final JsonMapper mapper;
+  private final GameEra era;
 
-  PostgresStatsRepository(JdbcClient jdbc, JsonMapper mapper) {
+  PostgresStatsRepository(JdbcClient jdbc, JsonMapper mapper, GameEra era) {
     this.jdbc = jdbc;
     this.mapper = mapper;
+    this.era = era;
   }
 
   @Override
@@ -159,7 +162,7 @@ class PostgresStatsRepository implements StatsPort {
           AVG(p.item_level) AS il_mean, AVG(p.gem_mean_level) AS gem_mean,
           percentile_cont(ARRAY[0.1, 0.25, 0.5, 0.75, 0.9]) WITHIN GROUP (ORDER BY p.combat_power) AS cp
         FROM pop p LEFT JOIN LATERAL (SELECT e.ark_passive_title FROM character_equipment_summary e
-          WHERE e.character_id = p.character_id ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE
+          WHERE e.character_id = p.character_id AND e.game_era = :era ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE
         GROUP BY p.class_name, 2 ORDER BY n DESC, p.class_name, 2
         """,
             jdbc)
@@ -414,6 +417,7 @@ class PostgresStatsRepository implements StatsPort {
         WHERE c.roster_key IS NOT NULL
           AND GREATEST(c.last_synced_at, c.profile_refreshed_at, c.roster_scanned_at) >= :since
           AND (CAST(:server AS VARCHAR) IS NULL OR c.server_name = CAST(:server AS VARCHAR))
+          AND c.last_observed_era = :era
           AND NOT EXISTS (
             SELECT 1 FROM public_exclusion e
             WHERE e.character_name = c.character_name AND (e.server_name IS NULL OR e.server_name = c.server_name))
@@ -511,6 +515,7 @@ class PostgresStatsRepository implements StatsPort {
             .param("since", since.atOffset(ZoneOffset.UTC))
             .param("server", server)
             .param("cpBasis", cpBasis)
+            .param("era", era.current())
             .param("limit", limit)
             .param("offset", offset)
             .query(
@@ -538,6 +543,7 @@ class PostgresStatsRepository implements StatsPort {
           .param("since", since.atOffset(ZoneOffset.UTC))
           .param("server", server)
           .param("cpBasis", cpBasis)
+          .param("era", era.current())
           .query(
               (ResultSet row) -> {
                 counts[0] = row.getLong(1);
@@ -563,6 +569,7 @@ class PostgresStatsRepository implements StatsPort {
         .param("since", since.atOffset(ZoneOffset.UTC))
         .param("server", server)
         .param("keys", rosterKeys)
+        .param("era", era.current())
         .query(
             (ResultSet row) -> {
               result
@@ -644,6 +651,7 @@ class PostgresStatsRepository implements StatsPort {
         FROM characters c
         WHERE c.guild_name IS NOT NULL AND c.item_level IS NOT NULL
           AND c.profile_refreshed_at >= :since
+          AND c.last_observed_era = :era
           AND (CAST(:server AS VARCHAR) IS NULL OR c.server_name = CAST(:server AS VARCHAR))
           AND NOT EXISTS (
             SELECT 1 FROM public_exclusion e
@@ -696,6 +704,7 @@ class PostgresStatsRepository implements StatsPort {
             .param("server", server)
             .param("minMembers", minMembers)
             .param("topItemLevel", com.loakraken.stats.domain.GuildDetail.TOP_ITEM_LEVEL)
+            .param("era", era.current())
             .param("guild", guild)
             .param("limit", limit)
             .param("offset", offset)
@@ -732,6 +741,7 @@ class PostgresStatsRepository implements StatsPort {
           .param("server", server)
           .param("minMembers", minMembers)
           .param("topItemLevel", com.loakraken.stats.domain.GuildDetail.TOP_ITEM_LEVEL)
+          .param("era", era.current())
           .param("guild", guild)
           .query(
               (ResultSet row) -> {
@@ -954,42 +964,36 @@ class PostgresStatsRepository implements StatsPort {
   }
 
   @Override
-  public EmblemEquip emblemEquip(String server, Instant since) {
-    // 휘장 정보를 관측한(emblems_observed_at) 공개 캐릭터 중 since 뒤에 프로필을 받은 캐릭터가 모집단이다.
-    String base =
-        """
-        WITH members AS (
-          SELECT c.character_id FROM characters c
-          WHERE c.emblems_observed_at IS NOT NULL AND c.profile_refreshed_at >= :since
-            AND (CAST(:server AS VARCHAR) IS NULL OR c.server_name = CAST(:server AS VARCHAR))
-            AND NOT EXISTS (
-              SELECT 1 FROM public_exclusion e
-              WHERE e.character_name = c.character_name AND (e.server_name IS NULL OR e.server_name = c.server_name)))
-        """;
+  public EmblemEquip emblemEquip(StatsConditions conditions, Instant since) {
+    // 모집단 = 다른 통계·헤더와 같은 공통 모집단(조건 전부, 지금 시기) 가운데 휘장 정보를 관측한(emblems_observed_at) 캐릭터(QA P2-1).
+    // 그래서 휘장 표본은 같은 조건의 헤더 표본을 넘지 않고, 역할·직업·레벨·대표만 같은 필터가 모두 적용된다.
+    String members =
+        ", members AS (SELECT p.character_id FROM pop p JOIN characters c ON c.character_id = p.character_id"
+            + " WHERE c.emblems_observed_at IS NOT NULL) ";
     long[] counts = {0, 0};
-    jdbc.sql(
-            base
+    population(conditions, since)
+        .statement(
+            members
                 + """
             SELECT COUNT(*),
               COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM character_emblem x WHERE x.character_id = m.character_id))
             FROM members m
-            """)
-        .param("since", since.atOffset(ZoneOffset.UTC))
-        .param("server", server)
+            """,
+            jdbc)
         .query(
             (ResultSet row) -> {
               counts[0] = row.getLong(1);
               counts[1] = row.getLong(2);
             });
     var emblems =
-        jdbc.sql(
-                base
+        population(conditions, since)
+            .statement(
+                members
                     + """
                 SELECT x.icon_url, COUNT(*) AS n FROM character_emblem x JOIN members m ON m.character_id = x.character_id
                 GROUP BY x.icon_url ORDER BY n DESC, x.icon_url COLLATE "C"
-                """)
-            .param("since", since.atOffset(ZoneOffset.UTC))
-            .param("server", server)
+                """,
+                jdbc)
             .query((row, index) -> new EmblemRow(row.getString(1), row.getLong(2)))
             .list();
     return new EmblemEquip(counts[0], counts[1], emblems);
@@ -1026,7 +1030,7 @@ class PostgresStatsRepository implements StatsPort {
     long[] total = {0};
     String order = column + " DESC, " + tie + " DESC, character_name, server_name";
     // 순위를 먼저 매겨 한 페이지만 자른 뒤, 그 행에만 마지막 장비 요약(아크 패시브 K32)을 붙인다.
-    population(conditions, since, classEngraving)
+    population(conditions, since, classEngraving, era.current())
         .statement(
             ", ranked AS (SELECT character_id, character_name, server_name, class_name, position,"
                 + " item_level, combat_power, best_combat_power, image_url, guild_name, "
@@ -1042,7 +1046,7 @@ class PostgresStatsRepository implements StatsPort {
                 + " CAST(s.features -> 'weapon' -> 'esther' ->> 'refineLevel' AS INTEGER) AS esther_refine,"
                 + " CAST(s.features -> 'weapon' -> 'esther' ->> 'ellaStage' AS INTEGER) AS esther_ella"
                 + " FROM ranked r LEFT JOIN LATERAL (SELECT e.ark_passive_title, e.features"
-                + " FROM character_equipment_summary e WHERE e.character_id = r.character_id"
+                + " FROM character_equipment_summary e WHERE e.character_id = r.character_id AND e.game_era = :era"
                 + " ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE ORDER BY "
                 + order,
             jdbc)
@@ -1064,12 +1068,13 @@ class PostgresStatsRepository implements StatsPort {
                       arkPassive(row),
                       estherWeapon(row),
                       row.getString("image_url"),
-                      row.getString("guild_name")));
+                      row.getString("guild_name"),
+                      row.getObject("character_id", java.util.UUID.class)));
             });
     // 요청 페이지가 범위를 넘으면 행이 없어 total을 따로 센다.
     if (rows.isEmpty())
       total[0] =
-          population(conditions, since, classEngraving)
+          population(conditions, since, classEngraving, era.current())
               .statement("SELECT COUNT(*) FROM pop", jdbc)
               .query(Long.class)
               .single();
@@ -1083,7 +1088,7 @@ class PostgresStatsRepository implements StatsPort {
         .statement(
             "SELECT NULLIF(BTRIM(s.ark_passive_title), '') AS title, COUNT(*) AS n FROM pop p"
                 + " LEFT JOIN LATERAL (SELECT e.ark_passive_title FROM character_equipment_summary e"
-                + " WHERE e.character_id = p.character_id ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE"
+                + " WHERE e.character_id = p.character_id AND e.game_era = :era ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE"
                 + " GROUP BY 1",
             jdbc)
         .query(
@@ -1208,7 +1213,8 @@ class PostgresStatsRepository implements StatsPort {
             FROM pop p JOIN LATERAL (
               SELECT e.ark_passive_title, e.features, e.schema_version
               FROM character_equipment_summary e
-              WHERE e.character_id = p.character_id ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE
+              WHERE e.character_id = p.character_id AND e.game_era = :era
+              ORDER BY e.observed_at DESC LIMIT 1) s ON TRUE
             """,
             jdbc)
         .query(
@@ -1234,11 +1240,12 @@ class PostgresStatsRepository implements StatsPort {
   public Coverage coverage() {
     return jdbc.sql(
             """
-        SELECT COUNT(*) FILTER (WHERE combat_power IS NOT NULL) AS observed, COUNT(*) AS known,
-          COUNT(DISTINCT roster_key) AS accounts
+        SELECT COUNT(*) FILTER (WHERE combat_power IS NOT NULL AND last_observed_era = :era) AS observed,
+          COUNT(*) AS known, COUNT(DISTINCT roster_key) AS accounts
         FROM characters c WHERE %s
         """
                 .formatted(NOT_EXCLUDED))
+        .param("era", era.current())
         .query(
             (row, index) ->
                 new Coverage(
@@ -1253,9 +1260,11 @@ class PostgresStatsRepository implements StatsPort {
         SELECT character_name, server_name, class_name, position, item_level, combat_power,
           profile_refreshed_at
         FROM characters WHERE character_name = :name AND combat_power IS NOT NULL
+          AND last_observed_era = :era
         ORDER BY profile_refreshed_at DESC NULLS LAST LIMIT 1
         """)
         .param("name", characterName)
+        .param("era", era.current())
         .query(
             (row, index) ->
                 new Target(
@@ -1330,8 +1339,9 @@ class PostgresStatsRepository implements StatsPort {
    * 모집단 CTE와 그 바인딩 값. 처리정지 목록(public_exclusion)의 캐릭터는 모든 통계·랭킹에서 뺀다(B5). 집계마다 모집단이 같아야 응답 사이의 차이로
    * 처리정지 수를 거꾸로 셀 수 없다(M12 판정, 2026-10-09 '집계는 포함' 결정을 바꿈).
    */
-  private static Population population(StatsConditions c, Instant since) {
-    return population(c, since, null);
+  /** 지금 데이터 시기의 모집단. */
+  private Population population(StatsConditions c, Instant since) {
+    return population(c, since, null, era.current());
   }
 
   /**
@@ -1350,11 +1360,18 @@ class PostgresStatsRepository implements StatsPort {
         + " DESC)";
   }
 
-  static Population population(StatsConditions c, Instant since, String classEngraving) {
+  /**
+   * 모집단: gameEra 시기에 관측한 캐릭터만(last_observed_era, 2부 대비 12-04). 아직 다시 관측하지 않은 개편 전 캐릭터는 개편 뒤 순위·통계에
+   * 들어가지 않는다. 처리정지 목록 조건(NOT_EXCLUDED)은 그대로 함께 건다(대신하지 않음). 장비 요약도 같은 시기의 요약만 읽는다(:era).
+   */
+  static Population population(
+      StatsConditions c, Instant since, String classEngraving, int gameEra) {
     var where =
         new StringBuilder(
-            "c.combat_power IS NOT NULL AND c.profile_refreshed_at >= :since AND c.item_level >= :ilMin");
+            "c.combat_power IS NOT NULL AND c.profile_refreshed_at >= :since AND c.item_level >= :ilMin"
+                + " AND c.last_observed_era = :era");
     var params = new HashMap<String, Object>();
+    params.put("era", gameEra);
     params.put("since", since.atOffset(ZoneOffset.UTC));
     params.put("ilMin", c.itemLevelMin());
     if (c.itemLevelMax() != null) {
@@ -1409,7 +1426,7 @@ class PostgresStatsRepository implements StatsPort {
     if (classEngraving != null) {
       where.append(
           " AND REGEXP_REPLACE((SELECT e.ark_passive_title FROM character_equipment_summary e"
-              + " WHERE e.character_id = c.character_id ORDER BY e.observed_at DESC LIMIT 1),"
+              + " WHERE e.character_id = c.character_id AND e.game_era = :era ORDER BY e.observed_at DESC LIMIT 1),"
               + " '\\s', '', 'g') = :classEngraving");
       params.put("classEngraving", ClassEngravingCatalog.compact(classEngraving));
     }

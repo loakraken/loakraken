@@ -35,10 +35,12 @@ public class GemSkillFilterService {
   private final LostArkRequestGate gate;
   private final Clock clock;
   private final MarketMetrics metrics;
+  private final AuctionSwitch auctionSwitch;
   private final ConcurrentHashMap<String, CompletableFuture<AuctionPage>> inFlight =
       new ConcurrentHashMap<>();
 
-  public GemSkillFilterService(
+  /** 테스트: 경매장 스위치 켜짐. */
+  GemSkillFilterService(
       GemSkillCatalog catalog,
       GemFilterPolicy policy,
       MarketAuctionService auctionService,
@@ -47,6 +49,21 @@ public class GemSkillFilterService {
       LostArkRequestGate gate,
       Clock clock,
       MarketMetrics metrics) {
+    this(catalog, policy, auctionService, auctions, search, gate, clock, metrics, AuctionSwitch.ON);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public GemSkillFilterService(
+      GemSkillCatalog catalog,
+      GemFilterPolicy policy,
+      MarketAuctionService auctionService,
+      AuctionPort auctions,
+      AuctionSearchPort search,
+      LostArkRequestGate gate,
+      Clock clock,
+      MarketMetrics metrics,
+      AuctionSwitch auctionSwitch) {
+    this.auctionSwitch = auctionSwitch;
     this.catalog = catalog;
     this.policy = policy;
     this.auctionService = auctionService;
@@ -179,7 +196,9 @@ public class GemSkillFilterService {
   }
 
   private void requireEnabled() {
-    if (!policy.enabled()) throw new BusinessException(MarketErrorCode.GEM_FILTER_DISABLED);
+    // 경매장 스위치가 꺼지면(2부 대비) 필터도 꺼진 것과 같다(화면은 필터를 숨김, 공식 호출 0).
+    if (!policy.enabled() || !auctionSwitch.on())
+      throw new BusinessException(MarketErrorCode.GEM_FILTER_DISABLED);
   }
 
   private BusinessException busy() {

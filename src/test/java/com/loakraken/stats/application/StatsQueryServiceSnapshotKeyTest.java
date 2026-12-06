@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.loakraken.common.gamedata.GameEra;
 import com.loakraken.stats.domain.StatsConditions;
 import com.loakraken.stats.domain.StatsRules;
 import java.time.Clock;
@@ -72,5 +73,40 @@ class StatsQueryServiceSnapshotKeyTest {
     assertThat(rankingKeys).isNotEmpty().allMatch(key -> key.endsWith(":xb"));
     // 저장 열쇠의 목록 값은 스냅숏 안에서 읽었다.
     assertThat(revisionInside).contains(true);
+  }
+
+  /** 휘장 분포를 공통 모집단으로 바꿨다(QA P2-1): 배포 전 캐시(옛 모집단)를 다시 쓰지 않게 열쇠 이름이 emblems2:다. */
+  @Test
+  void 휘장_분포_열쇠는_모집단을_바꾼_뒤의_새_이름이다() {
+    when(port.coverage()).thenReturn(new StatsPort.Coverage(10, 10, 1));
+    when(port.exclusionRevision()).thenReturn("r");
+    when(port.emblemEquip(any(), any())).thenReturn(new StatsPort.EmblemEquip(0, 0, List.of()));
+    var service = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    service.emblemEquip(conditions);
+
+    var emblemKeys = savedKeys.stream().filter(key -> key.startsWith("emblems")).toList();
+    assertThat(emblemKeys).isNotEmpty().allMatch(key -> key.startsWith("emblems2:"));
+  }
+
+  @Test
+  void 열쇠에_데이터_시기가_들어가_시기가_바뀌면_전에_센_값을_쓰지_않는다() {
+    when(port.coverage()).thenReturn(new StatsPort.Coverage(10, 10, 1));
+    when(port.exclusionRevision()).thenReturn("r");
+    when(port.efficiencyRanking(any(), any(), any(), anyInt(), anyInt()))
+        .thenReturn(new StatsPort.EfficiencyPage(0, "combat-power-sim-v8", List.of()));
+    var before = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    before.efficiencyRanking(conditions, StatsPort.EfficiencyKind.BRACELET, 1, 50);
+    var after = new StatsQueryService(port, cache, Clock.systemUTC(), StatsRules.MIN_SAMPLE);
+    after.gameEra(GameEra.of(2));
+    after.efficiencyRanking(conditions, StatsPort.EfficiencyKind.BRACELET, 1, 50);
+
+    assertThat(savedKeys).isNotEmpty().allMatch(key -> key.endsWith(":xr"));
+    var first = savedKeys.stream().filter(key -> key.contains(":e1:")).toList();
+    var second = savedKeys.stream().filter(key -> key.contains(":e2:")).toList();
+    assertThat(first).isNotEmpty();
+    assertThat(second).hasSameSizeAs(first);
+    // 시기만 다르고 나머지는 같은 열쇠다(coverage 포함).
+    assertThat(second)
+        .containsExactlyElementsOf(first.stream().map(k -> k.replace(":e1:", ":e2:")).toList());
   }
 }

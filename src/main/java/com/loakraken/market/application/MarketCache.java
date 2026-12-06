@@ -60,6 +60,14 @@ public interface MarketCache {
     return Long.MAX_VALUE;
   }
 
+  /**
+   * day 시세 표 칸 예열 첫 판의 공식 호출 수에 calls를 더하고 더한 뒤 값을 준다(첫 판 하루 상한, 인스턴스가 바뀌어도 이어 센다). 읽지 못하면
+   * Long.MAX_VALUE(첫 판을 멈춤).
+   */
+  default long addBootPassCalls(java.time.LocalDate day, int calls) {
+    return Long.MAX_VALUE;
+  }
+
   /** 거래량 채우기 돌림 탭의 위치. 없거나 읽지 못하면 빈 값(1페이지부터). */
   default Optional<MarketVolumeCursor> findVolumeCursor(MarketTab tab) {
     return Optional.empty();

@@ -7,7 +7,9 @@ import java.util.List;
 public interface CharacterHistoryPort {
   void record(CharacterProfile profile, Instant fetchedAt);
 
-  List<CharacterObservationPoint> latest(String characterName, String serverName, int limit);
+  /** 요청한 시기(era)의 관측만. */
+  List<CharacterObservationPoint> latest(
+      String characterName, String serverName, int era, int limit);
 
   List<CharacterTitleObservation> titles(String characterName, String serverName);
 

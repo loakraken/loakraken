@@ -151,6 +151,36 @@ class SpecUpPathSharedModelsIntegrationTest {
       assertThat(simulator.simulate(call.snapshot(), call.changes()))
           .as("%s", call.changes())
           .isEqualTo(call.result());
+
+    // 보석 비 기억(PM 총괄 12-06 (b)): 기록한 호출을 모두 계산 모델 하나로 다시 재도 결과가 같고, 보석 모델의 비는 (칸, 레벨) 조합(도는
+    // 순서까지)마다 한 번만 계산한다.
+    var first = recorded.getFirst().snapshot();
+    var fresh = simulator.models(first);
+    var gem = Mockito.spy(fresh.gem());
+    var shared = new CombatPowerSimulationService.Models(gem, fresh.refine(), fresh.bracelet());
+    int replayed = 0;
+    for (var call : recorded) {
+      if (!call.snapshot().equals(first)) continue;
+      assertThat(simulator.simulate(call.snapshot(), shared, call.changes()))
+          .as("%s", call.changes())
+          .isEqualTo(call.result());
+      replayed++;
+    }
+    assertThat(replayed).isGreaterThan(100);
+    var ratioKeys =
+        Mockito.mockingDetails(gem).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("ratio"))
+            .map(
+                invocation -> {
+                  java.util.Map<Integer, Integer> levels = invocation.getArgument(0);
+                  return List.copyOf(
+                      levels.entrySet().stream()
+                          .map(e -> java.util.Map.entry(e.getKey(), e.getValue()))
+                          .toList());
+                })
+            .toList();
+    assertThat(ratioKeys).isNotEmpty();
+    assertThat(ratioKeys).doesNotHaveDuplicates();
   }
 
   private static List<GemCell> gemCells() {

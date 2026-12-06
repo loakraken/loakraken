@@ -512,6 +512,8 @@ public class SpecUpGoalService {
             : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
     var gems = gemPrices();
     var refinePrices = SpecUpService.withFree(materials.cached(), free);
+    // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
+    var bookPrices = books.snapshot();
     var polish = specUp.polishSteps(snapshot);
     var key =
         String.join(
@@ -525,7 +527,7 @@ public class SpecUpGoalService {
                 String.valueOf(latest(gems)),
                 staleSignature(gems),
                 String.valueOf(refinePrices.map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
-                String.valueOf(books.observedAt().map(Instant::toEpochMilli).orElse(0L)),
+                String.valueOf(bookPrices.observedAt().map(Instant::toEpochMilli).orElse(0L)),
                 PATH_RULE_VERSION,
                 simulator.ruleVersion(),
                 String.valueOf(specUp.costRuleVersions()),
@@ -574,6 +576,7 @@ public class SpecUpGoalService {
                             limit,
                             gems,
                             refinePrices,
+                            bookPrices,
                             polish,
                             krakenContext,
                             krakenUnavailable);
@@ -686,6 +689,7 @@ public class SpecUpGoalService {
     // 시세는 한 번 읽어 세 순서가 같은 값을 쓴다(캐시에 있는 칸만, 공식 호출 없음).
     var gems = gemPrices();
     var materialPrices = materials.cached();
+    var bookPrices = books.snapshot();
     int gemCells = 0;
     for (var cell : gems.values()) if (cell.cell() != null) gemCells++;
     boolean refinePriced = materialPrices.isPresent();
@@ -707,6 +711,7 @@ public class SpecUpGoalService {
               30,
               gems,
               SpecUpService.withFree(materialPrices, java.util.Set.of()),
+              bookPrices,
               specUp.polishSteps(snapshot),
               resolved.context(),
               resolved.unavailable());
@@ -730,6 +735,7 @@ public class SpecUpGoalService {
         limit,
         gemPrices(),
         SpecUpService.withFree(materials.cached(), java.util.Set.of()),
+        books.snapshot(),
         specUp.polishSteps(snapshot),
         resolved.context(),
         resolved.unavailable());
@@ -761,6 +767,7 @@ public class SpecUpGoalService {
       int limit,
       Map<String, MarketAuctionService.GemCell> gems,
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
+      RelicBookPriceService.Snapshot bookPrices,
       List<SpecUpService.PolishStep> polish,
       SpecUpKrakenScore.Context krakenContext,
       String krakenUnavailable) {
@@ -812,6 +819,7 @@ public class SpecUpGoalService {
             armGuard,
             gems,
             refinePrices,
+            bookPrices,
             polish,
             krakenContext,
             scoreOnly);
@@ -820,7 +828,7 @@ public class SpecUpGoalService {
     var unpriced =
         scoreOnly || pick != Pick.DELTA
             ? List.<Excluded>of()
-            : unpricedAtStart(snapshot, before, armGuard, gems, refinePrices, polish);
+            : unpricedAtStart(snapshot, before, armGuard, gems, refinePrices, bookPrices, polish);
     return new Path(
             profile.characterName(),
             profile.serverName(),
@@ -856,6 +864,7 @@ public class SpecUpGoalService {
       boolean armGuard,
       Map<String, MarketAuctionService.GemCell> gems,
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
+      RelicBookPriceService.Snapshot bookPrices,
       List<SpecUpService.PolishStep> polish) {
     var pricesAt = new Instant[1];
     // 후보마다 같은 처음 캐릭터로 재므로 계산 모델은 처음 쓸 때 한 번만 만든다(같은 입력이면 결과도 같음, 계산 시간).
@@ -868,6 +877,7 @@ public class SpecUpGoalService {
                 .withKarma(specUp.karmaPathLevel(snapshot)),
             gems,
             refinePrices,
+            bookPrices,
             pricesAt,
             polish,
             false)) {
@@ -1082,6 +1092,8 @@ public class SpecUpGoalService {
       throw new BusinessException(SpecUpErrorCode.SPEC_UP_GOAL_OUT_OF_RANGE);
     var gems = gemPrices();
     var refinePrices = SpecUpService.withFree(materials.cached(), free);
+    // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
+    var bookPrices = books.snapshot();
     var polish = specUp.polishSteps(snapshot);
     var key =
         String.join(
@@ -1098,7 +1110,7 @@ public class SpecUpGoalService {
                 staleSignature(gems),
                 String.valueOf(refinePrices.map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
                 // 각인서 시세가 바뀌면 각인 비용이 달라지므로 다시 계산한다(시세가 그대로면 캐시 그대로).
-                String.valueOf(books.observedAt().map(Instant::toEpochMilli).orElse(0L)),
+                String.valueOf(bookPrices.observedAt().map(Instant::toEpochMilli).orElse(0L)),
                 RULE_VERSION,
                 simulator.ruleVersion(),
                 String.valueOf(specUp.costRuleVersions()),
@@ -1133,7 +1145,8 @@ public class SpecUpGoalService {
               try {
                 // 계산 시간 측정은 시간 상한 판정에 쓰는 시계(nanoTime)와 따로 잰다(상한 판정을 건드리지 않게).
                 long started = System.nanoTime();
-                var result = compute(snapshot, before, goal, gems, refinePrices, polish);
+                var result =
+                    compute(snapshot, before, goal, gems, refinePrices, bookPrices, polish);
                 goalOutcome("computed");
                 // 추천 순서처럼 계산 시간을 히스토그램 버킷으로 남긴다(서버에서 기간 p95·p99). stop은 멈춘 이유 코드(작은 고정 집합).
                 Timer.builder("loakraken.spec_up.goal_compute")
@@ -1158,6 +1171,7 @@ public class SpecUpGoalService {
       BigDecimal target,
       Map<String, MarketAuctionService.GemCell> gems,
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
+      RelicBookPriceService.Snapshot bookPrices,
       List<SpecUpService.PolishStep> polish) {
     var roleReason = CombatPowerSimulationService.roleReason(snapshot);
     if (roleReason != null || before == null) {
@@ -1182,6 +1196,7 @@ public class SpecUpGoalService {
             specUp.armGuardEnabled(),
             gems,
             refinePrices,
+            bookPrices,
             polish,
             null,
             false);
@@ -1255,6 +1270,7 @@ public class SpecUpGoalService {
       boolean armGuard,
       Map<String, MarketAuctionService.GemCell> gems,
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
+      RelicBookPriceService.Snapshot bookPrices,
       List<SpecUpService.PolishStep> polish,
       SpecUpKrakenScore.Context kraken,
       boolean scoreOnly) {
@@ -1334,7 +1350,7 @@ public class SpecUpGoalService {
       List<SpecUpKrakenScore.Fill> bestFills = List.of();
       boolean bestCpNull = false;
       // 레벨 점프는 추천 순서 KRAKEN·EFFICIENCY만(비교 기준 경로와 같음). DELTA·목표 경로는 다음 한 단계.
-      var round = options(state, gems, refinePrices, pricesAt, polish, baseline);
+      var round = options(state, gems, refinePrices, bookPrices, pricesAt, polish, baseline);
       // 비용 모름 점프 줄이기(계산 검증 11-21, 계산 시간): 비용 모름 줄은 비율이 없어 오름폭 순이고 오름폭은 목표가 높을수록 크므로,
       // 한 칸에서 비용을 모르는 목표는 가장 높은 것만 잰다. 비용을 아는 목표는 모두 잰다.
       var topUnknown =
@@ -2017,6 +2033,7 @@ public class SpecUpGoalService {
       State state,
       Map<String, MarketAuctionService.GemCell> gems,
       Optional<RefiningMaterialPriceService.Prices> refinePrices,
+      RelicBookPriceService.Snapshot bookPrices,
       Instant[] pricesAt,
       List<SpecUpService.PolishStep> polish,
       boolean jumps) {
@@ -2236,7 +2253,7 @@ public class SpecUpGoalService {
     for (var engraving : state.engravings().values()) {
       // 한 레벨 비용(각인서 5권)을 올리는 레벨 수만큼 더한다(비교 기준: 각인서 × (목표 − 지금) × 5).
       var perLevel =
-          SpecUpService.bookCost(engraving.name(), engraving.grade(), books::price, pricesAt);
+          SpecUpService.bookCost(engraving.name(), engraving.grade(), bookPrices::price, pricesAt);
       var stages = new ArrayList<SpecUpCost>();
       for (int next :
           targets(engraving.level(), SpecUpService.engravingMaxLevel(engraving.grade()), jumps)) {
@@ -2249,7 +2266,7 @@ public class SpecUpGoalService {
                 engraving.level() + "레벨",
                 next + "레벨",
                 // 추천 순서 줄도 스펙업 후보와 같은 유물 각인서 공식 아이콘(시세 캐시, 공식 호출 없음).
-                books.icon(engraving.name()).orElse(null),
+                bookPrices.icon(engraving.name()).orElse(null),
                 engraving.grade(),
                 null,
                 new Change(

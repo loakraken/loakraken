@@ -696,7 +696,50 @@ public class CombatPowerSimulationService {
   public record Models(
       CombatPowerGemModel.Model gem,
       CombatPowerRefineModel.Model refine,
-      CombatPowerBraceletModel.Model bracelet) {}
+      CombatPowerBraceletModel.Model bracelet,
+      GemRatios gemRatios) {
+    /** 보석 비 기억은 언제나 이 보석 모델의 것이다(다른 모델의 기억이 오면 새로 만든다). */
+    public Models {
+      if (gemRatios == null || gemRatios.model() != gem) gemRatios = new GemRatios(gem);
+    }
+
+    public Models(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet) {
+      this(gem, refine, bracelet, null);
+    }
+  }
+
+  /**
+   * 보석 모델 하나의 전투력 비 기억(PM 총괄 12-06 (b), 계산 시간). 비는 보석 모델(바꾸지 않는 기록: 칸·티어 표·보석 밖 기본 공격력·이유)과 칸별 레벨만
+   * 읽는다. 레벨은 도는 순서대로 곱하며 반올림하므로, 키는 레벨 맵 내용이 아니라 도는 순서대로의 (칸, 레벨) 목록이다. 같은 모델·같은 키면 값이 같아, 후보 여럿을 잴
+   * 때 같은 보석 상태의 비를 다시 계산하지 않는다. 계산 모델(Models)마다 하나이고 여러 스레드에서 써도 된다.
+   */
+  public static final class GemRatios {
+    private final CombatPowerGemModel.Model model;
+    private final java.util.concurrent.ConcurrentHashMap<
+            List<Map.Entry<Integer, Integer>>, java.util.Optional<BigDecimal>>
+        memo = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public GemRatios(CombatPowerGemModel.Model model) {
+      this.model = model;
+    }
+
+    public CombatPowerGemModel.Model model() {
+      return model;
+    }
+
+    /** model().ratio(levels)와 같은 값(계산할 수 없으면 null). */
+    public BigDecimal ratio(Map<Integer, Integer> levels) {
+      var key = new ArrayList<Map.Entry<Integer, Integer>>(levels.size());
+      for (var entry : levels.entrySet())
+        key.add(new java.util.AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+      return memo.computeIfAbsent(
+              key, ignored -> java.util.Optional.ofNullable(model.ratio(levels)))
+          .orElse(null);
+    }
+  }
 
   public Models models(CharacterResult result) {
     var loadout = result.details().loadout();
@@ -732,7 +775,12 @@ public class CombatPowerSimulationService {
           key(change),
           describe(loadout, models.gem(), models.refine(), models.bracelet(), change, run));
     return compute(
-        result, models.gem(), models.refine(), models.bracelet(), merged.values(), forcedReason);
+        result,
+        models.gemRatios(),
+        models.refine(),
+        models.bracelet(),
+        merged.values(),
+        forcedReason);
   }
 
   /**
@@ -868,7 +916,7 @@ public class CombatPowerSimulationService {
 
   private Result compute(
       CharacterResult result,
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -884,7 +932,14 @@ public class CombatPowerSimulationService {
     while (true) {
       var pass =
           pass(
-              result, gemModel, refineModel, braceletModel, merged, before, roleReason, gemBlocked);
+              result,
+              gemRatios,
+              refineModel,
+              braceletModel,
+              merged,
+              before,
+              roleReason,
+              gemBlocked);
       if (pass.failedGemCores().isEmpty()) {
         var running = pass.running();
         var delta = before == null ? null : running.subtract(before);
@@ -922,7 +977,7 @@ public class CombatPowerSimulationService {
 
   private Pass pass(
       CharacterResult result,
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -963,7 +1018,7 @@ public class CombatPowerSimulationService {
           reason = stoneBonusReason(loadout, engravings, next);
           var ratio =
               reason == null
-                  ? ratio(gemModel, refineModel, braceletModel, engravings, weaponAddDamage, next)
+                  ? ratio(gemRatios, refineModel, braceletModel, engravings, weaponAddDamage, next)
                   : null;
           // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
           if (reason == null
@@ -1390,7 +1445,7 @@ public class CombatPowerSimulationService {
    * 현재 세팅 대비 전투력 비. 모든 항목이 독립 배수라 항목 배수를 곱한다. 계산할 수 없는 조합이면 null. 각인 상태는 처음 레벨을 currents에서 가져온다.
    */
   private BigDecimal ratio(
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       Map<String, CharacterLoadout.PassiveEngraving> currents,
@@ -1398,8 +1453,8 @@ public class CombatPowerSimulationService {
       State state) {
     var ratio = BigDecimal.ONE;
     if (!state.gems().isEmpty()) {
-      var base = gemModel.ratio(Map.of());
-      var next = gemModel.ratio(state.gems());
+      var base = gemRatios.ratio(Map.of());
+      var next = gemRatios.ratio(state.gems());
       if (base == null || next == null) return null;
       ratio = ratio.multiply(next.divide(base, MATH), MATH);
     }
@@ -1484,7 +1539,7 @@ public class CombatPowerSimulationService {
         state.armGuard() == null ? BigDecimal.ZERO : refineModel.armGuardPctDelta(state.armGuard());
     delta = delta.add(stoneBonusDelta(currents, state), MATH);
     if (delta.signum() != 0) {
-      var pct = gemModel.baseAttackPct(state.gems());
+      var pct = gemRatios.model().baseAttackPct(state.gems());
       if (pct == null) return null;
       var q = BigDecimal.ONE.add(pct.divide(BigDecimal.valueOf(100), MATH), MATH);
       ratio = ratio.multiply(q.add(delta, MATH).divide(q, MATH), MATH);

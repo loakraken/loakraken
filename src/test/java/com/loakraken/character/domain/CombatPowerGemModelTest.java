@@ -60,6 +60,38 @@ class CombatPowerGemModelTest {
     assertThat(count).isEqualTo(30);
   }
 
+  /**
+   * 보석 비 기억(PM 총괄 12-06 (b)): 레벨 조합마다 모델이 바로 낸 값과 자릿수까지 같고(계산할 수 없으면 null도 같음), 두 번째부터는 기억한 값을 준다.
+   * 같은 내용이어도 도는 순서가 다른 맵은 따로 기억한다(곱하며 반올림하는 순서가 다를 수 있음).
+   */
+  @Test
+  void 보석_비_기억은_레벨_조합마다_모델이_바로_낸_값과_같다() {
+    var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));
+    var memo =
+        new com.loakraken.character.application.CombatPowerSimulationService.GemRatios(model);
+    var states = new ArrayList<Map<Integer, Integer>>();
+    states.add(Map.of());
+    for (int slot = 0; slot < 11; slot++)
+      for (int level = 1; level <= 11; level++) states.add(Map.of(slot, level));
+    var sorted = new java.util.TreeMap<Integer, Integer>();
+    sorted.put(0, 9);
+    sorted.put(5, 10);
+    sorted.put(10, 8);
+    var reversed = new java.util.LinkedHashMap<Integer, Integer>();
+    reversed.put(10, 8);
+    reversed.put(5, 10);
+    reversed.put(0, 9);
+    states.add(sorted);
+    states.add(reversed);
+    var all = new java.util.TreeMap<Integer, Integer>();
+    for (int slot = 0; slot < 11; slot++) all.put(slot, 10);
+    states.add(all);
+    for (int round = 0; round < 2; round++)
+      for (var levels : states)
+        assertThat(memo.ratio(levels)).as("%s", levels).isEqualTo(model.ratio(levels));
+    assertThat(model.ratio(Map.of(0, 11))).isNull();
+  }
+
   @Test
   void 표본_A_보석_1칸_6에서_7은_4083_29다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));

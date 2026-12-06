@@ -67,6 +67,7 @@ class SpecUpPathSharedModelsIntegrationTest {
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
   @MockitoSpyBean CombatPowerSimulationService simulator;
+  @MockitoSpyBean com.loakraken.market.application.MarketCache marketCache;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -84,6 +85,23 @@ class SpecUpPathSharedModelsIntegrationTest {
       var keys = redis.keys(pattern);
       if (keys != null && !keys.isEmpty()) redis.delete(keys);
     }
+  }
+
+  /**
+   * 각인서 시세는 요청 하나에서 한 번 읽는다(PM 총괄 12-06 (a)): 결과 캐시 키와 후보 비용·아이콘이 같은 시세 스캔을 보고, 단계마다 캐시를 다시 읽지 않는다.
+   */
+  @Test
+  void 추천_순서_한_번은_각인서_시세와_아이콘을_한_번만_읽는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    Mockito.clearInvocations(marketCache);
+
+    var response = get("/api/v1/characters/spec-up/path?characterName=" + encode(NAME));
+
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(mapper.readTree(response.body()).at("/data/steps").size()).isGreaterThan(1);
+    Mockito.verify(marketCache, Mockito.times(1)).findRelicBooks();
+    Mockito.verify(marketCache, Mockito.atMost(1)).findRelicBookIcons();
   }
 
   @Test
@@ -133,6 +151,36 @@ class SpecUpPathSharedModelsIntegrationTest {
       assertThat(simulator.simulate(call.snapshot(), call.changes()))
           .as("%s", call.changes())
           .isEqualTo(call.result());
+
+    // 보석 비 기억(PM 총괄 12-06 (b)): 기록한 호출을 모두 계산 모델 하나로 다시 재도 결과가 같고, 보석 모델의 비는 (칸, 레벨) 조합(도는
+    // 순서까지)마다 한 번만 계산한다.
+    var first = recorded.getFirst().snapshot();
+    var fresh = simulator.models(first);
+    var gem = Mockito.spy(fresh.gem());
+    var shared = new CombatPowerSimulationService.Models(gem, fresh.refine(), fresh.bracelet());
+    int replayed = 0;
+    for (var call : recorded) {
+      if (!call.snapshot().equals(first)) continue;
+      assertThat(simulator.simulate(call.snapshot(), shared, call.changes()))
+          .as("%s", call.changes())
+          .isEqualTo(call.result());
+      replayed++;
+    }
+    assertThat(replayed).isGreaterThan(100);
+    var ratioKeys =
+        Mockito.mockingDetails(gem).getInvocations().stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("ratio"))
+            .map(
+                invocation -> {
+                  java.util.Map<Integer, Integer> levels = invocation.getArgument(0);
+                  return List.copyOf(
+                      levels.entrySet().stream()
+                          .map(e -> java.util.Map.entry(e.getKey(), e.getValue()))
+                          .toList());
+                })
+            .toList();
+    assertThat(ratioKeys).isNotEmpty();
+    assertThat(ratioKeys).doesNotHaveDuplicates();
   }
 
   private static List<GemCell> gemCells() {

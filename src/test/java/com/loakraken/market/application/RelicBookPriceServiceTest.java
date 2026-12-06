@@ -115,6 +115,50 @@ class RelicBookPriceServiceTest {
     assertThat(service.observedAt()).isEmpty();
   }
 
+  @Test
+  void 요청_스냅샷은_캐시를_한_번만_읽고_각각_부른_값과_같다() {
+    when(cache.findRelicBooks())
+        .thenReturn(
+            Optional.of(
+                new RelicBookScan(
+                    at,
+                    2,
+                    List.of(price(1, "유물 원한 각인서", 3, "100"), price(2, "유물 실드관통 각인서", 1, "2")))));
+    when(cache.findRelicBookIcons())
+        .thenReturn(java.util.Map.of("유물아드레날린각인서", "https://cdn.example/d.png"));
+    var names = java.util.Arrays.asList("원한", "실드 관통", "아드레날린", "없는 각인", "", null);
+    var expectedPrices = names.stream().map(service::price).toList();
+    var expectedIcons = names.stream().map(service::icon).toList();
+    var expectedAt = service.observedAt();
+    org.mockito.Mockito.clearInvocations(cache);
+
+    var snapshot = service.snapshot();
+    for (int round = 0; round < 3; round++) {
+      assertThat(names.stream().map(snapshot::price).toList()).isEqualTo(expectedPrices);
+      assertThat(names.stream().map(snapshot::icon).toList()).isEqualTo(expectedIcons);
+      assertThat(snapshot.observedAt()).isEqualTo(expectedAt);
+    }
+    org.mockito.Mockito.verify(cache, org.mockito.Mockito.times(1)).findRelicBooks();
+    org.mockito.Mockito.verify(cache, org.mockito.Mockito.times(1)).findRelicBookIcons();
+    assertThat(expectedPrices.getFirst()).contains(new RelicBookPriceService.Price(34, at));
+    assertThat(expectedIcons.get(2)).contains("https://cdn.example/d.png");
+  }
+
+  @Test
+  void 요청_스냅샷은_캐시_장애도_각각_부른_때와_같이_빈_값이다() {
+    when(cache.findRelicBooks()).thenThrow(new IllegalStateException("down"));
+    when(cache.findRelicBookIcons()).thenThrow(new IllegalStateException("down"));
+    var snapshot = service.snapshot();
+    assertThat(snapshot.price("원한")).isEmpty();
+    assertThat(snapshot.icon("원한")).isEmpty();
+    assertThat(snapshot.observedAt()).isEmpty();
+    // 스캔이 없을 때 아이콘 읽기만 실패하면 빈 값.
+    org.mockito.Mockito.doReturn(Optional.empty()).when(cache).findRelicBooks();
+    var empty = service.snapshot();
+    assertThat(empty.icon("원한")).isEqualTo(service.icon("원한")).isEmpty();
+    assertThat(empty.observedAt()).isEmpty();
+  }
+
   private static MarketPrice price(long id, String name, int bundle, String min) {
     return new MarketPrice(
         id, name, "유물", null, bundle, null, null, null, min == null ? null : new BigDecimal(min));

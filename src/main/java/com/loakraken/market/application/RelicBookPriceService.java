@@ -30,29 +30,7 @@ public class RelicBookPriceService {
 
   /** 캐시에 있으면 그 각인의 유물 각인서 1권 값. 없거나 캐시를 읽지 못하면 빈 값(공식 호출 없음). */
   public Optional<Price> price(String engravingName) {
-    if (engravingName == null || engravingName.isBlank()) return Optional.empty();
-    Optional<RelicBookScan> scan;
-    try {
-      scan = cache.findRelicBooks();
-    } catch (RuntimeException exception) {
-      return Optional.empty();
-    }
-    var target = compact(GRADE + " " + engravingName + " 각인서");
-    return scan.flatMap(
-        value ->
-            value.items().stream()
-                .filter(item -> target.equals(compact(item.name())))
-                .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
-                .filter(item -> item.currentMinPrice() != null)
-                .findFirst()
-                .map(
-                    item ->
-                        new Price(
-                            item.currentMinPrice()
-                                .divide(
-                                    BigDecimal.valueOf(item.bundleCount()), 0, RoundingMode.CEILING)
-                                .longValue(),
-                            value.observedAt())));
+    return snapshot().price(engravingName);
   }
 
   /**
@@ -60,38 +38,115 @@ public class RelicBookPriceService {
    * 빈 값(공식 호출 없음). 시세가 없는 매물이어도 아이콘은 쓴다.
    */
   public Optional<String> icon(String engravingName) {
-    if (engravingName == null || engravingName.isBlank()) return Optional.empty();
-    Optional<RelicBookScan> scan;
-    try {
-      scan = cache.findRelicBooks();
-    } catch (RuntimeException exception) {
-      return Optional.empty();
-    }
-    var target = compact(GRADE + " " + engravingName + " 각인서");
-    var fromScan =
-        scan.flatMap(
-            value ->
-                value.items().stream()
-                    .filter(item -> target.equals(compact(item.name())))
-                    .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
-                    .map(MarketPrice::icon)
-                    .filter(icon -> icon != null && !icon.isBlank())
-                    .findFirst());
-    if (fromScan.isPresent()) return fromScan;
-    // 시세 스캔이 없거나(예열 꺼짐·만료) 그 품목이 없으면 마지막으로 본 아이콘(만료 없음).
-    try {
-      return Optional.ofNullable(cache.findRelicBookIcons().get(target));
-    } catch (RuntimeException exception) {
-      return Optional.empty();
-    }
+    return snapshot().icon(engravingName);
   }
 
   /** 캐시된 유물 각인서 시세의 관측 시각. 캐시가 없거나 읽지 못하면 빈 값(공식 호출 없음). 결과 캐시 키에 넣어 시세가 바뀌면 다시 계산하게 한다. */
   public Optional<Instant> observedAt() {
-    try {
-      return cache.findRelicBooks().map(RelicBookScan::observedAt);
-    } catch (RuntimeException exception) {
-      return Optional.empty();
+    return snapshot().observedAt();
+  }
+
+  /**
+   * 요청 하나가 쓰는 각인서 시세. 캐시는 처음 쓸 때 한 번만 읽어, 그 요청 안에서는 모든 각인이 같은 시세 스캔을 본다(후보를 만들 때마다 다시 읽지 않음, 공식 호출
+   * 없음). price·icon·observedAt은 이 서비스의 같은 이름 메서드와 같은 값을 낸다.
+   */
+  public Snapshot snapshot() {
+    return new Snapshot(cache);
+  }
+
+  /** 요청 하나의 각인서 시세 스캔과 마지막으로 본 아이콘(처음 쓸 때 한 번 읽음). */
+  public static class Snapshot {
+    private final MarketCache cache;
+    private boolean scanRead;
+    private boolean scanFailed;
+    private Optional<RelicBookScan> scan;
+    private boolean iconsRead;
+    private boolean iconsFailed;
+    private java.util.Map<String, String> icons;
+
+    protected Snapshot(MarketCache cache) {
+      this.cache = cache;
+    }
+
+    /** 시세 스캔(처음 한 번 읽음). 읽지 못했으면 scanFailed. */
+    private synchronized Optional<RelicBookScan> scan() {
+      if (!scanRead) {
+        scanRead = true;
+        try {
+          scan = cache.findRelicBooks();
+        } catch (RuntimeException exception) {
+          scanFailed = true;
+        }
+      }
+      return scan;
+    }
+
+    /** 마지막으로 본 아이콘(처음 한 번 읽음). 읽지 못했으면 빈 값. */
+    private synchronized Optional<String> lastIcon(String target) {
+      if (!iconsRead) {
+        iconsRead = true;
+        try {
+          icons = cache.findRelicBookIcons();
+        } catch (RuntimeException exception) {
+          iconsFailed = true;
+        }
+      }
+      if (iconsFailed) return Optional.empty();
+      try {
+        return Optional.ofNullable(icons.get(target));
+      } catch (RuntimeException exception) {
+        return Optional.empty();
+      }
+    }
+
+    public Optional<Price> price(String engravingName) {
+      if (engravingName == null || engravingName.isBlank()) return Optional.empty();
+      var read = scan();
+      if (scanFailed) return Optional.empty();
+      var target = compact(GRADE + " " + engravingName + " 각인서");
+      return read.flatMap(
+          value ->
+              value.items().stream()
+                  .filter(item -> target.equals(compact(item.name())))
+                  .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
+                  .filter(item -> item.currentMinPrice() != null)
+                  .findFirst()
+                  .map(
+                      item ->
+                          new Price(
+                              item.currentMinPrice()
+                                  .divide(
+                                      BigDecimal.valueOf(item.bundleCount()),
+                                      0,
+                                      RoundingMode.CEILING)
+                                  .longValue(),
+                              value.observedAt())));
+    }
+
+    public Optional<String> icon(String engravingName) {
+      if (engravingName == null || engravingName.isBlank()) return Optional.empty();
+      var read = scan();
+      if (scanFailed) return Optional.empty();
+      var target = compact(GRADE + " " + engravingName + " 각인서");
+      var fromScan =
+          read.flatMap(
+              value ->
+                  value.items().stream()
+                      .filter(item -> target.equals(compact(item.name())))
+                      .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
+                      .map(MarketPrice::icon)
+                      .filter(icon -> icon != null && !icon.isBlank())
+                      .findFirst());
+      if (fromScan.isPresent()) return fromScan;
+      // 시세 스캔이 없거나(예열 꺼짐·만료) 그 품목이 없으면 마지막으로 본 아이콘(만료 없음).
+      return lastIcon(target);
+    }
+
+    public Optional<Instant> observedAt() {
+      var read = scan();
+      // 읽기가 실패했거나 빈 값(null)을 돌려주면 관측 시각 없음(예전에는 같은 try 안에서 null도 빈 값이 되었다).
+      if (scanFailed || read == null) return Optional.empty();
+      return read.map(RelicBookScan::observedAt);
     }
   }
 

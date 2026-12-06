@@ -274,8 +274,8 @@ class SpecUpGoalServiceTest {
     assertThat(rebuilt).isZero();
     assertThat(withModels).hasSizeGreaterThan(10);
     assertThat(withModels).allSatisfy(i -> assertThat((Object) i.getArgument(1)).isSameAs(shared));
-    // 경로 계산마다 한 번(추천 순서 하나 + 목표 경로 하나), 처음 시세 없는 후보 고르기도 한 번.
-    assertThat(built).isBetween(2L, 4L);
+    // 경로 계산마다 한 번: 추천 순서(효율은 처음 시세 없는 후보 고르기를 하지 않음) 하나 + 목표 경로 하나.
+    assertThat(built).isEqualTo(2L);
   }
 
   /** 시세가 없는 단계는 고르지 않고 unpriced에 따로(지금 상태 기준, 전투력이 오르는 것만). 비용을 추측하지 않는다. */
@@ -1178,6 +1178,13 @@ class SpecUpGoalServiceTest {
   }
 
   private final RelicBookPriceService books = mock(RelicBookPriceService.class);
+
+  {
+    // 경로는 요청마다 각인서 시세 스냅샷 하나를 쓴다. 시험은 목의 price·icon·observedAt을 그대로 쓰게 한다.
+    when(books.snapshot())
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.delegating(books));
+  }
 
   private SpecUpGoalService service(LongSupplier nanoTime) {
     return service(nanoTime, () -> null);

@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.loakraken.character.domain.CharacterLoadout.EffectGrade;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -152,6 +154,120 @@ class CombatPowerBraceletModelTest {
                     coefficients, "스킬의 재사용 대기 시간이 2% 증가하지만, 적에게 주는 피해가 4.5% 증가한다.")
                 .kind())
         .isEqualTo(CombatPowerBraceletModel.Kind.SPECIAL);
+  }
+
+  @Test
+  void 계열_식은_계열_문구마다_한_번만_만들어_같은_식을_쓴다() throws Exception {
+    // 전에는 모델을 만들 때마다 팔찌 줄 × 계열마다 식을 다시 컴파일했다(스펙업 목록·상세 시간의 약 16%).
+    for (var family : coefficients.families()) {
+      var first = regex(family);
+      assertThat(regex(family)).as(family.name()).isSameAs(first);
+      // 계수를 다시 읽어 만든 같은 문구의 계열도 같은 식을 쓴다.
+      var copy =
+          new CombatPowerBraceletModel.Family(family.name(), family.pattern(), family.grades());
+      assertThat(regex(copy)).as(family.name()).isSameAs(first);
+    }
+  }
+
+  @Test
+  void 기억한_계열_식은_전에_만들던_식과_같고_계열_등급_문구를_그대로_읽는다() throws Exception {
+    for (var family : coefficients.families()) {
+      assertThat(regex(family).pattern()).as(family.name()).isEqualTo(reference(family.pattern()));
+      for (var grade : family.grades().entrySet()) {
+        var line = CombatPowerBraceletModel.parse(coefficients, family.text(grade.getKey()));
+        assertThat(line.kind())
+            .as("%s %s", family.name(), grade.getKey())
+            .isEqualTo(CombatPowerBraceletModel.Kind.SPECIAL);
+        assertThat(line.pct())
+            .as("%s %s", family.name(), grade.getKey())
+            .isEqualByComparingTo(grade.getValue().pct());
+      }
+    }
+  }
+
+  @Test
+  void 계열_식_기억은_한도를_넘지_않고_넘친_문구도_맞춘다() throws Exception {
+    int limit = field("PATTERN_LIMIT").getInt(null);
+    @SuppressWarnings("unchecked")
+    var patterns = (Map<String, Pattern>) field("PATTERNS").get(null);
+    patterns.clear();
+    try {
+      for (int i = 0; i < limit + 20; i++) {
+        var family =
+            new CombatPowerBraceletModel.Family(
+                "시험 계열 " + i,
+                "시험 계열 " + i + "의 피해가 {x}% 증가한다.",
+                Map.of(
+                    "LOW",
+                    new CombatPowerBraceletModel.Grade(
+                        new BigDecimal("1.5"), null, new BigDecimal("0.5"))));
+        var regex = regex(family);
+        assertThat(regex.pattern()).isEqualTo(reference(family.pattern()));
+        assertThat(regex.matcher(CombatPowerBraceletModel.compact(family.text("LOW"))).matches())
+            .isTrue();
+      }
+      assertThat(patterns).hasSize(limit);
+    } finally {
+      // 다른 시험이 계수 파일 계열을 다시 기억하도록 비운다.
+      patterns.clear();
+    }
+  }
+
+  @Test
+  void 여러_스레드가_함께_불러도_계열마다_식_하나를_쓴다() throws Exception {
+    @SuppressWarnings("unchecked")
+    var patterns = (Map<String, Pattern>) field("PATTERNS").get(null);
+    patterns.clear();
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+      var start = new java.util.concurrent.CountDownLatch(1);
+      var futures = new ArrayList<java.util.concurrent.Future<List<Pattern>>>();
+      for (int t = 0; t < 8; t++)
+        futures.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  var out = new ArrayList<Pattern>();
+                  for (var family : coefficients.families()) out.add(regex(family));
+                  return out;
+                }));
+      start.countDown();
+      var first = futures.get(0).get();
+      for (var future : futures) {
+        var got = future.get();
+        for (int i = 0; i < got.size(); i++) assertThat(got.get(i)).isSameAs(first.get(i));
+      }
+      assertThat(patterns).hasSize(coefficients.families().size());
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private static Pattern regex(CombatPowerBraceletModel.Family family) throws Exception {
+    var method = CombatPowerBraceletModel.Family.class.getDeclaredMethod("regex");
+    method.setAccessible(true);
+    return (Pattern) method.invoke(family);
+  }
+
+  private static Field field(String name) throws Exception {
+    var field = CombatPowerBraceletModel.class.getDeclaredField(name);
+    field.setAccessible(true);
+    return field;
+  }
+
+  /** 고치기 전 Family.regex()가 부를 때마다 만들던 식. */
+  private static String reference(String pattern) {
+    var normalized = CombatPowerBraceletModel.compact(pattern);
+    var builder = new StringBuilder("^");
+    int at = 0;
+    var holes = Pattern.compile("\\{[xy]\\}").matcher(normalized);
+    while (holes.find()) {
+      builder
+          .append(Pattern.quote(normalized.substring(at, holes.start())))
+          .append("(\\d+(?:\\.\\d+)?)");
+      at = holes.end();
+    }
+    return builder.append(Pattern.quote(normalized.substring(at))).append('$').toString();
   }
 
   private static BigDecimal contribution(CombatPowerBraceletModel.Model model) {

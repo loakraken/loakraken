@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,7 +31,38 @@ public final class CombatPowerBraceletModel {
   /** 계열 문구별 맞춤 식(Family.regex). 계수 파일의 계열은 13개다. 한도를 넘으면 기억하지 않을 뿐 맞추는 결과는 같다. */
   static final int PATTERN_LIMIT = 64;
 
-  private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
+  private static final PatternMemo PATTERNS = new PatternMemo(PATTERN_LIMIT, Family::build);
+
+  /**
+   * 문구별 식 기억(한도 있음, 여러 스레드에서 써도 됨). 없는 문구는 잠금 안에서 한 번 더 보고 만들어, 한도 안에서는 문구마다 꼭 한 번만 만든다. 한도가 차면 더
+   * 기억하지 않고 그때마다 만든다. 시험이 전역 기억을 건드리지 않도록 따로 만들어 쓸 수 있다(코드 리뷰 #1373 P3).
+   */
+  static final class PatternMemo {
+    private final int limit;
+    private final Function<String, Pattern> build;
+    private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
+
+    PatternMemo(int limit, Function<String, Pattern> build) {
+      this.limit = limit;
+      this.build = build;
+    }
+
+    Pattern get(String text) {
+      var cached = patterns.get(text);
+      if (cached != null) return cached;
+      synchronized (patterns) {
+        cached = patterns.get(text);
+        if (cached != null) return cached;
+        var built = build.apply(text);
+        if (patterns.size() < limit) patterns.put(text, built);
+        return built;
+      }
+    }
+
+    int size() {
+      return patterns.size();
+    }
+  }
 
   private CombatPowerBraceletModel() {}
 
@@ -73,17 +105,10 @@ public final class CombatPowerBraceletModel {
      * 파일의 계열 문구(팔찌 줄 입력이 아님)이고, PATTERN_LIMIT개가 차면 더 기억하지 않고 그때마다 만든다.
      */
     private Pattern regex() {
-      var cached = PATTERNS.get(pattern);
-      if (cached != null) return cached;
-      var built = build(pattern);
-      synchronized (PATTERNS) {
-        if (PATTERNS.size() >= PATTERN_LIMIT) return built;
-        var prior = PATTERNS.putIfAbsent(pattern, built);
-        return prior == null ? built : prior;
-      }
+      return PATTERNS.get(pattern);
     }
 
-    private static Pattern build(String pattern) {
+    static Pattern build(String pattern) {
       var normalized = compact(pattern);
       var builder = new StringBuilder("^");
       int at = 0;

@@ -437,7 +437,7 @@ class SpecUpIntegrationTest {
     org.mockito.Mockito.doAnswer(
             invocation -> {
               List<com.loakraken.character.application.CombatPowerSimulationService.Change>
-                  changes = invocation.getArgument(1);
+                  changes = invocation.getArgument(2);
               var change = changes.getFirst();
               if (change.kind()
                   != com.loakraken.character.application.CombatPowerSimulationService.Kind
@@ -470,9 +470,12 @@ class SpecUpIntegrationTest {
                   List.of());
             })
         .when(simulator)
+        // 목록은 요청 하나의 계산 모델을 넘겨 잰다(컷 2): 모델을 받는 simulate를 바꾼다.
         .simulate(
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
             org.mockito.ArgumentMatchers.anyList());
   }
 
@@ -915,6 +918,13 @@ class SpecUpIntegrationTest {
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
             org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
+            org.mockito.ArgumentMatchers.anyList());
   }
 
   @Test
@@ -1128,6 +1138,13 @@ class SpecUpIntegrationTest {
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
             org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
+            org.mockito.ArgumentMatchers.anyList());
 
     // 효율(기본): 1단계는 빈 칸 채우기(지금 전투력에서 시작, BUY 6레벨 하나, 기본 공격력 0 → 0.45).
     var efficiency =
@@ -1289,6 +1306,13 @@ class SpecUpIntegrationTest {
         .simulate(
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
             org.mockito.ArgumentMatchers.anyList());
 
     // 1단계: 빈 칸 채우기, 지금 전투력에서 시작, BUY 6 하나.

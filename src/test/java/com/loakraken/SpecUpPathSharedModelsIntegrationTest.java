@@ -183,8 +183,57 @@ class SpecUpPathSharedModelsIntegrationTest {
     assertThat(ratioKeys).doesNotHaveDuplicates();
   }
 
+  /**
+   * 스펙업 목록(PM 총괄 12-07 컷 2): 후보마다 계산 모델을 다시 만들지 않고 목록 하나에서 한 번 만들어 나눠 쓴다. 목록에서 잰 모든 호출은 모델을 새로 만들어
+   * 잰 결과와 같다.
+   */
+  @Test
+  void 스펙업_목록_한_번은_계산_모델을_한_번_만들고_후보마다_새로_만든_결과와_같다() throws Exception {
+    // 다른 시험이 남긴 목록 캐시와 겹치지 않게 시세 관측 시각을 바꾼다(목록 캐시 키에 든다).
+    when(auctions.cachedGems()).thenReturn(gemCells(Instant.parse("2026-10-11T08:00:00Z")));
+    search();
+
+    var calls = Collections.synchronizedList(new ArrayList<Call>());
+    var builds = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              var result = (CombatPowerSimulationService.Result) invocation.callRealMethod();
+              List<CombatPowerSimulationService.Change> changes = invocation.getArgument(2);
+              calls.add(new Call(invocation.getArgument(0), List.copyOf(changes), result));
+              return result;
+            })
+        .when(simulator)
+        .simulate(
+            any(CharacterResult.class), any(CombatPowerSimulationService.Models.class), anyList());
+    doAnswer(
+            invocation -> {
+              builds.incrementAndGet();
+              return invocation.callRealMethod();
+            })
+        .when(simulator)
+        .models(any(CharacterResult.class));
+
+    var response = get("/api/v1/characters/spec-up?characterName=" + encode(NAME));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    SiteNames.assertAbsent(response.body());
+    var recorded = List.copyOf(calls);
+    int built = builds.get();
+    Mockito.reset(simulator);
+
+    // 큰 장비라 전투력을 재는 후보가 많다: 후보마다 모델을 다시 만들던 때는 잰 횟수만큼 만들었다.
+    assertThat(recorded).hasSizeGreaterThan(20);
+    assertThat(built).isEqualTo(1);
+    for (var call : recorded)
+      assertThat(simulator.simulate(call.snapshot(), call.changes()))
+          .as("%s", call.changes())
+          .isEqualTo(call.result());
+  }
+
   private static List<GemCell> gemCells() {
-    var at = Instant.parse("2026-10-11T07:00:00Z");
+    return gemCells(Instant.parse("2026-10-11T07:00:00Z"));
+  }
+
+  private static List<GemCell> gemCells(Instant at) {
     var cells = new ArrayList<GemCell>();
     for (var kind : List.of("겁화", "작열"))
       for (int level = 10; level >= 1; level--) {

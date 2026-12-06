@@ -513,12 +513,17 @@ class SpecUpGuideCacheSeatIntegrationTest {
                     : invocation.callRealMethod())
         .when(marketCache)
         .findRelicBooks();
+    double computed = outcome("computed");
+    double hits = outcome("cache_hit");
     var built = guide("EFFICIENCY", 50);
-    var fromCache = guide("EFFICIENCY", 50);
+    var next = guide("EFFICIENCY", 50);
 
     assertThat(calls.get()).as("B를 준 읽기까지 감").isGreaterThanOrEqualTo(2);
+    // 첫 요청의 만든 뒤 지문이 B를 보아 캐시하지 않으므로, 둘째 요청도 키의 시세로 다시 만든다(꺼냄 0번).
+    assertThat(outcome("computed") - computed).isEqualTo(2);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(0);
     assertThat(engravingCosts(built)).isEqualTo(expected);
-    assertThat(engravingCosts(fromCache)).isEqualTo(expected);
+    assertThat(engravingCosts(next)).isEqualTo(expected);
   }
 
   /** 각인 레벨 줄의 id → 비용. */

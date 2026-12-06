@@ -1055,7 +1055,7 @@ public class SpecUpService {
                   CombatPowerReasons.classify(roleReason),
                   null)
               : swap != null
-                  ? coreSwapCandidate(snapshot, plan, swap)
+                  ? coreSwapCandidate(snapshot, models, plan, swap)
                   : evaluate(snapshot, models, plan);
       // 코어 젬 교체 줄의 Δ크라켄 점수는 교체 끝 분포의 기대값(같은 목록 만들기 안에서 같은 끝은 한 번만 잼, 계획 (a) 2단계).
       var raw =
@@ -1546,7 +1546,8 @@ public class SpecUpService {
               ? CombatPowerReasons.SCORE_ONLY
               : CombatPowerReasons.MODEL_UNCONFIRMED,
           null);
-    return evaluated(plan, simulator.simulate(snapshot, List.of(plan.change())));
+    // 후보마다 계산 모델을 다시 만들지 않고 요청 하나의 모델을 나눠 쓴다(simulate(snapshot, changes)는 models(snapshot)로 같은 계산).
+    return evaluated(plan, simulator.simulate(snapshot, models.get(), List.of(plan.change())));
   }
 
   /**
@@ -1555,8 +1556,8 @@ public class SpecUpService {
    * 있는 줄 위에 오지 않는다.
    */
   private Candidate coreSwapCandidate(
-      CharacterResult snapshot, Planned plan, CorePointPricing.Swap swap) {
-    var result = simulator.simulate(snapshot, List.of(plan.change()));
+      CharacterResult snapshot, Models models, Planned plan, CorePointPricing.Swap swap) {
+    var result = simulator.simulate(snapshot, models.get(), List.of(plan.change()));
     var evaluated = evaluated(plan, result);
     if (!"OK".equals(evaluated.status())
         || result.before() == null

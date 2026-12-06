@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.loakraken.character.domain.CharacterLoadout.EffectGrade;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -186,38 +185,44 @@ class CombatPowerBraceletModelTest {
   }
 
   @Test
-  void 계열_식_기억은_한도를_넘지_않고_넘친_문구도_맞춘다() throws Exception {
-    int limit = field("PATTERN_LIMIT").getInt(null);
-    @SuppressWarnings("unchecked")
-    var patterns = (Map<String, Pattern>) field("PATTERNS").get(null);
-    patterns.clear();
-    try {
-      for (int i = 0; i < limit + 20; i++) {
-        var family =
-            new CombatPowerBraceletModel.Family(
-                "시험 계열 " + i,
-                "시험 계열 " + i + "의 피해가 {x}% 증가한다.",
-                Map.of(
-                    "LOW",
-                    new CombatPowerBraceletModel.Grade(
-                        new BigDecimal("1.5"), null, new BigDecimal("0.5"))));
-        var regex = regex(family);
-        assertThat(regex.pattern()).isEqualTo(reference(family.pattern()));
-        assertThat(regex.matcher(CombatPowerBraceletModel.compact(family.text("LOW"))).matches())
-            .isTrue();
-      }
-      assertThat(patterns).hasSize(limit);
-    } finally {
-      // 다른 시험이 계수 파일 계열을 다시 기억하도록 비운다.
-      patterns.clear();
+  void 계열_식_기억은_한도를_넘지_않고_넘친_문구도_맞춘다() {
+    // 전역 기억은 건드리지 않고 같은 기억을 따로 만들어 본다(코드 리뷰 #1373 P3).
+    var builds = new java.util.concurrent.atomic.AtomicInteger();
+    int limit = 5;
+    var memo =
+        new CombatPowerBraceletModel.PatternMemo(
+            limit,
+            text -> {
+              builds.incrementAndGet();
+              return CombatPowerBraceletModel.Family.build(text);
+            });
+    var texts = new ArrayList<String>();
+    for (int i = 0; i < limit + 3; i++) texts.add("시험 계열 " + i + "의 피해가 {x}% 증가한다.");
+    for (var text : texts) {
+      var regex = memo.get(text);
+      assertThat(regex.pattern()).isEqualTo(reference(text));
+      assertThat(
+              regex.matcher(CombatPowerBraceletModel.compact(text.replace("{x}", "1.5"))).matches())
+          .isTrue();
     }
+    assertThat(memo.size()).isEqualTo(limit);
+    assertThat(builds).hasValue(texts.size());
+    // 기억한 문구는 다시 만들지 않고, 넘친 문구는 부를 때마다 만든다(맞추는 결과는 같다).
+    for (var text : texts) assertThat(memo.get(text).pattern()).isEqualTo(reference(text));
+    assertThat(builds).hasValue(texts.size() + 3);
+    assertThat(memo.size()).isEqualTo(limit);
   }
 
   @Test
-  void 여러_스레드가_함께_불러도_계열마다_식_하나를_쓴다() throws Exception {
-    @SuppressWarnings("unchecked")
-    var patterns = (Map<String, Pattern>) field("PATTERNS").get(null);
-    patterns.clear();
+  void 여러_스레드가_함께_불러도_계열마다_식을_꼭_한_번_만든다() throws Exception {
+    var builds = new java.util.concurrent.atomic.AtomicInteger();
+    var memo =
+        new CombatPowerBraceletModel.PatternMemo(
+            CombatPowerBraceletModel.PATTERN_LIMIT,
+            text -> {
+              builds.incrementAndGet();
+              return CombatPowerBraceletModel.Family.build(text);
+            });
     var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
     try {
       var start = new java.util.concurrent.CountDownLatch(1);
@@ -228,7 +233,7 @@ class CombatPowerBraceletModelTest {
                 () -> {
                   start.await();
                   var out = new ArrayList<Pattern>();
-                  for (var family : coefficients.families()) out.add(regex(family));
+                  for (var family : coefficients.families()) out.add(memo.get(family.pattern()));
                   return out;
                 }));
       start.countDown();
@@ -237,7 +242,8 @@ class CombatPowerBraceletModelTest {
         var got = future.get();
         for (int i = 0; i < got.size(); i++) assertThat(got.get(i)).isSameAs(first.get(i));
       }
-      assertThat(patterns).hasSize(coefficients.families().size());
+      assertThat(builds).hasValue(coefficients.families().size());
+      assertThat(memo.size()).isEqualTo(coefficients.families().size());
     } finally {
       pool.shutdownNow();
     }
@@ -247,12 +253,6 @@ class CombatPowerBraceletModelTest {
     var method = CombatPowerBraceletModel.Family.class.getDeclaredMethod("regex");
     method.setAccessible(true);
     return (Pattern) method.invoke(family);
-  }
-
-  private static Field field(String name) throws Exception {
-    var field = CombatPowerBraceletModel.class.getDeclaredField(name);
-    field.setAccessible(true);
-    return field;
   }
 
   /** 고치기 전 Family.regex()가 부를 때마다 만들던 식. */

@@ -15,6 +15,16 @@ import java.util.Optional;
 public interface AuctionPort {
   Optional<AuctionCell> findCell(String key);
 
+  /**
+   * 여러 칸을 한 번에 읽는다(있는 칸만, 키 → 칸). 값은 키마다 {@link #findCell}과 같다. 기본은 칸마다 findCell, 저장소는 왕복 한 번으로
+   * 읽는다.
+   */
+  default Map<String, AuctionCell> findCells(List<String> keys) {
+    var cells = new java.util.LinkedHashMap<String, AuctionCell>();
+    for (var key : keys) findCell(key).ifPresent(cell -> cells.put(key, cell));
+    return cells;
+  }
+
   void saveCell(String key, AuctionCell cell);
 
   /**

@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,6 +16,7 @@ import com.loakraken.character.domain.KrakenScoreInputMapper;
 import com.loakraken.character.infrastructure.ArmoryRawFixtures;
 import com.loakraken.market.application.AuctionPort.AuctionCell;
 import com.loakraken.market.application.MarketAuctionService;
+import com.loakraken.market.application.RefiningMaterialPriceService;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -43,6 +45,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -71,6 +74,10 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Autowired MeterRegistry meters;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
+
+  /** 만들기 안의 고리: 재료 읽기 순서는 1 = 만들기 전 지문, 2 = 만들기 안, 3 = 만든 뒤 지문(보석 칸은 만들기가 키의 읽기를 같이 씀). */
+  @MockitoSpyBean RefiningMaterialPriceService materials;
+
   @Autowired com.loakraken.market.application.MarketCache marketCache;
   private final JsonMapper mapper = new JsonMapper();
 
@@ -175,18 +182,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
     var calls = new AtomicInteger();
     var building = new CountDownLatch(1);
     var release = new CountDownLatch(1);
-    when(auctions.cachedGems())
-        .thenAnswer(
-            invocation -> {
-              // 첫 목록의 두 번째 읽기(키 다음, 만들기 안) — 자리를 쥔 채 멈춘다.
-              if (calls.incrementAndGet() == 2) {
-                building.countDown();
-                release.await(10, TimeUnit.SECONDS);
-              }
-              return List.of();
-            });
+    when(auctions.cachedGems()).thenReturn(List.of());
     search();
-    calls.set(0);
+    pauseInBuild(calls, building, release);
     double busy = outcome("client_busy");
     var pool = Executors.newSingleThreadExecutor();
     var first = pool.submit(() -> get(path("EFFICIENCY", 5)));
@@ -280,7 +278,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Test
   void 만드는_동안_입력이_바뀌면_그_목록은_캐시하지_않는다() throws Exception {
     var calls = new AtomicInteger();
-    // 첫 읽기(만들기 전 지문)만 처음 보석 칸, 그 뒤(만들기 안·만든 뒤 지문)는 10레벨 겁화 칸이 새 관측 — 만드는 동안 시세 칸이 바뀐 것.
+    // 첫 읽기(만들기 전 지문, 만들기도 이 칸을 씀)만 처음 보석 칸, 그 뒤(만든 뒤 지문)는 10레벨 겁화 칸이 새 관측 — 만드는 동안 시세 칸이 바뀐
+    // 것. 만든 뒤 지문이 보석 칸을 새로 읽어야 이 바뀜을 본다(PM 총괄 12-07).
     var later = new ArrayList<MarketAuctionService.GemCell>();
     for (var cell : gemCells())
       later.add(
@@ -316,19 +315,20 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Test
   void 만드는_동안_재련_재료_칸이_잠깐_비면_그_목록은_캐시하지_않는다() throws Exception {
     var calls = new AtomicInteger();
-    // 지문은 앞뒤 모두 재료 관측 시각이 같은데(멀쩡한 키), 만들기 안에서만 재료 칸 읽기가 비는 경우(코드 리뷰 #1146 delta P2). 보석 읽기 순서: 1 =
-    // 만들기 전 지문, 2 = 만들기 안(재료보다 먼저), 3 = 만든 뒤 지문(재료보다 먼저).
-    when(auctions.cachedGems())
-        .thenAnswer(
+    // 지문은 앞뒤 모두 재료 관측 시각이 같은데(멀쩡한 키), 만들기 안에서만 재료 칸 읽기가 비는 경우(코드 리뷰 #1146 delta P2). 재료 읽기 순서: 1 =
+    // 만들기 전 지문, 2 = 만들기 안, 3 = 만든 뒤 지문. 보석 칸은 만들기가 키의 읽기를 같이 써서 만들기 안의 고리가 되지 않는다.
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    seedMarket();
+    doAnswer(
             invocation -> {
               int n = calls.incrementAndGet();
               if (n == 2) redis.delete("market:v1:refining-materials");
               if (n == 3) saveMaterials();
-              return gemCells();
-            });
-    search();
-    seedMarket();
-    calls.set(0);
+              return invocation.callRealMethod();
+            })
+        .when(materials)
+        .cached();
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
     double skipped = outcome("not_cached");
@@ -350,17 +350,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
     var calls = new AtomicInteger();
     var building = new CountDownLatch(1);
     var release = new CountDownLatch(1);
-    when(auctions.cachedGems())
-        .thenAnswer(
-            invocation -> {
-              if (calls.incrementAndGet() == 2) {
-                building.countDown();
-                release.await(10, TimeUnit.SECONDS);
-              }
-              return List.of();
-            });
+    when(auctions.cachedGems()).thenReturn(List.of());
     search();
-    calls.set(0);
+    pauseInBuild(calls, building, release);
     double busy = outcome("busy");
     var pool = Executors.newSingleThreadExecutor();
     var first = pool.submit(() -> get(path("EFFICIENCY", 5), "203.0.113.41"));
@@ -380,6 +372,103 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(outcome("busy") - busy).isEqualTo(1);
     assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
     pool.shutdown();
+  }
+
+  /**
+   * 보석 칸 읽기(PM 총괄 12-07): 캐시 없는 목록은 두 번(만들기 전 지문 — 만들기도 이것을 씀, 만든 뒤 지문), 캐시에서 꺼낸 목록은 한 번(만들기 전 지문).
+   * 만든 뒤 지문은 새 읽기다.
+   */
+  @Test
+  void 캐시_없는_목록은_보석_칸을_두_번_읽고_캐시에서_꺼낸_목록은_한_번_읽는다() throws Exception {
+    var reads = new AtomicInteger();
+    when(auctions.cachedGems())
+        .thenAnswer(
+            invocation -> {
+              reads.incrementAndGet();
+              return gemCells();
+            });
+    search();
+    seedMarket();
+    double computed = outcome("computed");
+    double hits = outcome("cache_hit");
+
+    reads.set(0);
+    assertNoPending(guide("EFFICIENCY", 5));
+    assertThat(outcome("computed") - computed).isEqualTo(1);
+    assertThat(reads.get()).isEqualTo(2);
+
+    reads.set(0);
+    guide("EFFICIENCY", 5);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    assertThat(reads.get()).isEqualTo(1);
+  }
+
+  /**
+   * 시세가 만드는 동안 A → B → A로 바뀌면 앞뒤 지문은 같아 목록을 캐시한다. 그 목록은 키의 시세(A)로 만든 것이어야 한다 — 만들기가 보석 칸을 따로 읽던 때는
+   * B로 만든 목록이 A 키에 남았다(PM 총괄 12-07). 기준은 시세가 A 그대로일 때 만든 목록(쿨 보석 포함을 주어 다른 키)이다.
+   */
+  @Test
+  void 만드는_동안_시세가_바뀌었다_돌아와도_캐시한_목록은_키의_시세로_만든다() throws Exception {
+    var current = new java.util.concurrent.atomic.AtomicReference<>(gemCells());
+    when(auctions.cachedGems()).thenAnswer(invocation -> current.get());
+    search();
+    seedMarket();
+    var expected = gemCosts(guideAt(path("EFFICIENCY", 50) + "&includeCooldownGems=true"));
+    assertThat(expected).isNotEmpty();
+    double hits = outcome("cache_hit");
+
+    // 재료 읽기 1 = 만들기 전 지문(보석 칸 다음) → B, 2 = 만들기 안 → A. 만든 뒤 지문은 A를 본다.
+    var tripled = new ArrayList<MarketAuctionService.GemCell>();
+    for (var cell : gemCells())
+      tripled.add(
+          new MarketAuctionService.GemCell(
+              cell.kind(),
+              cell.level(),
+              cell.itemName(),
+              new AuctionCell(cell.cell().minBuyPrice() * 3, 5, cell.cell().observedAt()),
+              null,
+              MarketAuctionService.Status.READY,
+              false));
+    var calls = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              int n = calls.incrementAndGet();
+              if (n == 1) current.set(tripled);
+              if (n == 2) current.set(gemCells());
+              return invocation.callRealMethod();
+            })
+        .when(materials)
+        .cached();
+    var built = guide("EFFICIENCY", 50);
+    var fromCache = guide("EFFICIENCY", 50);
+
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    assertThat(gemCosts(built)).isEqualTo(expected);
+    assertThat(gemCosts(fromCache)).isEqualTo(expected);
+  }
+
+  /** 보석 레벨 줄의 id → 비용. */
+  private static java.util.Map<String, Long> gemCosts(JsonNode guide) {
+    var costs = new java.util.TreeMap<String, Long>();
+    for (var candidate : guide.path("candidates")) {
+      var id = candidate.path("id").asText();
+      if (id.startsWith("GEM_LEVEL:")) costs.put(id, candidate.at("/cost/amount").asLong());
+    }
+    return costs;
+  }
+
+  /** 목록을 만드는 안(재료 읽기 2번째 = 만들기 안)에서 자리를 쥔 채 멈춘다. 1번째는 만들기 전 지문이다. */
+  private void pauseInBuild(AtomicInteger calls, CountDownLatch building, CountDownLatch release) {
+    doAnswer(
+            invocation -> {
+              if (calls.incrementAndGet() == 2) {
+                building.countDown();
+                release.await(10, TimeUnit.SECONDS);
+              }
+              return invocation.callRealMethod();
+            })
+        .when(materials)
+        .cached();
   }
 
   /** 보석 표 20칸(겁화·작열 1~10레벨) 모두 시세 있음. */
@@ -486,7 +575,11 @@ class SpecUpGuideCacheSeatIntegrationTest {
   }
 
   private JsonNode guide(String sort, int limit) throws Exception {
-    var response = get(path(sort, limit));
+    return guideAt(path(sort, limit));
+  }
+
+  private JsonNode guideAt(String pathAndQuery) throws Exception {
+    var response = get(pathAndQuery);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return mapper.readTree(response.body()).path("data");
   }

@@ -5,7 +5,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -78,7 +81,9 @@ class SpecUpGuideCacheSeatIntegrationTest {
   /** 만들기 안의 고리: 재료 읽기 순서는 1 = 만들기 전 지문, 2 = 만들기 안, 3 = 만든 뒤 지문(보석 칸은 만들기가 키의 읽기를 같이 씀). */
   @MockitoSpyBean RefiningMaterialPriceService materials;
 
-  @Autowired com.loakraken.market.application.MarketCache marketCache;
+  /** 각인서 시세 읽기를 센다(값은 진짜 저장소). */
+  @MockitoSpyBean com.loakraken.market.application.MarketCache marketCache;
+
   private final JsonMapper mapper = new JsonMapper();
 
   /** 시험 재련 재료 시세의 관측 시각(지우고 다시 넣어도 같은 지문이 되게 고정). */
@@ -445,6 +450,28 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(outcome("cache_hit") - hits).isEqualTo(1);
     assertThat(gemCosts(built)).isEqualTo(expected);
     assertThat(gemCosts(fromCache)).isEqualTo(expected);
+  }
+
+  /**
+   * 각인서 시세(PM 총괄 12-07): 목록 만들기는 스캔을 한 번 읽어 모든 각인 줄이 같이 쓴다(#1369 요청 스냅숏). 캐시 없는 목록 하나의 스캔 읽기는 만들기 전
+   * 지문, 만들기, 만든 뒤 지문의 3번이다. 줄마다 서비스의 price·icon을 부르면 줄 수만큼 다시 읽었다.
+   */
+  @Test
+  void 캐시_없는_목록은_각인서_시세를_만들기_안에서_한_번만_읽는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells());
+    search();
+    seedMarket();
+    double computed = outcome("computed");
+
+    clearInvocations(marketCache);
+    var guide = guide("EFFICIENCY", 50);
+
+    assertThat(outcome("computed") - computed).isEqualTo(1);
+    assertNoPending(guide);
+    assertThat(ids(guide).stream().filter(id -> id.startsWith("ENGRAVING_LEVEL:")).count())
+        .isGreaterThan(1);
+    verify(marketCache, times(3)).findRelicBooks();
+    verify(marketCache, atMost(1)).findRelicBookIcons();
   }
 
   /** 보석 레벨 줄의 id → 비용. */

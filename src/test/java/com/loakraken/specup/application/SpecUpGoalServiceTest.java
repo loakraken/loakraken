@@ -243,6 +243,41 @@ class SpecUpGoalServiceTest {
     }
   }
 
+  /**
+   * 계산 시간(PM 총괄 12-06): 경로 하나는 시뮬레이터 계산 모델을 처음 쓸 때 한 번 만들어 후보마다 나눠 쓴다. 후보마다 모델을 다시 만드는 호출(모델 없는
+   * simulate)은 쓰지 않는다.
+   */
+  @Test
+  void 경로_하나는_계산_모델을_한_번만_만들어_후보마다_나눠_쓴다() {
+    var service = service(System::nanoTime);
+    when(auctions.cachedGems()).thenReturn(gemCells(Instant.parse("2026-10-31T12:00:00Z"), false));
+    var shared = new CombatPowerSimulationService.Models(null, null, null);
+    when(simulator.models(any(CharacterResult.class))).thenReturn(shared);
+
+    var path = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    var goal = service.goal("목표테스트", new BigDecimal("3010"));
+
+    assertThat(path.steps()).hasSize(3);
+    assertThat(goal.steps()).isNotEmpty();
+    var invocations = org.mockito.Mockito.mockingDetails(simulator).getInvocations();
+    var withModels =
+        invocations.stream()
+            .filter(i -> i.getMethod().getName().equals("simulate"))
+            .filter(i -> i.getArguments().length == 3)
+            .toList();
+    long rebuilt =
+        invocations.stream()
+            .filter(i -> i.getMethod().getName().equals("simulate"))
+            .filter(i -> i.getArguments().length == 2)
+            .count();
+    long built = invocations.stream().filter(i -> i.getMethod().getName().equals("models")).count();
+    assertThat(rebuilt).isZero();
+    assertThat(withModels).hasSizeGreaterThan(10);
+    assertThat(withModels).allSatisfy(i -> assertThat((Object) i.getArgument(1)).isSameAs(shared));
+    // 경로 계산마다 한 번(추천 순서 하나 + 목표 경로 하나), 처음 시세 없는 후보 고르기도 한 번.
+    assertThat(built).isBetween(2L, 4L);
+  }
+
   /** 시세가 없는 단계는 고르지 않고 unpriced에 따로(지금 상태 기준, 전투력이 오르는 것만). 비용을 추측하지 않는다. */
   @Test
   void 시세가_없으면_순서는_비고_뺀_항목으로_준다() {
@@ -1190,10 +1225,10 @@ class SpecUpGoalServiceTest {
     // 방어구 문 스위치 꺼짐(기본)의 시뮬레이터 규칙 버전(#1036 이후 시뮬레이터 빈이 준다).
     when(simulator.ruleVersion()).thenReturn(CombatPowerSimulationService.RULE_VERSION);
     // 가짜 시뮬레이터: 전투력 = 3000 + (적용한 보석 레벨 합 − 처음 레벨 합).
-    when(simulator.simulate(any(CharacterResult.class), anyList()))
-        .thenAnswer(
-            invocation -> {
-              List<CombatPowerSimulationService.Change> changes = invocation.getArgument(1);
+    java.util.function.Function<
+            List<CombatPowerSimulationService.Change>, CombatPowerSimulationService.Result>
+        fake =
+            changes -> {
               int raised = 0;
               for (var change : changes) raised += change.level() - 1;
               var after = new BigDecimal("3000").add(BigDecimal.valueOf(raised)).setScale(2);
@@ -1209,7 +1244,12 @@ class SpecUpGoalServiceTest {
                   List.of(),
                   0,
                   List.of());
-            });
+            };
+    when(simulator.simulate(any(CharacterResult.class), anyList()))
+        .thenAnswer(invocation -> fake.apply(invocation.getArgument(1)));
+    // 경로는 나눠 쓰는 계산 모델과 함께 부른다(모델 인자는 가짜 시뮬레이터에서 쓰지 않음).
+    when(simulator.simulate(any(CharacterResult.class), any(), anyList()))
+        .thenAnswer(invocation -> fake.apply(invocation.getArgument(2)));
     return new SpecUpGoalService(
         specUp, simulator, auctions, books, materials, store, meters, nanoTime, client);
   }

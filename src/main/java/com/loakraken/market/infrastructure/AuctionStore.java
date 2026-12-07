@@ -37,12 +37,14 @@ class AuctionStore implements AuctionPort {
   private final JsonMapper mapper;
   private final JdbcClient jdbc;
   private final Clock clock;
+  private final AuctionCellMemo cellMemo;
 
   AuctionStore(StringRedisTemplate redis, JsonMapper mapper, JdbcClient jdbc, Clock clock) {
     this.redis = redis;
     this.mapper = mapper;
     this.jdbc = jdbc;
     this.clock = clock;
+    this.cellMemo = new AuctionCellMemo(mapper);
   }
 
   @Override
@@ -59,7 +61,10 @@ class AuctionStore implements AuctionPort {
     return findCellsUnlessError(keys).orElseGet(java.util.LinkedHashMap::new);
   }
 
-  /** findCells와 같고, MGET이 실패하면 빈 값(findCells는 그때 빈 표). */
+  /**
+   * findCells와 같고, MGET이 실패하면 빈 값(findCells는 그때 빈 표). 읽은 글이 지난번과 똑같은 칸은 다시 풀지 않는다({@link
+   * AuctionCellMemo}).
+   */
   @Override
   public Optional<Map<String, AuctionCell>> findCellsUnlessError(List<String> keys) {
     var cells = new java.util.LinkedHashMap<String, AuctionCell>();
@@ -75,7 +80,7 @@ class AuctionStore implements AuctionPort {
       var json = values.get(i);
       if (json == null) continue;
       try {
-        var cell = mapper.readValue(json, AuctionCell.class);
+        var cell = cellMemo.parse(keys.get(i), json);
         if (cell != null) cells.put(keys.get(i), cell);
       } catch (JacksonException | IllegalArgumentException exception) {
         // 읽지 못한 칸만 빠진다(findCell과 같음).

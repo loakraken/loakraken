@@ -163,6 +163,39 @@ class AuctionStoreGemCellsTest {
     verifyNoInteractions(redis);
   }
 
+  /** 칸 글이 지난번과 똑같으면 다시 풀지 않고 들고 있는 칸을 준다(PM 총괄 12-07 (4)). 저장소는 읽을 때마다 MGET 한 번이다. */
+  @Test
+  void 같은_글이면_다시_풀지_않고_같은_칸을_준다() throws Exception {
+    var keys = gemKeys();
+    long price = 1_000L;
+    for (var key : keys) putCell(key, price += 1_000L);
+
+    var first = store.findCellsUnlessError(keys).orElseThrow();
+    var second = store.findCellsUnlessError(keys).orElseThrow();
+
+    assertThat(second).hasSize(20).isEqualTo(first);
+    for (var key : keys) assertThat(second.get(key)).as(key).isSameAs(first.get(key));
+    verify(values, times(2)).multiGet(anyCollection());
+  }
+
+  /** 칸이 새로 저장되거나, 만료되거나, 읽지 못하는 글로 바뀌면 들고 있던 칸을 주지 않고 칸마다 읽던 것과 같다. */
+  @Test
+  void 칸이_바뀌거나_없어지거나_깨지면_새로_읽은_값이다() throws Exception {
+    var keys = gemKeys();
+    for (var key : keys) putCell(key, 5_000L);
+    var first = store.findCellsUnlessError(keys).orElseThrow();
+
+    putCell(keys.get(0), 7_000L);
+    cells.remove(AuctionStore.CELL_PREFIX + keys.get(1));
+    cells.put(AuctionStore.CELL_PREFIX + keys.get(2), "{not json");
+    var second = store.findCellsUnlessError(keys).orElseThrow();
+
+    assertThat(second.get(keys.get(0)).minBuyPrice()).isEqualTo(7_000L);
+    assertThat(second).doesNotContainKeys(keys.get(1), keys.get(2)).hasSize(18);
+    for (var key : keys.subList(3, 20)) assertThat(second.get(key)).isSameAs(first.get(key));
+    assertSameAsPerKey();
+  }
+
   /** 저장소(MGET)로 읽은 표가 칸마다 findCell·findLastCell로 읽은 표와 같다. */
   private List<MarketAuctionService.GemCell> assertSameAsPerKey() {
     var gems = service(store, AuctionSwitch.ON).cachedGems();

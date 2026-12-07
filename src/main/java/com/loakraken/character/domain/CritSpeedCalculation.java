@@ -1679,32 +1679,44 @@ public final class CritSpeedCalculation {
   }
 
   /**
-   * 직업 코어의 스킬 이름이 붙은 치명타 피해는 그 스킬에만 더한다. 같은 '운명' 문구가 높은 구간에서 '효과가 강화되어'로 다시 나와도 한 번만(가장 큰 값, 계산 검증
-   * 12-01: 회오리 +60). 중첩마다 붙는 문구는 상태 값이 없어 넣지 않는다.
-   */
-  /**
-   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어(CORE_SKILL_TARGETS, #206): 달성 구간 문구 가운데 그 스킬 이름과 "치명타 피해(량)이 X%
-   * 증가"가 함께 있는 문장의 값만 그 스킬에 더한다.
+   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어(CORE_SKILL_TARGETS, #206): 달성 구간 문구에서 그 스킬 이름부터 그 문장 끝까지에 있는 "치명타
+   * 피해(량)이 X% 증가" 값만 그 스킬에 더한다(같은 문구의 다른 스킬 문장 값은 넣지 않음). 높은 구간에서 다시 나와도 한 번만(가장 큰 값).
    */
   static void targetCoreDamage(
       CharacterLoadout.GridSlot slot, String target, List<NodeBonus> skillBonuses) {
+    NodeBonus best = null;
     for (var option : slot.core().options()) {
       if (option == null || option.text() == null || option.threshold() > slot.point()) continue;
-      if (!option.text().contains(target)) continue;
-      var matcher = DAMAGE_VALUE.matcher(option.text());
-      if (!matcher.find()) continue;
-      skillBonuses.add(
+      var value = targetSentenceDamage(option.text(), target);
+      if (value == null || (best != null && best.value().compareTo(value) >= 0)) continue;
+      best =
           new NodeBonus(
               slot.name() + " " + option.threshold() + "P",
               Axis.CRIT_DAMAGE,
               CritEffectTable.Target.SKILL,
               target,
-              signed(matcher.group(1), matcher.group(2)),
+              value,
               option.text(),
-              null));
+              null);
     }
+    if (best != null) skillBonuses.add(best);
   }
 
+  /** 문구에서 대상 스킬 이름부터 그 문장 끝('다.')까지의 치명타 피해 값. 없으면 null. */
+  static BigDecimal targetSentenceDamage(String text, String target) {
+    for (int from = text.indexOf(target); from >= 0; from = text.indexOf(target, from + 1)) {
+      int end = text.indexOf("다.", from);
+      var sentence = text.substring(from, end < 0 ? text.length() : end + 2);
+      var matcher = DAMAGE_VALUE.matcher(sentence);
+      if (matcher.find()) return signed(matcher.group(1), matcher.group(2));
+    }
+    return null;
+  }
+
+  /**
+   * 직업 코어의 스킬 이름이 붙은 치명타 피해는 그 스킬에만 더한다. 같은 '운명' 문구가 높은 구간에서 '효과가 강화되어'로 다시 나와도 한 번만(가장 큰 값, 계산 검증
+   * 12-01: 회오리 +60). 중첩마다 붙는 문구는 상태 값이 없어 넣지 않는다.
+   */
   static void namedCoreDamage(CharacterLoadout.GridSlot slot, List<NodeBonus> skillBonuses) {
     var named = new java.util.LinkedHashMap<String, NodeBonus>();
     for (var option : slot.core().options()) {

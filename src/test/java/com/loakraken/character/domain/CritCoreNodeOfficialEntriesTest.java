@@ -76,6 +76,49 @@ class CritCoreNodeOfficialEntriesTest {
   }
 
   @Test
+  void 섬호뇌격_대상_스킬_문장의_값만_읽고_다른_스킬_문장의_치명타_피해는_넣지_않는다() {
+    // 가정 문구(공식 문구 아님): 한 구간에 다른 스킬의 치명타 피해 문장이 먼저 나온다.
+    var options =
+        List.of(
+            new CharacterLoadout.CoreOption(
+                14, "오의 : 풍신초래의 치명타 피해량이 30.0% 증가한다. 오의 : 뇌호격의 시전속도가 20.0% 증가한다."));
+    var skills = List.of(skill("오의 : 뇌호격"), skill("오의 : 풍신초래"));
+    var with =
+        calculate(
+            "스트라이커",
+            List.of(),
+            skills,
+            grid(core("질서의 별 코어 : 섬호뇌격", 20, options)),
+            Assumptions.NONE);
+    var without = calculate("스트라이커", List.of(), skills, null, Assumptions.NONE);
+
+    assertThat(skill(with, "오의 : 뇌호격").damage())
+        .isEqualByComparingTo(skill(without, "오의 : 뇌호격").damage());
+  }
+
+  @Test
+  void 섬호뇌격_높은_구간에서_다시_나온_값은_가장_큰_값_한_번만_더한다() {
+    // 가정 문구(공식 문구 아님): 17P에서 같은 효과가 더 큰 값으로 다시 나온다.
+    var options = new java.util.ArrayList<>(FLASH_TIGER);
+    options.add(new CharacterLoadout.CoreOption(17, "오의 : 뇌호격의 치명타 피해량이 12.0% 증가한다."));
+    var skills = List.of(skill("오의 : 뇌호격"));
+    var with =
+        calculate(
+            "스트라이커",
+            List.of(),
+            skills,
+            grid(core("질서의 별 코어 : 섬호뇌격", 20, options)),
+            Assumptions.NONE);
+    var without = calculate("스트라이커", List.of(), skills, null, Assumptions.NONE);
+
+    assertThat(skill(with, "오의 : 뇌호격").damage())
+        .isEqualByComparingTo(skill(without, "오의 : 뇌호격").damage().add(new BigDecimal("12")));
+    assertThat(skill(with, "오의 : 뇌호격").damageNodes())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("질서의 별 코어 : 섬호뇌격 17P");
+  }
+
+  @Test
   void 결속_강화_치명타_피해는_두둥실_여우곰에만_더하고_합계는_그대로다() {
     var skills = List.of(skill("두둥실 여우곰"), skill("다른 스킬"));
     var with =

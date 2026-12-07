@@ -12,7 +12,9 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Predicate;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -128,18 +130,20 @@ class ValkeyCharacterCache implements CharacterCache {
   private <T> Optional<T> read(String key, Class<T> type, Predicate<T> complete) {
     var kind = kind(key);
     // 캐릭터 결과(summary·armory)만 푼 값을 다시 쓴다(S6). 원정대 목록은 작아 예전처럼 매번 푼다.
-    boolean memo = type == CharacterResult.class;
+    // 메모가 켜져 있으면 같은 GET을 바이트로 받아 메모와 바이트로 맞춘다(글로 바꾸지 않음). 꺼져 있으면 예전과 똑같이 글로 받는다.
+    boolean memo = type == CharacterResult.class && snapshots.enabled();
     try {
-      String json = redis.opsForValue().get(key);
-      if (json == null) {
+      byte[] bytes = memo ? rawGet(key) : null;
+      String json = memo ? null : redis.opsForValue().get(key);
+      if (bytes == null && json == null) {
         if (memo) snapshots.drop(key);
         metrics.cache(kind, CacheOutcome.MISS);
         return Optional.empty();
       }
       try {
         T result;
-        if (memo && snapshots.enabled()) {
-          var parsed = snapshots.parse(key, json, type, raw -> mapper.readValue(raw, type));
+        if (memo) {
+          var parsed = snapshots.parse(key, bytes, type, text -> mapper.readValue(text, type));
           metrics.snapshotMemo(kind, parsed.reused());
           result = parsed.value();
         } else result = mapper.readValue(json, type);
@@ -159,6 +163,16 @@ class ValkeyCharacterCache implements CharacterCache {
       metrics.cache(kind, CacheOutcome.READ_ERROR);
       throw new CharacterException(CharacterErrorCode.CHARACTER_CACHE_UNAVAILABLE);
     }
+  }
+
+  /**
+   * 같은 키(템플릿과 같은 UTF-8 키 바이트)에 GET 한 번을 같은 연결 팩토리로 보내고 값을 바이트 그대로 받는다. 값 글
+   * 바꾸기(StringRedisSerializer)만 빠진다. 연결 오류는 opsForValue().get처럼 DataAccessException으로 온다.
+   */
+  private byte[] rawGet(String key) {
+    byte[] rawKey = RedisSerializer.string().serialize(key);
+    return redis.execute(
+        (RedisCallback<byte[]>) connection -> connection.stringCommands().get(rawKey));
   }
 
   private void write(String key, Object result) {

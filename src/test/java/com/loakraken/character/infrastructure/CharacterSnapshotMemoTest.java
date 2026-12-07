@@ -15,6 +15,7 @@ import com.loakraken.common.lostark.LostArkProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -59,6 +60,11 @@ class CharacterSnapshotMemoTest {
 
   CharacterSnapshotMemoTest() {
     when(redis.opsForValue()).thenReturn(values);
+    RedisBytesStub.mirror(redis, values);
+  }
+
+  private static byte[] b(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
   }
 
   @AfterEach
@@ -87,8 +93,8 @@ class CharacterSnapshotMemoTest {
   @Test
   void 스위치_상태와_든_벌_수를_게이지로_낸다() {
     var on = new CharacterSnapshotMemo("true", properties, Clock.systemUTC(), registry);
-    on.parse("a", "raw-a", String.class, raw -> raw);
-    on.parse("b", "raw-b", String.class, raw -> raw);
+    on.parse("a", b("raw-a"), String.class, raw -> raw);
+    on.parse("b", b("raw-b"), String.class, raw -> raw);
     assertThat(registry.get("loakraken.character.snapshot_memo.enabled").gauge().value())
         .isEqualTo(1);
     assertThat(registry.get("loakraken.character.snapshot_memo.entries").gauge().value())
@@ -190,33 +196,50 @@ class CharacterSnapshotMemoTest {
     read(memo, "k0", "raw0", parses); // k0을 최근으로
     read(memo, "k-new", "raw-new", parses); // 한도 초과: k1이 나간다
     assertThat(memo.size()).isEqualTo(CharacterSnapshotMemo.CAP);
-    assertThat(memo.parse("k0", "raw0", String.class, raw -> raw).reused()).isTrue();
-    assertThat(memo.parse("k1", "raw1", String.class, raw -> raw).reused()).isFalse();
+    assertThat(memo.parse("k0", b("raw0"), String.class, raw -> raw).reused()).isTrue();
+    assertThat(memo.parse("k1", b("raw1"), String.class, raw -> raw).reused()).isFalse();
   }
 
   @Test
   void 너무_긴_글은_들지_않는다() {
     var memo = new CharacterSnapshotMemo(true, TTL, Clock.systemUTC());
     var raw = "x".repeat(CharacterSnapshotMemo.MAX_CHARS + 1);
-    assertThat(memo.parse("k", raw, String.class, r -> "v").reused()).isFalse();
-    assertThat(memo.parse("k", raw, String.class, r -> "v").reused()).isFalse();
+    assertThat(memo.parse("k", b(raw), String.class, r -> "v").reused()).isFalse();
+    assertThat(memo.parse("k", b(raw), String.class, r -> "v").reused()).isFalse();
     assertThat(memo.size()).isZero();
     var edge = "x".repeat(CharacterSnapshotMemo.MAX_CHARS);
-    memo.parse("k", edge, String.class, r -> "v");
-    assertThat(memo.parse("k", edge, String.class, r -> "v").reused()).isTrue();
+    memo.parse("k", b(edge), String.class, r -> "v");
+    assertThat(memo.parse("k", b(edge), String.class, r -> "v").reused()).isTrue();
+  }
+
+  /** 바이트 한도 30만: 한글 한 자는 UTF-8 3바이트라 10만 자(30만 바이트)까지 들고, 한 자 더하면 글은 15만 자 안이어도 들지 않는다. */
+  @Test
+  void 바이트가_한도를_넘으면_들지_않는다() {
+    assertThat(CharacterSnapshotMemo.MAX_BYTES).isEqualTo(300_000);
+    var memo = new CharacterSnapshotMemo(true, TTL, Clock.systemUTC());
+    var over = "가".repeat(100_001);
+    assertThat(b(over).length).isGreaterThan(CharacterSnapshotMemo.MAX_BYTES);
+    assertThat(over.length()).isLessThanOrEqualTo(CharacterSnapshotMemo.MAX_CHARS);
+    memo.parse("k", b(over), String.class, r -> "v");
+    assertThat(memo.parse("k", b(over), String.class, r -> "v").reused()).isFalse();
+    assertThat(memo.size()).isZero();
+    var edge = "가".repeat(100_000);
+    assertThat(b(edge).length).isEqualTo(CharacterSnapshotMemo.MAX_BYTES);
+    memo.parse("k", b(edge), String.class, r -> "v");
+    assertThat(memo.parse("k", b(edge), String.class, r -> "v").reused()).isTrue();
   }
 
   @Test
   void 캐시_수명이_지난_값은_다시_쓰지_않고_넣을_때_함께_버린다() {
     var clock = new MutableClock(Instant.parse("2026-12-07T00:00:00Z"));
     var memo = new CharacterSnapshotMemo(true, TTL, clock);
-    memo.parse("a", "raw-a", String.class, raw -> raw);
-    memo.parse("b", "raw-b", String.class, raw -> raw);
+    memo.parse("a", b("raw-a"), String.class, raw -> raw);
+    memo.parse("b", b("raw-b"), String.class, raw -> raw);
     clock.now = clock.now.plus(TTL);
-    assertThat(memo.parse("a", "raw-a", String.class, raw -> raw).reused()).isTrue();
+    assertThat(memo.parse("a", b("raw-a"), String.class, raw -> raw).reused()).isTrue();
     clock.now = clock.now.plusSeconds(1);
     // a를 새로 넣는 김에 수명이 지난 b도 버린다.
-    assertThat(memo.parse("a", "raw-a", String.class, raw -> raw).reused()).isFalse();
+    assertThat(memo.parse("a", b("raw-a"), String.class, raw -> raw).reused()).isFalse();
     assertThat(memo.size()).isEqualTo(1);
   }
 
@@ -268,7 +291,7 @@ class CharacterSnapshotMemoTest {
                   int version = random.nextInt(3);
                   var raw = "key" + key + "-v" + version;
                   var value =
-                      memo.parse("k" + key, raw, String.class, r -> new String("value:" + r));
+                      memo.parse("k" + key, b(raw), String.class, r -> new String("value:" + r));
                   if (!value.value().equals("value:" + raw)) wrong.incrementAndGet();
                   if (memo.size() > CharacterSnapshotMemo.CAP) over.incrementAndGet();
                 }
@@ -284,7 +307,7 @@ class CharacterSnapshotMemoTest {
   private static void read(CharacterSnapshotMemo memo, String key, String raw, AtomicInteger n) {
     memo.parse(
         key,
-        raw,
+        b(raw),
         String.class,
         r -> {
           n.incrementAndGet();

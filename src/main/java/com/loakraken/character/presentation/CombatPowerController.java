@@ -288,7 +288,7 @@ public class CombatPowerController {
           BigDecimal modelBefore,
       @Schema(
               description =
-                  "바꾼 항목을 함께 적용한 전투력(계산된 항목만). 2부 대비 막기(모든 줄 GAME_UPDATE_UNSUPPORTED)면 delta·deltaPercent와 함께 null")
+                  "바꾼 항목을 함께 적용한 전투력(계산된 항목만). 2부 대비 막기(모든 줄 GAME_UPDATE_UNSUPPORTED)나 역할로 막힘(서포터 SUPPORTER_MODEL_PENDING·판정 불가 ROLE_UNKNOWN)이면 delta·deltaPercent와 함께 null")
           @NullableResponse
           BigDecimal after,
       @NullableResponse BigDecimal delta,

@@ -38,10 +38,13 @@ class RelicBookNameIndexTest {
           item(9, "유물 아드레날린 각인서", "유물", "https://cdn.example/r.png", 1, "999"),
           item(10, "전설 아드레날린 각인서", "전설", "https://cdn.example/l.png", 1, "50"),
           item(11, "유물\t예리한 둔기 각인서", "유물", null, 2, "7"),
-          item(12, "유물 예리한 둔기 각인서", "유물", "https://cdn.example/k.png", 1, "8"));
+          item(12, "유물 예리한 둔기 각인서", "유물", "https://cdn.example/k.png", 1, "8"),
+          item(13, "유물 아드레날린 각인서", "유물", "https://cdn.example/z.png", 1, "0"),
+          item(14, "유물 기습의 대가 각인서", "유물", null, 1, "0"));
 
   private static final List<String> NAMES =
-      List.of("원한", "실드 관통", "실드관통", "저주받은 인형", "아드레날린", "예리한 둔기", "예리한둔기", "없는 각인", " ", "");
+      List.of(
+          "원한", "실드 관통", "실드관통", "저주받은 인형", "아드레날린", "예리한 둔기", "예리한둔기", "기습의 대가", "없는 각인", " ", "");
 
   @Test
   void 섞은_모든_차례에서_색인이_차례로_훑은_답과_같다() {
@@ -105,7 +108,7 @@ class RelicBookNameIndexTest {
     }
   }
 
-  /** 예전 price: 스캔을 차례로 훑어 이름·등급·최저가가 맞는 첫 품목. */
+  /** 예전 price: 스캔을 차례로 훑어 이름·등급이 맞고 최저가가 0보다 큰 첫 품목. */
   private static Optional<RelicBookPriceService.Price> linearPrice(
       RelicBookScan scan, String name) {
     if (name == null || name.isBlank()) return Optional.empty();
@@ -113,7 +116,8 @@ class RelicBookNameIndexTest {
     return scan.items().stream()
         .filter(item -> target.equals(item.name().replaceAll("\\s+", "")))
         .filter(item -> item.grade() == null || "유물".equals(item.grade()))
-        .filter(item -> item.currentMinPrice() != null)
+        // 최저가가 0 이하이면 매물 없음(아크 그리드 젬·아바타 시세와 같은 규칙).
+        .filter(item -> item.currentMinPrice() != null && item.currentMinPrice().signum() > 0)
         .findFirst()
         .map(
             item ->

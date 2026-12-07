@@ -60,7 +60,7 @@ public class RelicBookPriceService {
 
   /**
    * 스캔 하나의 이름 색인(PM 총괄 12-07 (c)). 열쇠는 공백을 뺀 품목 이름이다. 스캔 차례대로 넣고 먼저 넣은 것을 두므로, 예전에 스캔을 차례로 훑어 처음 맞는
-   * 품목을 고르던 것과 같은 품목이 나온다. 시세 칸은 등급이 없거나 유물이고 최저가가 있는 품목, 아이콘 칸은 등급이 없거나 유물이고 아이콘이 비지 않은 품목이다.
+   * 품목을 고르던 것과 같은 품목이 나온다. 시세 칸은 등급이 없거나 유물이고 최저가가 0보다 큰 품목, 아이콘 칸은 등급이 없거나 유물이고 아이콘이 비지 않은 품목이다.
    */
   record Index(
       RelicBookScan scan,
@@ -72,7 +72,9 @@ public class RelicBookPriceService {
       for (var item : scan.items()) {
         if (item == null || !(item.grade() == null || GRADE.equals(item.grade()))) continue;
         var key = compact(item.name());
-        if (item.currentMinPrice() != null) priced.putIfAbsent(key, item);
+        // 최저가가 0 이하이면 매물이 없는 것으로 본다(아크 그리드 젬·아바타 시세와 같은 규칙). 그 각인 줄은 0골드가 아니라 PENDING이다.
+        if (item.currentMinPrice() != null && item.currentMinPrice().signum() > 0)
+          priced.putIfAbsent(key, item);
         if (item.icon() != null && !item.icon().isBlank()) icons.putIfAbsent(key, item.icon());
       }
       return new Index(scan, priced, icons);

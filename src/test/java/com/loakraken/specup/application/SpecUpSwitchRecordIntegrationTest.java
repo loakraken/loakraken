@@ -27,11 +27,13 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * 스펙업 스위치는 요청(또는 요청 밖 일) 처음에 한 번 읽어 아래로 넘긴다(PM 총괄 12-07 S8). 묶음 캐릭터(스텁 원문)로 본다.
+ * 스펙업 스위치는 api가 시작할 때 한 번 읽고 요청은 설정을 읽지 않는다(PM 총괄 12-07 S8·S12). 묶음 캐릭터(스텁 원문)로 본다.
  *
  * <ul>
- *   <li>줄 상세 목록·추천 순서·예열 한 번은 스위치마다 설정을 한 번만 읽는다(줄·후보 수와 상관없음). 목록은 만든 뒤 지문까지 두 번 이하.
- *   <li>스위치마다: 두 요청 사이에 바꾸면 둘째 요청의 답이 바뀌고, 되돌리면 다음 요청이 처음 답과 같다.
+ *   <li>줄 상세 목록·목록(캐시 길)·추천 순서·예열은 스위치 설정을 한 번도 읽지 않는다.
+ *   <li>설정 원천을 더해도 다시 읽기 전에는 답이 그대로다(시작할 때 읽은 값을 씀).
+ *   <li>스위치마다: 바꾸고 다시 읽으면(시험 전용) 답이 바뀌고, 되돌리고 다시 읽으면 처음 답과 같다. 시험마다 원천을 빼고 다시 읽어 같은 맥락을 쓰는 다음 시험에
+ *       바뀐 값이 남지 않는다.
  * </ul>
  */
 @Import(TestcontainersConfiguration.class)
@@ -75,6 +77,7 @@ class SpecUpSwitchRecordIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SOURCE);
+    specUp.rebindSwitchesForTest();
   }
 
   /** 맨 앞 설정 원천: 값을 주고, 위 스위치를 몇 번 읽었는지 센다. */
@@ -92,7 +95,14 @@ class SpecUpSwitchRecordIntegrationTest {
     }
   }
 
+  /** 설정 원천을 바꾸고 스위치를 다시 읽는다(시험 전용, 운영은 시작할 때 한 번). */
   private Counting install(Map<String, Object> values) {
+    var source = installWithoutRebind(values);
+    specUp.rebindSwitchesForTest();
+    return source;
+  }
+
+  private Counting installWithoutRebind(Map<String, Object> values) {
     environment.getPropertySources().remove(SOURCE);
     var source = new Counting(values);
     environment.getPropertySources().addFirst(source);
@@ -124,7 +134,7 @@ class SpecUpSwitchRecordIntegrationTest {
   }
 
   @Test
-  void 줄_상세_목록과_추천_순서와_예열은_스위치마다_설정을_한_번만_읽는다() {
+  void 줄_상세_목록과_목록과_추천_순서와_예열은_스위치_설정을_읽지_않는다() {
     when(auctions.cachedGems()).thenReturn(List.of());
     var snapshot = sample.sample();
     var source = install(BASE);
@@ -132,7 +142,7 @@ class SpecUpSwitchRecordIntegrationTest {
     var detail =
         readsDuring(
             source, () -> specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true));
-    assertThat(detail).isEqualTo(each(1));
+    assertThat(detail).isEqualTo(each(0));
 
     // 줄이 여럿인 답이어야 '줄마다 다시 읽지 않음'을 가른다.
     assertThat(specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true).candidates())
@@ -140,19 +150,37 @@ class SpecUpSwitchRecordIntegrationTest {
 
     for (var pick : SpecUpGoalService.Pick.values()) {
       var path = readsDuring(source, () -> goal.uncachedPath(snapshot, pick, 8));
-      assertThat(path).as("%s", pick).isEqualTo(each(1));
+      assertThat(path).as("%s", pick).isEqualTo(each(0));
     }
 
-    // 예열은 요청 밖 일: 세 순서를 돌아도 일 처음에 한 번.
+    // 예열은 요청 밖 일: 세 순서를 돌아도 읽지 않는다.
     var warm =
         readsDuring(source, () -> goal.warmUp(snapshot, System.nanoTime() + 60_000_000_000L));
-    assertThat(warm).isEqualTo(each(1));
+    assertThat(warm).isEqualTo(each(0));
 
-    // 목록(캐시 길): 만들기 전 지문과 만든 뒤 지문(만드는 동안 바뀐 스위치를 보는 확인)까지 두 번 이하.
+    // 목록(캐시 길): 만들기 전 지문과 만든 뒤 지문 모두 시작할 때 읽은 한 벌을 쓴다(S8에서는 두 번까지 읽었다).
     var list =
         readsDuring(
             source, () -> specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 20, null, false));
-    assertThat(list.values()).allMatch(times -> times >= 1 && times <= 2);
+    assertThat(list).isEqualTo(each(0));
+  }
+
+  /** 다시 읽기 없이 설정 원천만 더하면 답이 그대로다 — 스위치는 시작할 때 읽은 값이다(PM 총괄 12-07 S12 조건 3). */
+  @ParameterizedTest(name = "{0}={1}")
+  @MethodSource("flips")
+  void 다시_읽지_않으면_설정_원천을_더해도_답이_그대로다(String key, String flipped) {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var snapshot = sample.sample();
+    var answers = answers(snapshot);
+
+    install(BASE);
+    var first = answers.get();
+
+    var changed = new HashMap<>(BASE);
+    changed.put(key, flipped);
+    installWithoutRebind(changed);
+    var second = answers.get();
+    assertThat(second.text()).as("%s=%s, 다시 읽지 않음", key, flipped).isEqualTo(first.text());
   }
 
   static Stream<Arguments> flips() {
@@ -292,7 +320,7 @@ class SpecUpSwitchRecordIntegrationTest {
 
   @ParameterizedTest(name = "{0}={1}")
   @MethodSource("flips")
-  void 두_요청_사이에_스위치를_바꾸면_둘째_요청이_바뀌고_되돌리면_처음과_같다(String key, String flipped) {
+  void 스위치를_바꾸고_다시_읽으면_답이_바뀌고_되돌리면_처음과_같다(String key, String flipped) {
     when(auctions.cachedGems()).thenReturn(List.of());
     var snapshot = sample.sample();
     var answers = answers(snapshot);

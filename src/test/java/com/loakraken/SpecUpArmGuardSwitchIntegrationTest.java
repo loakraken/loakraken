@@ -54,6 +54,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
 
@@ -65,6 +66,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
   void 정리() {
     environment.getPropertySources().remove("arm-guard-off");
     environment.getPropertySources().remove("removed-kinds");
+    specUp.rebindSwitchesForTest();
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("character:v*완갑스위치*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
@@ -89,6 +91,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
         .getPropertySources()
         .addFirst(
             new MapPropertySource("arm-guard-off", Map.of("spec-up.arm-guard.enabled", "false")));
+    specUp.rebindSwitchesForTest();
 
     // 끈 상태: 같은 캐시에서 완갑 줄만 빠지고, 나머지 줄(비용·Δ 포함)은 그대로.
     var off = rows(guide());
@@ -110,6 +113,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
 
     // 다시 켜면 돌아온다.
     environment.getPropertySources().remove("arm-guard-off");
+    specUp.rebindSwitchesForTest();
     assertThat(rows(guide())).isEqualTo(on);
   }
 
@@ -192,6 +196,7 @@ class SpecUpArmGuardSwitchIntegrationTest {
     environment
         .getPropertySources()
         .addFirst(new MapPropertySource("removed-kinds", Map.of("spec-up.removed-kinds", value)));
+    specUp.rebindSwitchesForTest();
   }
 
   private static boolean armGuard(JsonNode row) {

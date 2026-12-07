@@ -19,8 +19,9 @@ import org.springframework.stereotype.Component;
  * 그래서 어느 인스턴스가 다시 가져와 캐시 글을 바꾸면 다음 읽기가 새 글을 푼다. 완전성 검사는 읽을 때마다 예전처럼 한다.
  *
  * <p>한도: 최근에 쓴 {@link #CAP}개(접근 순서 LRU). 글이 {@link #MAX_CHARS}자보다 길면 들지 않는다. 넣은 지 캐시 수명({@code
- * summaryTtl})이 지난 것은 Valkey에서도 이미 사라졌으므로 넣을 때 함께 버린다. 큰 장비 한 벌이 글 약 0.2MB + 푼 값 약 0.27MB라 가득 차도 약
- * 15MB다.
+ * summaryTtl})이 지난 것은 Valkey에서도 이미 사라졌으므로 넣을 때 함께 버린다. 큰 장비 한 벌(글 약 10만 자)이 글 약 0.2MB + 푼 값 약
+ * 0.27MB라 그런 캐릭터 32벌이면 약 14MB(잰 값 13.9MB)다. 한도 끝 글(15만 자) 32벌이면 약 22MB가 가장 나쁜 경우다(코드 리뷰 #1397
+ * P3-3).
  *
  * <p>푸는 동안 잠그지 않는다. 두 요청이 같은 글을 함께 풀면 두 번 풀 뿐이고 값은 같다. 표 읽기·쓰기만 잠근다(새 라이브러리 없이). 들고 있는 값은 여러 요청이 함께
  * 쓴다: 타입이 있는 부분은 {@code List.copyOf}로 만든 레코드라 쓰면 예외가 나고, 점수 입력(JsonNode)은 쓰는 곳마다 먼저 복사한다
@@ -33,8 +34,11 @@ class CharacterSnapshotMemo {
   /** 들고 있는 최대 벌 수. */
   static final int CAP = 32;
 
-  /** 이보다 긴 글은 들지 않는다(가장 큰 고정 자료의 약 4배). */
-  static final int MAX_CHARS = 400_000;
+  /** 이보다 긴 글은 들지 않는다(가장 큰 실제 고정 자료 약 10만 자의 1.5배). */
+  static final int MAX_CHARS = 150_000;
+
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(CharacterSnapshotMemo.class);
 
   private record Entry(String raw, Object value, Instant storedAt) {}
 
@@ -57,6 +61,12 @@ class CharacterSnapshotMemo {
       Clock clock,
       io.micrometer.core.instrument.MeterRegistry registry) {
     this(on(enabled), properties.summaryTtl(), clock);
+    // 시작 때 스위치 값을 한 번 남긴다: 0·no 같은 값은 끄지 않으므로(false·off만 끔) 켜졌는지 로그로 바로 본다(코드 리뷰 #1397 P3-1).
+    log.info(
+        "event=character_snapshot_memo enabled={} cap={} max_chars={}",
+        this.enabled,
+        CAP,
+        MAX_CHARS);
     // 스위치 상태와 든 벌 수(메모리). 꺼지면 snapshot_memo 카운터가 없으므로 꺼짐과 요청 없음을 enabled로 가른다.
     io.micrometer.core.instrument.Gauge.builder(
             "loakraken.character.snapshot_memo.enabled", this, memo -> memo.enabled ? 1 : 0)

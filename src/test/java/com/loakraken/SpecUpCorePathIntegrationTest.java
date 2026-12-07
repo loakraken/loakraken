@@ -14,6 +14,7 @@ import com.loakraken.character.infrastructure.ArmoryRawFixtures;
 import com.loakraken.market.application.ArkGridGemPriceService;
 import com.loakraken.market.application.MarketAuctionService;
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -45,8 +46,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * 추천 순서·목표 경로의 코어 젬 교체 단계(PM 총괄 12-08 (1), spec-up.core-path.enabled 켬). 목록의 값이 매겨진 코어 교체 줄(젬 시세
  * 있음)이 단계 후보가 되고, 고르면 그 단계의 Δ는 목록의 기대값이다(deltaKind EXPECTED, change 없음, changes 빈 목록, coreGemSwap은
- * 목록 줄과 같음). 코어 칸마다 한 번만 고른다. 그 뒤 단계는 교체 없이 시뮬레이터로 재고 고른 기대 Δ를 더한다(시뮬레이터에 단계 변경을 넣어 잰 값 + 기대 Δ의 합 =
- * 단계 전투력). 스위치가 꺼진 경로에 코어가 없는 것은 SpecUpArkGridCoreRowsIntegrationTest가 본다. 공식 호출 0.
+ * 목록 줄과 같음). 코어 칸마다 한 번만 고른다. 코어 배수는 모든 피해에 곱해지므로 코어 단계 Δ는 고를 때의 전투력 × 기대 상승률 g이고, 그 뒤 단계는 교체 없이
+ * 시뮬레이터로 잰 값 × Π(1 + g)다. 스위치가 꺼진 경로에 코어가 없는 것은 SpecUpArkGridCoreRowsIntegrationTest가 본다. 공식 호출 0.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(
@@ -71,6 +72,9 @@ class SpecUpCorePathIntegrationTest {
   @MockitoBean ArkGridGemPriceService gemPrices;
 
   private final JsonMapper mapper = new JsonMapper();
+
+  /** 코어 기대 배수를 실제로 확인한 단계 수(코어 뒤 단계, 다른 단계 뒤에 고른 코어). */
+  private int scaledChecks;
 
   @BeforeEach
   @AfterEach
@@ -117,6 +121,8 @@ class SpecUpCorePathIntegrationTest {
     coreSteps += checkSteps(DEALER, goal, rows, "goal", before);
     // 이 코어는 교체 이득이 있어(목록 Δ > 0) 적어도 한 경로가 고른다.
     assertThat(coreSteps).isPositive();
+    // 배수를 실제로 본 단계(코어 뒤 단계 또는 다른 단계 뒤에 고른 코어)가 있어야 위 확인이 뜻이 있다.
+    assertThat(scaledChecks).isPositive();
   }
 
   @Test
@@ -173,7 +179,8 @@ class SpecUpCorePathIntegrationTest {
       throws Exception {
     var slots = new HashSet<String>();
     var applied = new LinkedHashMap<String, JsonNode>();
-    var gain = BigDecimal.ZERO;
+    // 고른 코어 교체의 기대 배수 Π(1 + g). g는 목록 줄의 기대 Δ ÷ 지금 전투력(목록 Δ = 지금 전투력 × g, 소수 둘째 자리).
+    var factor = BigDecimal.ONE;
     var previous = before;
     var previousScore = answer.path("krakenScore");
     int cores = 0;
@@ -197,11 +204,15 @@ class SpecUpCorePathIntegrationTest {
         assertThat(step.path("coreGemSwap")).as(id).isEqualTo(row.path("coreGemSwap"));
         if (!step.path("deltaCombatPower").isNull()) {
           var delta = step.path("deltaCombatPower").decimalValue();
+          var g = row.path("deltaCombatPower").decimalValue().divide(before, MathContext.DECIMAL64);
+          // 코어 배수(1 + C(P)/100)는 모든 피해에 곱해지므로, 기대 Δ는 고를 때의 전투력 × g다(처음 전투력 × g가 아님, PM 총괄 12-08
+          // 05:1x).
           assertThat(delta)
-              .as(id)
-              .isEqualByComparingTo(row.path("deltaCombatPower").decimalValue());
+              .as(label + " " + id)
+              .isCloseTo(previous.multiply(g), Offset.offset(new BigDecimal("0.02")));
           assertThat(delta.signum()).as(id).isPositive();
-          gain = gain.add(delta);
+          factor = factor.multiply(BigDecimal.ONE.add(g), MathContext.DECIMAL64);
+          if (previous.compareTo(before) != 0) scaledChecks++;
         }
         if (kraken)
           assertThat(step.path("deltaKrakenScore").decimalValue())
@@ -211,14 +222,15 @@ class SpecUpCorePathIntegrationTest {
         assertThat(step.has("deltaKind")).as(label + " " + id).isFalse();
         assertThat(step.has("coreGemSwap")).as(label + " " + id).isFalse();
         applied.put(id.substring(0, id.lastIndexOf(':')), step.path("changes"));
-        // 교체 없이 잰 시뮬레이터 값 + 고른 기대 Δ의 합 = 단계 전투력.
-        if (!after.isNull() && gain.signum() != 0) {
+        // 교체 없이 잰 시뮬레이터 값 × 고른 코어의 기대 배수 = 단계 전투력(기대 Δ의 합을 더하면 그 뒤 단계 몫만큼 작다).
+        if (!after.isNull() && factor.compareTo(BigDecimal.ONE) != 0) {
           var changes = mapper.createArrayNode();
           for (var list : applied.values()) for (var change : list) changes.add(change);
           var simulated = data(simulate(name, changes.toString())).path("after").decimalValue();
           assertThat(after.decimalValue())
               .as(label + " " + id)
-              .isEqualByComparingTo(simulated.add(gain));
+              .isCloseTo(simulated.multiply(factor), Offset.offset(new BigDecimal("0.02")));
+          scaledChecks++;
         }
       }
       if (!after.isNull()) {

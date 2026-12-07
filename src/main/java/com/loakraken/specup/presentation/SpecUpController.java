@@ -421,7 +421,7 @@ public class SpecUpController {
           String krakenScoreNote,
       @Schema(
               description =
-                  "코어 젬 교체 단계만 \"EXPECTED\"(문자열, 값이 늘 수 있음): deltaCombatPower(sort=KRAKEN이면 deltaKrakenScore도)가 시뮬레이터로 잰 값이 아닌 기대값이다. 그 단계부터 combatPowerAfter·krakenScoreAfter와 경로 끝 값은 기대값을 더한 값이다. 그 밖의 단계에는 빠진다(빠지면 잰 값)",
+                  "코어 젬 교체 단계만 \"EXPECTED\"(문자열, 값이 늘 수 있음): deltaCombatPower(sort=KRAKEN이면 deltaKrakenScore도)가 시뮬레이터로 잰 값이 아닌 기대값이다. 코어 배수는 모든 피해에 곱해지므로 deltaCombatPower는 그 단계를 고를 때의 전투력 × 기대 상승률이고, 그 뒤 단계의 전투력은 교체 없이 잰 값 × 고른 코어의 기대 배수다. krakenScoreAfter와 경로 끝 점수는 기대 Δ점수를 더한 값이다. 그 밖의 단계에는 빠진다(빠지면 잰 값)",
               example = "EXPECTED")
           @NullableResponse
           @OptionalResponse

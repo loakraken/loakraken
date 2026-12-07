@@ -1396,11 +1396,13 @@ public class SpecUpGoalService {
     var applied = new LinkedHashMap<String, List<Change>>();
     // 코어 젬 교체 단계(PM 총괄 12-08 (1), spec-up.core-path.enabled, 꺼지면 cores가 비어 경로가 그대로): 코어 칸마다 한 번만
     // 고르고(겹쳐
-    // 쌓지 않음) 그 Δ는 목록의 기대값이다. 시뮬레이터·점수 입력에는 넣지 않으므로 그 뒤 단계는 교체 없이 재고, 지금까지 고른 기대 Δ의 합을 더한다.
+    // 쌓지 않음) 그 Δ는 교체의 기대값이다. 시뮬레이터·점수 입력에는 넣지 않는다. 코어 배수(1 + C(P)/100)는 모든 피해에 곱해지므로(PM 총괄 12-08
+    // 05:1x), 코어 단계 Δ는 고를 때의 전투력 × 기대 상승률 g이고, 그 뒤 단계는 교체 없이 잰 값 × 고른 코어의 Π(1 + g)다. 코어를 고르기 전에는
+    // swapFactor가 null이라 값이 그대로다.
     var coreById = new HashMap<String, SpecUpService.CoreSwapStep>();
     for (var core : cores) coreById.put(core.row().id(), core);
     var coreUsed = new java.util.HashSet<String>();
-    var swapGain = BigDecimal.ZERO;
+    BigDecimal swapFactor = null;
     double swapScore = 0;
     var current = before;
     Long cumulative = 0L;
@@ -1506,16 +1508,16 @@ public class SpecUpGoalService {
         // KRAKEN 고르기는 점수·비용·id만 쓰므로 전투력은 고른 뒤에 잰다(아래, 계산 시간, 고르는 결과는 같음).
         if (!scoreOnly && kraken == null) {
           if (core != null) {
-            delta = core.row().deltaCombatPower();
-            if (delta == null) continue;
-            after = current.add(delta);
+            if (core.row().deltaCombatPower() == null || core.gainPct() == null) continue;
+            after = coreAfter(current, core.gainPct());
+            delta = after.subtract(current);
           } else {
             var trial = new LinkedHashMap<>(applied);
             trial.put(option.slot(), option.changes());
             var simulated = simulator.simulate(snapshot, models.get(), flatten(trial));
             // 지금까지 적용한 단계는 모두 계산된 것이므로, 계산하지 못한 변경이 있으면 이 후보다.
             if (simulated.unsupportedCount() > 0 || simulated.after() == null) continue;
-            after = simulated.after().add(swapGain);
+            after = withSwaps(simulated.after(), swapFactor);
             delta = after.subtract(current);
           }
         }
@@ -1582,12 +1584,11 @@ public class SpecUpGoalService {
         BigDecimal after = null;
         var topCore = coreById.get(top.option().id());
         if (!scoreOnly && topCore != null) {
-          // 코어 교체는 목록의 기대 Δ전투력(시뮬레이터로 재지 않음). 전투력을 비운 뒤에는 이 단계도 비운다.
-          var expected = topCore.row().deltaCombatPower();
-          if (expected == null) continue;
+          // 코어 교체는 기대 Δ전투력(시뮬레이터로 재지 않음, 고를 때의 전투력 × g). 전투력을 비운 뒤에는 이 단계도 비운다.
+          if (topCore.row().deltaCombatPower() == null || topCore.gainPct() == null) continue;
           if (cpNullSlots.isEmpty()) {
-            delta = expected;
-            after = current.add(expected);
+            after = coreAfter(current, topCore.gainPct());
+            delta = after.subtract(current);
           }
         } else if (!scoreOnly) {
           // 방어구 재련·상급 재련·완갑은 시뮬레이터가 전투력을 내지 않는다(UNSUPPORTED, 주 스탯 경로 확인 전). KRAKEN 추천 순서는 이 단계를
@@ -1609,7 +1610,7 @@ public class SpecUpGoalService {
                       snapshot.details().loadout(), top.option().change())) bestCpNull = true;
               else continue;
             } else if (cpNullSlots.isEmpty()) {
-              after = simulated.after().add(swapGain);
+              after = withSwaps(simulated.after(), swapFactor);
               delta = after.subtract(current);
             }
           }
@@ -1655,7 +1656,7 @@ public class SpecUpGoalService {
         if (pickedCore != null) swapScore += raw;
       }
       if (pickedCore == null) state = state.after(best);
-      else if (best.delta() != null) swapGain = swapGain.add(best.delta());
+      else if (best.delta() != null) swapFactor = timesGain(swapFactor, pickedCore.gainPct());
       if (!scoreOnly && cpNullSlots.isEmpty()) current = best.after();
       var amount = best.cost() == null ? null : best.cost().amount();
       if (amount == null) unpriced++;
@@ -1708,6 +1709,34 @@ public class SpecUpGoalService {
 
   /** 단계 Δ가 기대값임을 알리는 deltaKind 값(코어 젬 교체 단계). */
   static final String EXPECTED = "EXPECTED";
+
+  private static final java.math.MathContext SWAP_MATH = java.math.MathContext.DECIMAL64;
+
+  /** 코어 교체 단계 뒤 전투력: 고를 때의 전투력 × (1 + g/100), 전투력과 같은 자리로 반올림. */
+  static BigDecimal coreAfter(BigDecimal current, double gainPct) {
+    return current
+        .multiply(gainFactor(gainPct), SWAP_MATH)
+        .setScale(current.scale(), RoundingMode.HALF_UP);
+  }
+
+  /** 교체 없이 잰 전투력에 고른 코어의 기대 배수를 곱한다. 고른 코어가 없으면(null) 그 값 그대로. */
+  static BigDecimal withSwaps(BigDecimal simulated, BigDecimal swapFactor) {
+    return swapFactor == null
+        ? simulated
+        : simulated
+            .multiply(swapFactor, SWAP_MATH)
+            .setScale(simulated.scale(), RoundingMode.HALF_UP);
+  }
+
+  /** 기대 배수에 코어 하나의 (1 + g/100)을 곱한다(처음이면 그 값). */
+  static BigDecimal timesGain(BigDecimal swapFactor, double gainPct) {
+    var factor = gainFactor(gainPct);
+    return swapFactor == null ? factor : swapFactor.multiply(factor, SWAP_MATH);
+  }
+
+  private static BigDecimal gainFactor(double gainPct) {
+    return BigDecimal.ONE.add(BigDecimal.valueOf(gainPct).movePointLeft(2), SWAP_MATH);
+  }
 
   /** 코어 교체 단계의 칸 키(코어 칸 번호마다 하나, 다른 단계 칸 키와 겹치지 않음): ARK_GRID_CORE:0:17 → ARK_GRID_CORE:0. */
   static String coreSlot(String id) {
@@ -2045,11 +2074,11 @@ public class SpecUpGoalService {
   }
 
   /**
-   * 코어 교체 단계가 캐시 키 끝에 붙이는 값: 스위치가 꺼졌으면(reads 없음) ""(키가 그대로), 켜졌으면 ":cp" + 젬 시세 지문(목록 캐시 지문과 같은 식,
-   * 시세가 바뀌면 다시 계산).
+   * 코어 교체 단계가 캐시 키 끝에 붙이는 값: 스위치가 꺼졌으면(reads 없음) ""(키가 그대로), 켜졌으면 ":cp2" + 젬 시세 지문(목록 캐시 지문과 같은 식,
+   * 시세가 바뀌면 다시 계산). cp2: 코어 단계 Δ와 그 뒤 단계를 기대 배수로 잰다(PM 총괄 12-08 05:1x, 켠 쪽 캐시만 새로).
    */
   private String coreSignature(SpecUpMarketReads coreReads) {
-    return coreReads == null ? "" : ":cp" + specUp.coreSwapSignature(coreReads);
+    return coreReads == null ? "" : ":cp2" + specUp.coreSwapSignature(coreReads);
   }
 
   /** 경로에 넣을 코어 교체 단계 후보. 스위치가 꺼졌으면(reads 없음) 빈 목록. */

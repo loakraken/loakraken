@@ -412,9 +412,10 @@ public class SpecUpService {
 
   /**
    * 추천 순서·목표 경로의 코어 교체 단계 후보 하나(spec-up.core-path.enabled): 목록과 같은 코어 줄(Δ전투력·Δ크라켄 점수는 교체의 기대값,
-   * change는 없음)과 반올림 전 Δ크라켄 점수(KRAKEN 고르기, 없으면 null).
+   * change는 없음), 반올림 전 Δ크라켄 점수(KRAKEN 고르기, 없으면 null), 반올림 전 기대 전투력 상승률 %(경로가 고를 때의 전투력에 곱한다, 서포터·계산
+   * 못 함이면 null).
    */
-  record CoreSwapStep(Candidate row, Double krakenRaw) {}
+  record CoreSwapStep(Candidate row, Double krakenRaw, Double gainPct) {}
 
   /** 코어 교체 단계의 시세 지문(목록 캐시 지문과 같은 식). 코어 비용이 없는 시험 객체면 빈 문자열. */
   String coreSwapSignature(SpecUpMarketReads reads) {
@@ -465,7 +466,11 @@ public class SpecUpService {
           candidate
               .withKraken(raw == null ? null : SpecUpKrakenScore.round2(raw), raw, plan.cost())
               .withCoreGemSwap(CoreGemSwap.of(swap.gemIndex(), swap.type(), swap.grade()));
-      result.add(new CoreSwapStep(candidate, raw));
+      result.add(
+          new CoreSwapStep(
+              candidate,
+              raw,
+              candidate.deltaCombatPower() == null ? null : swap.expectedGainPct()));
     }
     return List.copyOf(result);
   }

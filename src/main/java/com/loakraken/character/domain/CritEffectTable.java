@@ -111,7 +111,13 @@ public final class CritEffectTable {
           // "일반 스킬의 치명타 피해량이 4.0% 증가" — 비교 기준처럼 합계에(M40 R3)
           new NodeRule("할버드의 대가", null, Decision.INCLUDE),
           // 워로드 고독한 기사 빌드 자기 시너지(#5): "진격 태세 중 랜스 스킬의 치명타 피해량이 45.0% 증가한다." 스킬 한정 토글(기본 켬)
-          new NodeRule("선봉장의 함성", null, Decision.TOGGLE));
+          new NodeRule("선봉장의 함성", null, Decision.TOGGLE),
+          // #206: 저장한 공식 Tooltip(2026-11-29) 환수사 도약 2티어 "두둥실 여우곰의 공격 범위가 20.0% 증가하고, 치명타 피해가 205.0%
+          // 증가한다." — 그 스킬에만.
+          new NodeRule("결속 강화", null, Decision.SKILL),
+          // #206: 저장한 공식 Tooltip(2026-11-29) 기상술사 도약 2티어 "여름 햇살이 일반 조작으로 변경되며, 피해량이 36.0% 증가하고, 여우비
+          // 상태일 때 치명타 피해량이 75.0% 증가한다." — 여름 햇살에만, 여우비 상태 토글(상황 조건이라 기본 끔).
+          new NodeRule("햇살의 포옹", null, Decision.SKILL));
 
   static final Map<String, NodeRule> NODES =
       RULES.stream().collect(Collectors.toUnmodifiableMap(NodeRule::node, Function.identity()));
@@ -218,7 +224,31 @@ public final class CritEffectTable {
               "난무 스킬",
               1,
               false,
+              null),
+          // "두둥실 여우곰의 공격 범위가 20.0% 증가하고, 치명타 피해가 205.0% 증가한다."(#206)
+          new SkillBonus(
+              "결속 강화",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.SKILL,
+              "두둥실 여우곰",
+              1,
+              false,
+              null),
+          // "… 여우비 상태일 때 치명타 피해량이 75.0% 증가한다."(#206) — SKILL_BONUS_TOGGLES의 여우비 토글을 켰을 때만.
+          new SkillBonus(
+              "햇살의 포옹",
+              CritSpeedCalculation.Axis.CRIT_DAMAGE,
+              Target.SKILL,
+              "여름 햇살",
+              1,
+              false,
               null));
+
+  /**
+   * 상황 조건이 붙은 스킬 한정 노드(#206): 노드 이름 → 토글 이름. 토글 key는 노드 이름이고 기본 끔이다(상황 조건, PM 총괄 23:24). 켜면 그 스킬의
+   * 스킬별 값에만 더하고, 기본 치적·치피 합계에는 켜도 넣지 않는다.
+   */
+  public static final Map<String, String> SKILL_BONUS_TOGGLES = Map.of("햇살의 포옹", "여우비 상태 가정");
 
   /** 소속 스킬을 공식 자료로 가릴 수 없는 분류의 치명타 피해 노드(PM 총괄 12-01 판정 (5)): 노드 이름과 분류. */
   public record UnsourcedGroup(String node, String group) {}
@@ -550,7 +580,9 @@ public final class CritEffectTable {
     WEAK_POINT,
     SITUATIONAL,
     /** 스킬 이름이 붙은 치명타 피해 문구만 그 스킬에 더한다(기본·합계에는 아무것도 더하지 않음, 스킬별 치명타 피해 PM 총괄 12-01). */
-    SKILL_ONLY
+    SKILL_ONLY,
+    /** 공식 문구에 치명 효과가 없는 코어(#206). 아무것도 더하지 않는다. 달성 구간에 치명 문구가 다시 생기면 표에 없는 코어처럼 "분류 중"으로 남긴다. */
+    NO_CRIT
   }
 
   public record ClassCore(String core, CoreDecision decision, String label) {}
@@ -575,12 +607,25 @@ public final class CritEffectTable {
           // 인파이터 질서의 해 "충격파" 18~20P "충격 스킬의 치명타 피해량이 0.4% 증가한다." (17P '운명: 연파' 연환파신권 +100은 기본이 아니라
           // 그 스킬에만 조건을 붙여 더함, PM 총괄 11-30 G4)
           new ClassCore("충격파", CoreDecision.INCLUDE, null),
-          // 스킬 이름이 붙은 치명타 피해만(스킬별, 계산 검증 12-01 범위 기록·Q1): 기상술사 "광역 낙뢰" 10P 가디언의 낙뢰 +10, 기공사 "불영세"
+          // 스킬 이름이 붙은 치명타 피해만(스킬별, 계산 검증 12-01 범위 기록·Q1): 워로드 "광역 낙뢰" 10P 가디언의 낙뢰 +10, 기공사 "불영세"
           // 17P
           // 무상신권 +20, 슬레이어 "회오리" '운명: 회오리' 허리케인 소드 +60(17P에서 다시 나와도 한 번).
           new ClassCore("광역 낙뢰", CoreDecision.SKILL_ONLY, null),
           new ClassCore("불영세", CoreDecision.SKILL_ONLY, null),
-          new ClassCore("회오리", CoreDecision.SKILL_ONLY, null));
+          new ClassCore("회오리", CoreDecision.SKILL_ONLY, null),
+          // #206: 저장한 공식 Tooltip(2026-11-29) 스트라이커 질서의 별 "섬호뇌격" 14P "오의 : 뇌호격의 시전속도가 20.0% 증가하고,
+          // 치명타
+          // 피해량이 8.0% 증가한다." — 스킬 이름에 ':'가 있어 CORE_SKILL_TARGETS로 스킬을 정한다.
+          new ClassCore("섬호뇌격", CoreDecision.SKILL_ONLY, null),
+          // #206: 저장한 공식 Tooltip(2026-11-29) 창술사 질서의 해 "연가 창식" 10~20P에는 치명 문구가 없다(피해량·집중 스킬·난무 스킬
+          // 피해만).
+          new ClassCore("연가 창식", CoreDecision.NO_CRIT, null));
+
+  /**
+   * 스킬 이름을 문구에서 가려 읽을 수 없는 SKILL_ONLY 코어(#206): 코어 이름 → 대상 스킬(공식 스킬 이름 그대로). 달성 구간 문구 가운데 그 스킬 이름과
+   * 치명타 피해 값이 함께 있는 문장만 그 스킬에 더한다.
+   */
+  public static final Map<String, String> CORE_SKILL_TARGETS = Map.of("섬호뇌격", "오의 : 뇌호격");
 
   static ClassCore classCore(String slotName) {
     if (slotName == null) return null;

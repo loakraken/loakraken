@@ -438,14 +438,26 @@ class ValkeyMarketCache implements MarketCache {
     try {
       var json = redis.opsForValue().get(key);
       if (json == null) {
+        // 만료로 비면 들고 있던 값도 버린다(코드 리뷰 #1393 P3-1).
+        if (snapshot) snapshots.drop(key);
         metrics.cache(kind, Outcome.MISS);
         return Optional.empty();
       }
       try {
-        var value =
-            snapshot
-                ? snapshots.parse(key, json, type, raw -> mapper.readValue(raw, type))
-                : mapper.readValue(json, type);
+        T value;
+        if (snapshot) {
+          var parsed = new boolean[1];
+          value =
+              snapshots.parse(
+                  key,
+                  json,
+                  type,
+                  raw -> {
+                    parsed[0] = true;
+                    return mapper.readValue(raw, type);
+                  });
+          metrics.snapshotMemo(kind, parsed[0]);
+        } else value = mapper.readValue(json, type);
         if (value != null && valid.test(value)) {
           metrics.cache(kind, Outcome.HIT);
           return Optional.of(value);

@@ -586,16 +586,67 @@ public final class KrakenScoreEngine {
 
   // ---------------------------------------------------------------- 딜 지분 프리셋(원본 모듈 67405)
 
+  /**
+   * 딜 지분 프리셋. 입력에서 프리셋을 정하는 값만 {@link PresetInput}으로 모으고, 같은 값이면 앞서 고른 프리셋을 다시 쓴다(S10, PM 총괄 12-07:
+   * 스펙업 추천 순서는 후보마다 점수를 다시 재는데 코어·보석은 거의 바뀌지 않는다). 고르기는 {@link PresetInput}과 표(WR·xV)만 읽으므로 키가 그
+   * 함수의 입력 전부다.
+   */
   public static Preset preset(JsonNode e, Tables tables) {
-    var cores = e.path("arkGrid").path("core");
-    var gems = e.path("gem").path("gems");
-    var skills = e.path("skills");
-    var secondClass = e.path("profile").path("secondClass").asString("");
-    boolean support = e.path("profile").path("supportCheck").asBoolean(false);
-    // 원본은 코어·보석이 없으면 빈 목록을 넘기므로 늘 표를 훑는다(빈 노드를 돌면 항목 0개).
-    // 계산 시간(스펙업 추천 순서가 점수를 수천 번 냄): 입력의 코어 이름 → 가장 큰 포인트, 보석 (스킬, 종류)를 한 번만 모으고, 표는 한 번 읽어 둔다. 맞춤
-    // 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
-    {
+    var input = PresetInput.of(e);
+    var presets = tables.get("WR");
+    var byClass = tables.get("xV");
+    var memo = presetMemo;
+    if (memo == null || memo.presets() != presets || memo.byClass() != byClass) {
+      memo = new PresetMemo(presets, byClass, new java.util.concurrent.ConcurrentHashMap<>());
+      presetMemo = memo;
+    }
+    var known = memo.chosen().get(input);
+    if (known != null) return known;
+    var chosen = choosePreset(input, tables);
+    if (memo.chosen().size() >= PRESET_MEMO_LIMIT) memo.chosen().clear();
+    var prior = memo.chosen().putIfAbsent(input, chosen);
+    return prior != null ? prior : chosen;
+  }
+
+  /** 메모 없이 고른다. 시험의 기준이기도 하다. */
+  static Preset presetUncached(JsonNode e, Tables tables) {
+    return choosePreset(PresetInput.of(e), tables);
+  }
+
+  /** 시험용: 프리셋 메모를 비운다. */
+  static void clearPresetMemo() {
+    presetMemo = null;
+  }
+
+  /** 이 수가 차면 통째로 비운다(비워도 다음 읽기가 다시 고를 뿐 값은 같다). */
+  static final int PRESET_MEMO_LIMIT = 512;
+
+  /** 표(WR·xV, 같은 노드인지 동일성으로 봄) 하나의 프리셋 메모. 다른 표면 새로 만든다. 값은 입력과 표만으로 정해져 오래되는 일이 없다. */
+  private record PresetMemo(
+      JsonNode presets,
+      JsonNode byClass,
+      java.util.concurrent.ConcurrentHashMap<PresetInput, Preset> chosen) {}
+
+  private static volatile PresetMemo presetMemo;
+
+  /**
+   * 프리셋을 정하는 입력 전부: 코어 이름(정리 뒤) → 가장 큰 포인트(NaN 뺌), 보석 (스킬, 종류) 집합, 종말의 전조 빠른 준비 여부, 2차 직업, 서포터 여부,
+   * 피해 보석(맞고 스킬이 '없음'이 아님)의 스킬 차례(지분이 없을 때 나누는 몫).
+   */
+  private record PresetInput(
+      Map<String, Double> corePoints,
+      java.util.Set<GemWant> gemKeys,
+      boolean quick,
+      String secondClass,
+      boolean support,
+      List<String> damageSkills) {
+
+    static PresetInput of(JsonNode e) {
+      // 원본은 코어·보석이 없으면 빈 목록을 넘기므로 늘 표를 훑는다(빈 노드를 돌면 항목 0개).
+      // 계산 시간(스펙업 추천 순서가 점수를 수천 번 냄): 입력의 코어 이름 → 가장 큰 포인트, 보석 (스킬, 종류)를 한 번만 모으고, 표는 한 번 읽어 둔다.
+      // 맞춤 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
+      var cores = e.path("arkGrid").path("core");
+      var gems = e.path("gem").path("gems");
       var corePoints = new java.util.HashMap<String, Double>();
       // NaN 포인트는 어떤 최소와도 맞지 않으므로(원본 비교가 false) 다른 같은 이름 코어의 포인트를 가리지 않게 뺀다.
       for (var core : cores) {
@@ -604,57 +655,71 @@ public final class KrakenScoreEngine {
         corePoints.merge(coreName(core.path("name").asString("")), point, Math::max);
       }
       var gemKeys = new java.util.HashSet<GemWant>();
+      var damageSkills = new ArrayList<String>();
       for (var gem : gems) {
         var skill = gem.path("skill").asString(null);
         var type = gem.path("type").asString(null);
         if (skill != null && type != null) gemKeys.add(new GemWant(skill, type));
+        if ("damage".equals(gem.path("type").asString(""))
+            && gem.path("valid").asBoolean(false)
+            && !"없음".equals(gem.path("skill").asString("")))
+          damageSkills.add(gem.path("skill").asString(""));
       }
-      Boolean quick = null;
-      for (var preset : presetTable(tables)) {
-        boolean coresMatch = true;
-        for (var want : preset.cores()) {
-          var point = corePoints.get(want.name());
-          if (point == null || !(point >= want.min())) {
-            coresMatch = false;
-            break;
-          }
-        }
-        boolean gemsMatch = true;
-        for (var want : preset.gems())
-          if (!gemKeys.contains(want)) {
-            gemsMatch = false;
-            break;
-          }
-        boolean hasCores = !preset.cores().isEmpty();
-        boolean hasGems = !preset.gems().isEmpty();
-        boolean matches =
-            hasCores && hasGems && coresMatch && gemsMatch
-                || hasCores && !hasGems && coresMatch
-                || !hasCores && hasGems && gemsMatch;
-        if (!matches) continue;
-        var tag = preset.tag();
-        boolean tagOk = true;
-        if (tag.equals("333 전탄") || tag.equals("333 전탄B")) {
-          if (quick == null) quick = quickReady(skills);
-          tagOk = tag.equals("333 전탄") ? quick : !quick;
-        }
-        if (tagOk) return new Preset(tag, shares(preset.value()), false);
-      }
+      return new PresetInput(
+          java.util.Collections.unmodifiableMap(corePoints),
+          java.util.Collections.unmodifiableSet(gemKeys),
+          quickReady(e.path("skills")),
+          e.path("profile").path("secondClass").asString(""),
+          e.path("profile").path("supportCheck").asBoolean(false),
+          java.util.Collections.unmodifiableList(damageSkills));
     }
-    var byClass = tables.get("xV").path(secondClass);
-    if (truthy(byClass)) return new Preset(secondClass, shares(byClass), false);
-    if (support) return new Preset("서폿", Map.of(), false);
+  }
+
+  /** {@link PresetInput}과 표만 읽는다. 돌려주는 지분은 바꿀 수 없다(메모가 같은 값을 여러 곳에 준다). */
+  private static Preset choosePreset(PresetInput input, Tables tables) {
+    for (var preset : presetTable(tables)) {
+      boolean coresMatch = true;
+      for (var want : preset.cores()) {
+        var point = input.corePoints().get(want.name());
+        if (point == null || !(point >= want.min())) {
+          coresMatch = false;
+          break;
+        }
+      }
+      boolean gemsMatch = true;
+      for (var want : preset.gems())
+        if (!input.gemKeys().contains(want)) {
+          gemsMatch = false;
+          break;
+        }
+      boolean hasCores = !preset.cores().isEmpty();
+      boolean hasGems = !preset.gems().isEmpty();
+      boolean matches =
+          hasCores && hasGems && coresMatch && gemsMatch
+              || hasCores && !hasGems && coresMatch
+              || !hasCores && hasGems && gemsMatch;
+      if (!matches) continue;
+      var tag = preset.tag();
+      boolean tagOk = true;
+      if (tag.equals("333 전탄") || tag.equals("333 전탄B"))
+        tagOk = tag.equals("333 전탄") ? input.quick() : !input.quick();
+      if (tagOk) return new Preset(tag, fixed(shares(preset.value())), false);
+    }
+    var byClass = tables.get("xV").path(input.secondClass());
+    if (truthy(byClass)) return new Preset(input.secondClass(), fixed(shares(byClass)), false);
+    if (input.support()) return new Preset("서폿", Map.of(), false);
     var value = new LinkedHashMap<String, Double>();
-    var damage = new ArrayList<JsonNode>();
-    for (var gem : gems)
-      if ("damage".equals(gem.path("type").asString(""))
-          && gem.path("valid").asBoolean(false)
-          && !"없음".equals(gem.path("skill").asString(""))) damage.add(gem);
+    var damage = input.damageSkills();
     if (!damage.isEmpty()) {
       double a = Math.floor(1.0 / damage.size() * 100) / 100;
-      for (var gem : damage) value.merge(gem.path("skill").asString(""), a, Double::sum);
+      for (var skill : damage) value.merge(skill, a, Double::sum);
     }
-    return new Preset("데이터 없음", value, true);
+    return new Preset("데이터 없음", fixed(value), true);
+  }
+
+  /** 차례를 지킨 채 바꿀 수 없게 감싼다. */
+  private static Map<String, Double> fixed(Map<String, Double> value) {
+    return java.util.Collections.unmodifiableMap(value);
   }
 
   /** 딜 지분 표(WR) 한 줄을 읽어 둔 것: 코어 조건(이름 정리 뒤, 최소 포인트), 보석 조건(스킬, 종류), 태그, 값. 조건마다 원본처럼 첫 키만 본다. */

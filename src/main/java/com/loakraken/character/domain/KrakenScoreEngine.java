@@ -87,14 +87,17 @@ public final class KrakenScoreEngine {
   public static Attack attack(JsonNode e, Tables tables) {
     var vambrace = vambrace(e);
     var bonus = attackBonus(e, tables, vambrace);
+    // 팔찌를 넣은 무기 공격력은 한 번만 잰다(S4, PM 총괄 12-07): 예전에는 m과 o를 위해 같은 계산을 두 번 했다. 같은 입력의 순수 계산이라 값은
+    // 같다.
+    double statWithBracelet = stat(e, tables, false, true);
+    double weaponWithBracelet = weapon(e, tables, true);
     double m =
         Math.floor(
-            (pow(stat(e, tables, false, true) * weapon(e, tables, true) / 6, 0.5)
-                    + vambrace.baseAtkFlat)
+            (pow(statWithBracelet * weaponWithBracelet / 6, 0.5) + vambrace.baseAtkFlat)
                 * bonus.baseAtkBonus);
     double g = (m + 0 + bonus.atkPlus) * bonus.atkPer;
     double o =
-        (pow(stat(e, tables, true, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
+        (pow(stat(e, tables, true, true) * weaponWithBracelet / 6, 0.5) + vambrace.baseAtkFlat)
             * bonus.baseAtkBonus;
     double u = (o + 0 + bonus.atkPlus) * bonus.atkPer;
     double noBracelet =

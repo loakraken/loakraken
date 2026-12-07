@@ -141,7 +141,7 @@ class SpecUpRemovedKindsIntegrationTest {
     var keptRows =
         fullList.candidates().stream().filter(row -> !FIVE.contains(removalKind(row))).toList();
     assertThat(list.candidates()).containsExactlyInAnyOrderElementsOf(keptRows);
-    assertThat(specUp.polishSteps(snapshot)).isEmpty();
+    assertThat(specUp.polishSteps(snapshot, specUp.switches())).isEmpty();
 
     for (var pick : List.of(SpecUpGoalService.Pick.EFFICIENCY, SpecUpGoalService.Pick.DELTA)) {
       var path = goal.uncachedPath(snapshot, pick, 30);

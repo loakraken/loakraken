@@ -70,6 +70,49 @@ public class CombatPowerGuard {
     return environment.getProperty(surface.property(), Boolean.class, false);
   }
 
+  /**
+   * 한 화면의 끄기·막기 스위치를 한 번 읽은 값. 요청 하나가 처음에 한 번 읽어 넘긴다(줄마다 설정을 다시 읽지 않게, PM 총괄 12-07 S8). 다음 요청은 새로
+   * 읽으므로 스위치를 바꾸면 다음 요청부터 적용된다(지금과 같음).
+   */
+  public record Read(Surface surface, boolean killed, boolean enforced) {
+    public Read {
+      java.util.Objects.requireNonNull(surface);
+    }
+
+    /** 막기 객체가 없는 손으로 만든 시험 객체용: 끄기·막기 모두 꺼짐(지금 guard == null과 같음). */
+    public static Read open(Surface surface) {
+      return new Read(surface, false, false);
+    }
+  }
+
+  /** 이 화면의 끄기·막기 스위치를 지금 읽는다(요청 처음에 한 번). */
+  public Read read(Surface surface) {
+    return new Read(surface, killed(surface), enforced());
+  }
+
+  /** isBlocked와 같고, 한 번 읽은 스위치 값으로 본다(세지 않음). */
+  public static boolean isBlocked(CharacterResult result, Read read) {
+    return cause(result == null ? null : result.shapeVerdict(), read) != null;
+  }
+
+  /** blocks와 같고, 한 번 읽은 스위치 값으로 본다. 막으면 지표를 하나 센다(요청마다 한 번 부른다). */
+  public boolean blocks(CharacterResult result, Read read) {
+    var cause = cause(result == null ? null : result.shapeVerdict(), read);
+    if (cause == null) return false;
+    registry
+        .counter(
+            "loakraken.raw_shape_guard.blocked", "surface", read.surface().key(), "cause", cause)
+        .increment();
+    return true;
+  }
+
+  private static String cause(List<String> shapeVerdict, Read read) {
+    if (read.killed()) return "kill";
+    if (degraded(shapeVerdict)) return "degraded";
+    if (failed(shapeVerdict) && read.enforced()) return "shape";
+    return null;
+  }
+
   /** 막기만 켜져 있을 때 이 판정이 막히는가(끄기 스위치와 무관). DB 행처럼 화면 밖에서 판정만 볼 때 쓴다. */
   public static boolean failed(List<String> shapeVerdict) {
     return shapeVerdict != null && !shapeVerdict.isEmpty();

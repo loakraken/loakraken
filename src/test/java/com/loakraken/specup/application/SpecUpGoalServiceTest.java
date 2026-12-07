@@ -33,11 +33,30 @@ class SpecUpGoalServiceTest {
   private final RefiningMaterialPriceService materials = mock(RefiningMaterialPriceService.class);
   private final SpecUpService specUp = mock(SpecUpService.class);
 
+  /** 목의 switches()가 돌려주는 스위치 한 벌(요청마다 그때 값). 기본은 모두 꺼짐(전에 목 기본값과 같음). */
+  private SpecUpSwitches switches = switches(false);
+
+  private static SpecUpSwitches switches(boolean armGuard) {
+    return new SpecUpSwitches(
+        armGuard,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        SpecUpRemovedKinds.NONE,
+        com.loakraken.character.application.CombatPowerGuard.Read.open(
+            com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP));
+  }
+
   {
+    when(specUp.switches()).thenAnswer(invocation -> switches);
     // 실제 서비스는 점수 입력을 읽을 수 없을 때 null(앞 배치)이다. 목은 빈 목록(점수가 오르는 조합 없음)을 돌려주므로 null로 둔다.
-    when(specUp.stoneOrientations(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+    when(specUp.stoneOrientations(any(), any())).thenReturn(null);
     // 카르마 단계 스위치 꺼짐(Mockito 기본 0이면 0레벨에서 카르마 단계가 생긴다).
-    when(specUp.karmaPathLevel(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+    when(specUp.karmaPathLevel(any(), any())).thenReturn(null);
   }
 
   private final MemoryStore store = new MemoryStore();
@@ -299,21 +318,21 @@ class SpecUpGoalServiceTest {
   void 비용_규칙_버전이_바뀌면_추천_순서_캐시를_다시_쓰지_않는다() {
     var service = service(System::nanoTime);
     when(auctions.cachedGems()).thenReturn(gemCells(Instant.parse("2026-10-31T12:00:00Z"), false));
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v4");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v4");
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
         .isEqualTo(1);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "cache_hit").count())
         .isEqualTo(1);
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v5");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v5");
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
         .isEqualTo(2);
     // 목표 경로도 같은 키 규칙
     service.goal("목표테스트", new BigDecimal("3010"));
     var goals = store.saved.size();
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v6");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v6");
     service.goal("목표테스트", new BigDecimal("3010"));
     assertThat(store.saved).hasSize(goals + 1);
   }
@@ -347,7 +366,7 @@ class SpecUpGoalServiceTest {
   void 비용을_모르면_가장_큰_점프를_먼저_고른다() {
     equipment = List.of(armGuard(14));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -370,7 +389,7 @@ class SpecUpGoalServiceTest {
   void 점프_비용은_목표까지_단계_비용의_합이다() {
     equipment = List.of(armGuard(14));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -415,7 +434,7 @@ class SpecUpGoalServiceTest {
                     14, null, null, null, null, List.of(), List.of(), List.of(), List.of(), null,
                     List.of(), null, List.of(), null, List.of())));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -442,7 +461,8 @@ class SpecUpGoalServiceTest {
     assertThat(path.unknownCostSteps()).isZero();
     assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v8");
 
-    when(specUp.armGuardEnabled()).thenReturn(false);
+    switches = switches(false);
+
     var off = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     // 스위치를 끄면 완갑은 순서에 없다. 시세를 모르는 보석 단계는 고를 수 있고(PM 총괄 11-19 (B), 비용 있는 단계 뒤) 합계는 모름이다.
     assertThat(off.steps()).noneMatch(step -> step.kind().equals("ARM_GUARD"));

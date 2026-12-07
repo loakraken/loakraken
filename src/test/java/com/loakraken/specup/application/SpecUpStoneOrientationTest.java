@@ -104,14 +104,14 @@ class SpecUpStoneOrientationTest {
     when(profile.className()).thenReturn("블레이드");
     when(details.loadout()).thenReturn(ArmoryRawFixtures.loadout(raw));
     var off = new SpecUpKrakenScore(tables(), refine(), false);
-    assertThat(off.context(snapshot).unavailable()).isEqualTo("DISABLED");
-    var internal = off.internalContext(snapshot);
+    assertThat(off.context(snapshot, OPEN).unavailable()).isEqualTo("DISABLED");
+    var internal = off.internalContext(snapshot, OPEN);
     assertThat(internal.available()).isTrue();
     var on = new SpecUpKrakenScore(tables(), refine(), true);
     // 표시가 꺼져도 켠 것과 같은 배치.
     assertThat(SpecUpScoreCandidates.stoneOrientations(off, internal))
         .isNotNull()
-        .isEqualTo(SpecUpScoreCandidates.stoneOrientations(on, on.context(snapshot)));
+        .isEqualTo(SpecUpScoreCandidates.stoneOrientations(on, on.context(snapshot, OPEN)));
   }
 
   /**
@@ -138,9 +138,14 @@ class SpecUpStoneOrientationTest {
     when(profile.className()).thenReturn("블레이드");
     when(details.loadout()).thenReturn(ArmoryRawFixtures.loadout(raw));
     var on = new SpecUpKrakenScore(tables(), refine(), true);
-    assertThat(on.context(snapshot).unavailable()).isEqualTo("CHARACTER_DATA_UNREADABLE");
-    assertThat(on.internalContext(snapshot).available()).isFalse();
+    assertThat(on.context(snapshot, OPEN).unavailable()).isEqualTo("CHARACTER_DATA_UNREADABLE");
+    assertThat(on.internalContext(snapshot, OPEN).available()).isFalse();
   }
+
+  /** 끄기·막기 스위치가 모두 꺼진 한 번 읽은 값(막기 객체 없음과 같음). */
+  private static final com.loakraken.character.application.CombatPowerGuard.Read OPEN =
+      com.loakraken.character.application.CombatPowerGuard.Read.open(
+          com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP);
 
   private static final JsonMapper MAPPER = new JsonMapper();
 

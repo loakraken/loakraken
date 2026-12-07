@@ -6,6 +6,7 @@ import com.loakraken.character.domain.CharacterLoadout;
 import com.loakraken.character.domain.CharacterPosition;
 import com.loakraken.character.domain.CombatPowerRefineModel;
 import com.loakraken.character.domain.GemBaseAttack;
+import com.loakraken.character.domain.KrakenScoreBracelet;
 import com.loakraken.character.domain.KrakenScoreEngine;
 import com.loakraken.character.domain.KrakenScoreSupport;
 import java.math.BigDecimal;
@@ -62,9 +63,18 @@ public class SpecUpKrakenScore {
    * 입력에 읽지 못한 칸), SCORE_UNAVAILABLE(점수가 음수·수 아님). support = 서포터 점수식(서폿 스펙 포인트)으로 계산했는가 — 비교 기준 B도
    * 역할에 따라 점수 키만 바꾸고 후보는 같게 만든다.
    */
-  public record Context(JsonNode input, double before, String unavailable, boolean support) {
+  public record Context(
+      JsonNode input,
+      double before,
+      String unavailable,
+      boolean support,
+      KrakenScoreBracelet.Parts bracelet) {
+    Context(JsonNode input, double before, String unavailable, boolean support) {
+      this(input, before, unavailable, support, null);
+    }
+
     Context(JsonNode input, double before, String unavailable) {
-      this(input, before, unavailable, false);
+      this(input, before, unavailable, false, null);
     }
 
     boolean available() {
@@ -120,9 +130,38 @@ public class SpecUpKrakenScore {
           Double.NaN,
           com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
           support);
-    double before = score(input, support);
+    // 딜러는 바탕 입력의 팔찌 총배율 여덟 값을 문맥에 둔다: 후보마다 그 후보가 바꾸지 않는 곳만 읽는 값은 다시 쓴다(PM 총괄 12-07 (5) 팔찌 먼저).
+    var bracelet = support ? null : braceletParts(input, null, null);
+    double before = bracelet == null ? score(input, support) : dealer(input, bracelet);
     if (!usable(before)) return new Context(null, Double.NaN, "SCORE_UNAVAILABLE", support);
-    return new Context(input, before, null, support);
+    return new Context(input, before, null, support, bracelet);
+  }
+
+  /** 팔찌 총배율 여덟 값(before·written이 있으면 다시 쓰는 값). 재지 못하면 null(점수는 예전 길로 재어 같은 실패를 낸다). */
+  private KrakenScoreBracelet.Parts braceletParts(
+      JsonNode input, KrakenScoreBracelet.Parts before, Set<String> written) {
+    try {
+      return before == null
+          ? KrakenScoreBracelet.parts(input, tables)
+          : KrakenScoreBracelet.parts(input, tables, before, written);
+    } catch (RuntimeException exception) {
+      return null;
+    }
+  }
+
+  private double dealer(JsonNode input, KrakenScoreBracelet.Parts bracelet) {
+    try {
+      return KrakenScoreEngine.dealerScore(input, tables, bracelet);
+    } catch (RuntimeException exception) {
+      return Double.NaN;
+    }
+  }
+
+  /** writes의 경로를 '.'으로 이은 바뀐 곳(KrakenScoreBracelet.SECTIONS와 같은 표기). */
+  static Set<String> sections(String[][] paths) {
+    var out = new java.util.LinkedHashSet<String>();
+    for (var path : paths) out.add(String.join(".", path));
+    return out;
   }
 
   /**
@@ -169,8 +208,9 @@ public class SpecUpKrakenScore {
               context, loadout, Map.of("GEM_LEVEL:" + change.slot(), List.of(change)), Map.of());
       return scored == null ? null : scored.score() - context.before();
     }
-    var copy = edited(copyFor(context.input(), writes(change)), loadout, change);
-    return rescore(context, copy, copy != null);
+    var written = writes(change);
+    var copy = edited(copyFor(context.input(), written), loadout, change);
+    return rescore(context, copy, copy != null, written);
   }
 
   /**
@@ -284,11 +324,12 @@ public class SpecUpKrakenScore {
           cache.computeIfAbsent(
               key,
               k -> {
-                var copy = copyFor(context.input(), new String[][] {{"arkGrid"}});
+                var written = new String[][] {{"arkGrid"}};
+                var copy = copyFor(context.input(), written);
                 boolean applied =
                     arkGridCore(copy, loadout, slotIndex, grade, outcome.point())
                         && gemEffects(copy, outcome);
-                var value = rescore(context, copy, applied);
+                var value = rescore(context, copy, applied, written);
                 return value == null ? Double.NaN : value;
               });
       if (Double.isNaN(delta)) return null;
@@ -359,16 +400,23 @@ public class SpecUpKrakenScore {
   /** 점수 입력에서 만든 후보 하나를 적용한 Δ점수(반올림 전). 계산할 수 없으면 null. */
   Double delta(Context context, Edit edit) {
     if (context == null || !context.available() || edit == null) return null;
-    var copy = edited(copyFor(context.input(), writes(edit)), edit);
-    return rescore(context, copy, copy != null);
+    var written = writes(edit);
+    var copy = edited(copyFor(context.input(), written), edit);
+    return rescore(context, copy, copy != null, written);
   }
 
-  /** 점수 입력에서 만든 후보 edit가 쓰는 곳(writes(Change)와 같은 뜻). */
+  /**
+   * 점수 입력에서 만든 후보 edit가 쓰는 곳(writes(Change)와 같은 뜻). 연마는 그 부위만 쓴다(polish가
+   * armory.accessory.부위.option만 바꿈). 부위가 없으면 장신구 전체(예전 경로).
+   */
   static String[][] writes(Edit edit) {
     return switch (edit) {
       case Karma karma -> new String[][] {{"arkPassive", "enlightenment"}};
       case Stone stone -> new String[][] {{"engraving"}, {"armory", "abilityStone"}};
-      case Polish polish -> new String[][] {{"armory", "accessory"}};
+      case Polish polish ->
+          polish.slot() == null
+              ? new String[][] {{"armory", "accessory"}}
+              : new String[][] {{"armory", "accessory", polish.slot()}};
       case Avatar avatar -> new String[][] {{"avatar"}};
     };
   }
@@ -533,9 +581,18 @@ public class SpecUpKrakenScore {
     return true;
   }
 
-  private Double rescore(Context context, ObjectNode copy, boolean applied) {
+  /**
+   * 후보 사본의 Δ점수. written은 사본을 만든 경로(writes)다. 딜러이고 문맥에 바탕 팔찌 값이 있으면 후보가 바꾸지 않은 곳만 읽는 팔찌 값을 다시 쓴다.
+   * 모르는 경로가 있거나 경로가 없으면 KrakenScoreBracelet이 모두 새로 잰다. 점수 값은 예전과 비트까지 같다.
+   */
+  private Double rescore(Context context, ObjectNode copy, boolean applied, String[][] written) {
     if (!applied) return null;
-    double after = score(copy, context.support());
+    double after;
+    if (context.support() || context.bracelet() == null) after = score(copy, context.support());
+    else {
+      var bracelet = braceletParts(copy, context.bracelet(), sections(written));
+      after = bracelet == null ? score(copy, false) : dealer(copy, bracelet);
+    }
     return usable(after) ? after - context.before() : null;
   }
 

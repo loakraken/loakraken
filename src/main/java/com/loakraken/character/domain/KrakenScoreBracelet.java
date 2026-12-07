@@ -6,6 +6,7 @@ import static com.loakraken.character.domain.KrakenScoreEngine.truthy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,25 +36,130 @@ public final class KrakenScoreBracelet {
    * devilDamageEnabled): 켜면 진피 비에 팔찌 옵션의 악마 피해 배율을 더 곱한다. 점수(d6)는 늘 꺼진 값이다.
    */
   public static double total(JsonNode e, KrakenScoreEngine.Tables tables, boolean devil) {
+    return parts(e, tables, devil, null, null).total();
+  }
+
+  /**
+   * 팔찌 총배율의 여덟 값(곱하는 순서 그대로). one이면 팔찌가 없거나 티어·옵션이 없어 총배율이 1이다. total()은 예전 총배율과 같은 식·같은 순서로 곱한다.
+   */
+  public record Parts(
+      boolean one,
+      double g,
+      double p,
+      double r,
+      double w,
+      double speed,
+      double i,
+      double staggered,
+      double x) {
+    static final Parts ONE = new Parts(true, 1, 1, 1, 1, 1, 1, 1, 1);
+
+    public double total() {
+      return one ? 1 : g * p * r * w * speed * i * staggered * x;
+    }
+  }
+
+  /** 점수 입력의 팔찌 총배율 여덟 값(점수의 총배율, 악마 피해 끔). */
+  public static Parts parts(JsonNode e, KrakenScoreEngine.Tables tables) {
+    return parts(e, tables, false, null, null);
+  }
+
+  /**
+   * 바탕 입력의 값 before를 다시 쓰는 팔찌 총배율 여덟 값(PM 총괄 12-07 (5) 팔찌 먼저). written은 e가 바탕 입력에서 바뀐 곳(점수 입력 맨
+   * 위부터의 경로를 '.'으로 이은 것)이다. 바뀐 곳이 그 값이 읽는 곳({@link #READS})과 겹치지 않으면 before의 값을 그대로 쓰고, 겹치면 새로 잰다.
+   * 값은 입력과 표만으로 정해지므로 다시 쓴 값은 새로 잰 값과 비트까지 같고, 곱하는 순서도 같다.
+   *
+   * <p>닫힌 쪽으로 안전하게: before가 없거나, written이 비었거나, 모르는 곳({@link #SECTIONS} 밖, 팔찌 자신 포함)이 있으면 모두 새로 잰다.
+   */
+  public static Parts parts(
+      JsonNode e, KrakenScoreEngine.Tables tables, Parts before, Set<String> written) {
+    return parts(e, tables, false, reusable(before, written) ? before : null, written);
+  }
+
+  /** before를 다시 쓸 수 있는가: before가 있고, 바뀐 곳이 있으며 모두 아는 곳이다. */
+  static boolean reusable(Parts before, Set<String> written) {
+    return before != null && written != null && !written.isEmpty() && SECTIONS.containsAll(written);
+  }
+
+  /**
+   * 스펙업 줄이 점수 입력에서 바꾸는 곳(SpecUpKrakenScore.writes와 같은 경로). 팔찌(armory.accessory.bangle)와 그 밖의
+   * 곳(stats·profile· skills·arkPassive.evolution 등)은 줄이 바꾸지 않으므로 넣지 않는다 — 바뀌면 모르는 곳이라 모두 새로 잰다.
+   */
+  public static final Set<String> SECTIONS =
+      Set.of(
+          "gem",
+          "engraving",
+          "armory.equipment",
+          "armory.abilityStone",
+          "armory.accessory.necklace",
+          "armory.accessory.earing1",
+          "armory.accessory.earing2",
+          "armory.accessory.ring1",
+          "armory.accessory.ring2",
+          "arkGrid",
+          "arkPassive.enlightenment",
+          "avatar");
+
+  /**
+   * 값마다 읽는 곳(SECTIONS 가운데). 코드에서 읽는 경로를 따라 정했고, 망설여지면 읽는다고 둔다. g(공격력 비)는 거의 모든 곳을 읽어 늘 새로 잰다. r·i·
+   * staggered는 팔찌와 특성(stats)만 읽어 아는 곳을 읽지 않는다. 시험이 고정 자료마다 읽지 않는 곳을 다른 자료의 것·빈 값으로 바꿔도 값이 비트까지 같은지
+   * 모두 본다.
+   */
+  public static final Map<String, Set<String>> READS =
+      Map.of(
+          "g", SECTIONS,
+          "p", Set.of("armory.equipment", "armory.accessory.necklace", "arkGrid"),
+          "r", Set.of(),
+          "w",
+              Set.of(
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "arkGrid",
+                  "engraving",
+                  "arkPassive.enlightenment",
+                  "armory.abilityStone"),
+          "speed",
+              Set.of("arkGrid", "engraving", "arkPassive.enlightenment", "armory.abilityStone"),
+          "i", Set.of(),
+          "staggered", Set.of(),
+          "x", Set.of("engraving"));
+
+  /** before의 값 name을 다시 쓰는가(before가 null이면 아니다). */
+  private static boolean keep(Parts before, Set<String> written, String name) {
+    if (before == null) return false;
+    for (var section : READS.get(name)) if (written.contains(section)) return false;
+    return true;
+  }
+
+  private static Parts parts(
+      JsonNode e,
+      KrakenScoreEngine.Tables tables,
+      boolean devil,
+      Parts before,
+      Set<String> written) {
     var n = bangle(e);
     var l = n == null ? List.<String>of() : strings(n.path("option"));
-    if (n == null || !truthy(n.path("tier")) || l.isEmpty()) return 1;
+    if (n == null || !truthy(n.path("tier")) || l.isEmpty()) return Parts.ONE;
+    // 팔찌는 아는 곳이 아니라 다시 쓰는 줄에서 바뀌지 않는다: 바탕이 1이었으면 여기에 오지 않는다. 그래도 어긋나면 모두 새로 잰다.
+    if (before != null && before.one()) before = null;
     var tier = n.path("tier");
     var entries = new ArrayList<JsonNode>();
     for (var option : l) entries.add(entry(tables, tier, option));
-    var stats = optionStats(n, tables);
-    double g = attackRatio(e, tables, l, tier);
-    double p = addDamageRatio(e, tables);
-    double r = statRatio(e, stats);
+    double g = keep(before, written, "g") ? before.g() : attackRatio(e, tables, l, tier);
+    double p = keep(before, written, "p") ? before.p() : addDamageRatio(e, tables);
+    double r = keep(before, written, "r") ? before.r() : statRatio(e, optionStats(n, tables));
     // 속도(공격·이동)는 처음 필요할 때 한 번만 잰다(S5a, PM 총괄 12-07): 예전에는 치적, 질풍노도 치피, 공속 비가 각자 다시 쟀다. 같은 입력의
     // 순수 계산이라 값은 같다.
     var speeds = new SpeedsOnce(e, tables);
-    double w = critRatio(e, tables, entries, speeds);
-    double speed = speedRatio(entries, speeds);
-    double i = finalDamage(e, tables, devil);
-    double staggered = 1 + (product(entries, "staggeredTargetDmg") - 1) * .25;
-    double x = fallbackRatio(e, tables, l, entries, tier);
-    return g * p * r * w * speed * i * staggered * x;
+    double w = keep(before, written, "w") ? before.w() : critRatio(e, tables, entries, speeds);
+    double speed = keep(before, written, "speed") ? before.speed() : speedRatio(entries, speeds);
+    double i = keep(before, written, "i") ? before.i() : finalDamage(e, tables, devil);
+    double staggered =
+        keep(before, written, "staggered")
+            ? before.staggered()
+            : 1 + (product(entries, "staggeredTargetDmg") - 1) * .25;
+    double x = keep(before, written, "x") ? before.x() : fallbackRatio(e, tables, l, entries, tier);
+    return new Parts(false, g, p, r, w, speed, i, staggered, x);
   }
 
   // ---------------------------------------------------------------- 공격력 비(85041 ZQ·Gg·kj)

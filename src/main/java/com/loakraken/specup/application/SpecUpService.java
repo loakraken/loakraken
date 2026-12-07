@@ -1097,6 +1097,9 @@ public class SpecUpService {
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
     var coreSwapScores = new HashMap<String, Double>();
+    // 스톤 줄의 Δ크라켄 점수(반올림 전)는 배치를 고를 때 이미 쟀다. 줄 id → 그 값을 두고 아래에서 다시 재지 않는다(같은 문맥·같은 레벨의 순수 계산이라
+    // 값은 같다, 정리 PR 12-07).
+    var stoneScores = new HashMap<String, Double>();
     others(
         snapshot,
         planned,
@@ -1105,6 +1108,7 @@ public class SpecUpService {
         fill,
         coreSwaps,
         coreSwapScores,
+        stoneScores,
         reads,
         sw,
         only == null ? null : only.split(":", 2)[0]);
@@ -1157,7 +1161,7 @@ public class SpecUpService {
       // 코어 젬 교체 줄의 Δ크라켄 점수는 교체 끝 분포의 기대값(같은 목록 만들기 안에서 같은 끝은 한 번만 잼, 계획 (a) 2단계).
       var raw =
           swap == null
-              ? krakenDelta(krakenContext, loadout, plan)
+              ? krakenDelta(krakenContext, loadout, plan, stoneScores)
               : kraken.coreSwapDelta(
                   krakenContext,
                   loadout,
@@ -1568,7 +1572,14 @@ public class SpecUpService {
    */
   /** 반올림 전 Δ크라켄 점수(응답 값은 round2). */
   private Double krakenDelta(
-      SpecUpKrakenScore.Context context, CharacterLoadout loadout, Planned plan) {
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Planned plan,
+      Map<String, Double> stoneScores) {
+    if (plan.kraken() instanceof SpecUpKrakenScore.Stone) {
+      var known = stoneScores.get(plan.id());
+      if (known != null) return known;
+    }
     // 완갑은 Δ크라켄 점수도 비운다(핫픽스 v0.3.9.2, PM 총괄 11-09: 비교 기준 대조 전). 방어구 재련은 비교 기준과 같아 그대로 둔다.
     if (plan.change() != null && plan.change().kind() == Kind.ARM_GUARD) return null;
     return plan.kraken() != null
@@ -2686,6 +2697,7 @@ public class SpecUpService {
       MarketAuctionService.PolishFill fill,
       Map<String, CorePointPricing.Swap> coreSwaps,
       Map<String, Double> coreSwapScores,
+      Map<String, Double> stoneScores,
       SpecUpMarketReads reads,
       SpecUpSwitches sw,
       String asked) {
@@ -2733,7 +2745,8 @@ public class SpecUpService {
       else planned.add(Planned.line("KARMA_LEVEL", "카르마 레벨"));
     }
     if (asks(asked, "ABILITY_STONE")) {
-      var stoneRows = scored ? SpecUpScoreCandidates.stone(kraken, context, loadout) : null;
+      var stoneRows =
+          scored ? SpecUpScoreCandidates.stone(kraken, context, loadout, stoneScores) : null;
       if (stoneRows != null) planned.addAll(stoneRows);
       else planned.add(Planned.line("ABILITY_STONE", "어빌리티 스톤 교체"));
     }

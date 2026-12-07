@@ -33,6 +33,7 @@ class SpecUpAdvancedRefineSwitchIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SWITCH);
+    specUp.rebindSwitchesForTest();
   }
 
   private static CharacterLoadout.Equipment uphwaArmor() {
@@ -58,6 +59,7 @@ class SpecUpAdvancedRefineSwitchIntegrationTest {
         .getPropertySources()
         .addFirst(
             new MapPropertySource(SWITCH, Map.of("spec-up.advanced-refine-cost.enabled", "true")));
+    specUp.rebindSwitchesForTest();
     var onSwitches = specUp.switches();
     var on = specUp.advancedRefineCost(item, 10, 11, Optional.empty(), new Instant[1], onSwitches);
     var onKey = specUp.costRuleVersions(onSwitches);

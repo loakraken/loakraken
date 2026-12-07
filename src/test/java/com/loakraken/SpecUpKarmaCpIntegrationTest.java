@@ -62,6 +62,7 @@ class SpecUpKarmaCpIntegrationTest {
   @MockitoBean MarketAuctionService auctions;
   @Autowired com.loakraken.character.application.CombatPowerSimulationService simulator;
   @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -113,6 +114,7 @@ class SpecUpKarmaCpIntegrationTest {
             .addFirst(
                 new org.springframework.core.env.MapPropertySource(
                     source, java.util.Map.of("spec-up.karma-cp.enabled", String.valueOf(on))));
+        specUp.rebindSwitchesForTest();
         JsonNode row = null;
         for (var candidate : guide(DEALER, "&sort=DELTA&limit=200").path("candidates"))
           if ("KARMA_LEVEL:30".equals(candidate.path("id").asText())) row = candidate;
@@ -132,6 +134,7 @@ class SpecUpKarmaCpIntegrationTest {
       }
     } finally {
       environment.getPropertySources().remove(source);
+      specUp.rebindSwitchesForTest();
     }
   }
 

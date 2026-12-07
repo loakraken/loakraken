@@ -63,6 +63,7 @@ class SpecUpRemovedKindsIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SWITCH);
+    specUp.rebindSwitchesForTest();
   }
 
   private void removed(String value) {
@@ -71,6 +72,7 @@ class SpecUpRemovedKindsIntegrationTest {
       environment
           .getPropertySources()
           .addFirst(new MapPropertySource(SWITCH, Map.of("spec-up.removed-kinds", value)));
+    specUp.rebindSwitchesForTest();
   }
 
   /** 목록(캐시를 거치지 않는 줄 상세 길: 모든 재련 단계)과 추천 순서 두 기준을 글로 남긴다. */

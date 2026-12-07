@@ -6,7 +6,7 @@ import java.util.Objects;
 /**
  * 스펙업 스위치를 요청 하나가 처음에 한 번 읽은 값(PM 총괄 12-07 S8). 줄·후보마다 설정(Environment)을 다시 읽으면 목록·줄 상세 요청 표본의 약 5%가
  * 설정 읽기였다. 요청 입구(목록·줄 상세·추천 순서·목표 경로)와 요청 밖 일(예열)이 일을 시작할 때 {@link SpecUpService#switches()}로 한 벌
- * 만들어 아래로 넘긴다. 다음 요청은 새로 읽으므로 스위치를 바꾸면 다음 요청부터 적용된다(지금과 같음).
+ * 받아 아래로 넘긴다. S12(PM 총괄 12-07)부터 이 한 벌은 api가 시작할 때 한 번 읽는다 — 스위치는 환경 변수·yaml에서만 오고 api를 다시 띄워야 바뀐다.
  *
  * @param armGuard 팔 보호구(완갑) 재련 줄·단계(spec-up.arm-guard.enabled, 기본 켬).
  * @param advancedRefineCost 상급 재련 기대 비용(#1081, spec-up.advanced-refine-cost.enabled, 기본 끔). 꺼져 있으면

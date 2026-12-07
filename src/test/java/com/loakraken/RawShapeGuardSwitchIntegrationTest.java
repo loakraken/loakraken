@@ -65,6 +65,7 @@ class RawShapeGuardSwitchIntegrationTest {
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
   @Autowired io.micrometer.core.instrument.MeterRegistry meters;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
@@ -74,6 +75,7 @@ class RawShapeGuardSwitchIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SWITCHES);
+    specUp.rebindSwitchesForTest();
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("*형태가드*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
@@ -82,6 +84,7 @@ class RawShapeGuardSwitchIntegrationTest {
   private void switches(Map<String, Object> values) {
     environment.getPropertySources().remove(SWITCHES);
     environment.getPropertySources().addFirst(new MapPropertySource(SWITCHES, values));
+    specUp.rebindSwitchesForTest();
   }
 
   @Test
@@ -169,6 +172,7 @@ class RawShapeGuardSwitchIntegrationTest {
 
     // 끄면 돌아온다(같은 캐시).
     environment.getPropertySources().remove(SWITCHES);
+    specUp.rebindSwitchesForTest();
     assertThat(search().toString()).doesNotContain(CODE);
     assertThat(surfaces(target).toString()).doesNotContain(CODE);
   }
@@ -186,8 +190,9 @@ class RawShapeGuardSwitchIntegrationTest {
   }
 
   /**
-   * 스펙업 끄기(combat-power.kill.spec-up)는 다음 요청부터 목록·줄 상세·추천 순서·목표 경로를 막고, 캐시에 있는 캐릭터면 공식 호출이 하나도
-   * 없다(PM 총괄 12-07 S8 (c), 끄기 = 공식 호출 0). 스위치는 요청 처음에 한 번 읽은 값으로 본다. 끄면 다음 요청부터 돌아온다.
+   * 스펙업 끄기(combat-power.kill.spec-up)는 목록·줄 상세·추천 순서·목표 경로를 막고, 캐시에 있는 캐릭터면 공식 호출이 하나도 없다(PM 총괄
+   * 12-07 S8 (c), 끄기 = 공식 호출 0). 스위치는 api가 시작할 때 한 번 읽는다(S12): 운영에서는 설정을 바꾸고 api를 다시 띄우면 켜지고, 이 시험은
+   * 시험 전용 다시 읽기로 그 시작을 흉내 낸다. 끄고 다시 읽으면 돌아온다.
    */
   @Test
   void 스펙업_끄기를_켜면_캐시된_캐릭터의_스펙업_화면이_공식_호출_없이_막힌다() throws Exception {
@@ -227,6 +232,7 @@ class RawShapeGuardSwitchIntegrationTest {
     assertThat(officialCalls()).isEqualTo(officialBefore);
 
     environment.getPropertySources().remove(SWITCHES);
+    specUp.rebindSwitchesForTest();
     assertThat(
             ok(get("/api/v1/characters/spec-up?characterName=" + encode(NAME) + "&limit=5"))
                 .path("candidates")
@@ -308,6 +314,7 @@ class RawShapeGuardSwitchIntegrationTest {
   void 카드_끄기로_비운_효율_랭킹은_이유를_내고_꺼져_있으면_필드가_없다() throws Exception {
     for (var path : List.of("/api/v1/rankings/bracelets", "/api/v1/rankings/ark-grid-gems")) {
       environment.getPropertySources().remove(SWITCHES);
+      specUp.rebindSwitchesForTest();
       var open = ok(get(path));
       assertThat(open.has("unavailableReasonCode")).as(path).isFalse();
 

@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component;
  *   <li>화면별 끄기 스위치({@code combat-power.kill.<화면>})가 켜져 있으면 원문과 상관없이 막는다.
  * </ul>
  *
- * 스위치는 요청마다 읽는다(조회·캐시 때가 아님) — 켜면 다음 요청부터 캐시 만료를 기다리지 않고 적용된다. 막으면 이유 코드는 늘 {@link
+ * 스위치는 조회·캐시 때가 아니라 화면을 낼 때 본다 — 설정을 켜고 api를 다시 띄우면 캐시 만료를 기다리지 않고 첫 요청부터 적용된다(실행 중에 설정 원천을 바꾸는 곳은
+ * 없다). 스펙업 화면은 api가 시작할 때 한 번 읽은 값을 쓴다(PM 총괄 12-07 S12). 막으면 이유 코드는 늘 {@link
  * CombatPowerReasons#GAME_UPDATE_UNSUPPORTED}이다. 지표 {@code
  * loakraken.raw_shape_guard.blocked{surface, cause}}(값 고정, 이름 없음).
  */
@@ -71,8 +72,8 @@ public class CombatPowerGuard {
   }
 
   /**
-   * 한 화면의 끄기·막기 스위치를 한 번 읽은 값. 요청 하나가 처음에 한 번 읽어 넘긴다(줄마다 설정을 다시 읽지 않게, PM 총괄 12-07 S8). 다음 요청은 새로
-   * 읽으므로 스위치를 바꾸면 다음 요청부터 적용된다(지금과 같음).
+   * 한 화면의 끄기·막기 스위치를 한 번 읽은 값. 넘겨 받은 곳은 줄마다 설정을 다시 읽지 않는다(PM 총괄 12-07 S8). 스펙업 화면은 api가 시작할 때 한 번
+   * 읽어 둔다(S12).
    */
   public record Read(Surface surface, boolean killed, boolean enforced) {
     public Read {

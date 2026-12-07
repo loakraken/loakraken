@@ -64,6 +64,15 @@ class ValkeyCharacterCacheBytesTest {
           "g01", "g02", "g03", "g04", "g05", "g06", "g07", "l01", "l02", "l03", "l04", "l05", "l06",
           "l07", "m01", "m02", "m03", "m04", "m05");
 
+  /** 장비 원문 고정 자료(공식 응답 모양): 가장 큰 아바타 원문들(캐시 글 약 10만 자)을 포함한다. */
+  private static final List<String> RAWS =
+      List.of(
+          "fixtures/armory-guard-full.json",
+          "combat-power/avatar-grade-high-20261129.json",
+          "combat-power/avatar-grade-real-20261129.json",
+          "combat-power/avatar-grade-mid-20261129.json",
+          "combat-power/avatar-grade-no-armguard-20261129.json");
+
   @Test
   void 메모가_켜지면_같은_키에_바이트_GET_한_번으로_읽고_글로_받지_않는다() {
     var bytes = MAPPER.writeValueAsString(armory(Instant.EPOCH)).getBytes(StandardCharsets.UTF_8);
@@ -156,7 +165,10 @@ class ValkeyCharacterCacheBytesTest {
         .containsEntry("bad byte outside string", false);
   }
 
-  /** 고정 자료 전부(점수 고정 자료 19벌과 큰 원문 한 벌, 장비 결과와 원정대 포함 결과): 바이트 길의 값이 글 길의 값과 글자까지 같다. */
+  /**
+   * 고정 자료 전부(점수 고정 자료 19벌과 장비 원문 5벌, 장비 결과와 원정대 포함 결과): 바이트 길의 값이 글 길의 값과 글자까지 같고, 두 번째 읽기는 들고 있는
+   * 값을 쓴다.
+   */
   @Test
   void 고정_자료_전부에서_바이트_길과_글_길이_같다() throws Exception {
     var sizes = new ArrayList<String>();
@@ -168,15 +180,15 @@ class ValkeyCharacterCacheBytesTest {
           MAPPER.readTree(
               new ClassPathResource("kraken-score/" + id + ".json")
                   .getContentAsString(StandardCharsets.UTF_8)));
-    docs.put(
-        "armory-guard-full",
-        MAPPER
-            .createObjectNode()
-            .set(
-                "raw",
-                MAPPER.readTree(
-                    new ClassPathResource("fixtures/armory-guard-full.json")
-                        .getContentAsString(StandardCharsets.UTF_8))));
+    for (var file : RAWS)
+      docs.put(
+          file.substring(file.lastIndexOf('/') + 1, file.length() - ".json".length()),
+          MAPPER
+              .createObjectNode()
+              .set(
+                  "raw",
+                  MAPPER.readTree(
+                      new ClassPathResource(file).getContentAsString(StandardCharsets.UTF_8))));
     for (var doc : docs.entrySet()) {
       var raw = doc.getValue().path("raw");
       JsonNode input;
@@ -207,9 +219,13 @@ class ValkeyCharacterCacheBytesTest {
                 + "b");
         var string = new Path(false, bytes);
         var memo = new Path(true, bytes);
+        CharacterResult held = null;
         for (int read = 0; read < 2; read++) {
           var expected = summary ? string.cache.find("모험가") : string.cache.findArmory("모험가");
           var actual = summary ? memo.cache.find("모험가") : memo.cache.findArmory("모험가");
+          // 실제 장비는 모두 바이트 한도 안이라 두 번째 읽기는 들고 있는 값을 그대로 쓴다.
+          if (read == 0) held = actual.orElseThrow();
+          else assertThat(actual.orElseThrow()).as(doc.getKey() + " 다시 씀").isSameAs(held);
           assertThat(expected).as(doc.getKey()).isPresent();
           assertThat(actual).as(doc.getKey()).isEqualTo(expected);
           assertThat(MAPPER.writeValueAsString(actual.orElseThrow()))
@@ -222,7 +238,7 @@ class ValkeyCharacterCacheBytesTest {
       }
     }
     System.out.println("character cache sizes: " + sizes);
-    assertThat(checked).isEqualTo(2 * (IDS.size() + 1));
+    assertThat(checked).isEqualTo(2 * (IDS.size() + RAWS.size()));
   }
 
   /** 한 길(메모 켬 = 바이트, 꺼짐 = 글)의 모의 Valkey와 캐시. 같은 값을 계속 낸다. */

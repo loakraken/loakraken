@@ -327,6 +327,8 @@ services:
       SPEC_UP_REMOVED_KINDS: ${SPEC_UP_REMOVED_KINDS:-}
       # 경매장 스위치(2부 대비). 기본 켬. 2부 날 공식 경매장이 닫히면 false(정확히 false일 때만 꺼짐): 경매장 공식 호출 0, 보석 비용 PRICE_PENDING.
       MARKET_AUCTION_ENABLED: ${MARKET_AUCTION_ENABLED:-true}
+      # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(최근 32벌, 약 15MB). 기본 켬. false·off면 매번 풀어 예전과 똑같다(되돌리기 스위치, api 재시작). 지표 loakraken.character.snapshot_memo.
+      CHARACTER_SNAPSHOT_MEMO_ENABLED: ${CHARACTER_SNAPSHOT_MEMO_ENABLED:-true}
       # 거래소 일별 시세 표 보관 기간(#1337). 기본 off(정확히 true·on일 때만 켜짐). 켜면 하루 한 번 days일보다 오래된 날짜를 지운다. days는 366 이상.
       MARKET_PRICE_RETENTION_ENABLED: ${MARKET_PRICE_RETENTION_ENABLED:-off}
       MARKET_PRICE_RETENTION_DAYS: ${MARKET_PRICE_RETENTION_DAYS:-400}

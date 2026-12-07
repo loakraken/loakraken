@@ -24,6 +24,21 @@ public class CharacterMetrics {
         .increment();
   }
 
+  /**
+   * 캐릭터 결과를 푼 값을 다시 썼는지(loakraken.character.snapshot_memo{kind, outcome}, PM 총괄 12-07 S6). kind는
+   * summary·armory(그 밖은 other), outcome은 reused(들고 있던 값)·parsed(새로 품). 메모 스위치가 꺼져 있으면 남기지 않는다.
+   */
+  public void snapshotMemo(String kind, boolean reused) {
+    registry
+        .counter(
+            "loakraken.character.snapshot_memo",
+            "kind",
+            "summary".equals(kind) || "armory".equals(kind) ? kind : "other",
+            "outcome",
+            reused ? "reused" : "parsed")
+        .increment();
+  }
+
   /** 캐시 키 종류 태그의 닫힌 집합. 그 밖의 값은 other. */
   static final java.util.Set<String> CACHE_KINDS =
       java.util.Set.of("summary", "armory", "siblings", "missing");

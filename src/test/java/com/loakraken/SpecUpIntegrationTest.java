@@ -84,7 +84,7 @@ class SpecUpIntegrationTest {
     SiteNames.assertAbsent(response.body());
     var data = mapper.readTree(response.body()).path("data");
     assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-v3");
-    assertThat(data.path("simulatorRuleVersion").asText()).isEqualTo("combat-power-sim-v8");
+    assertThat(data.path("simulatorRuleVersion").asText()).isEqualTo("combat-power-sim-v9");
     assertThat(data.path("combatPower").decimalValue()).isEqualByComparingTo("3000.00");
     assertThat(data.path("sort").asText()).isEqualTo("EFFICIENCY");
     // 추천 순서 KRAKEN 스위치(spec-up.support-order.enabled)가 꺼져 있으면 false.

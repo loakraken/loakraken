@@ -946,8 +946,10 @@ public class CombatPowerSimulationService {
         var running = pass.running();
         var delta = before == null ? null : running.subtract(before);
         // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음).
-        // before는 공식 값이라 그대로.
-        boolean blocked = forcedReason != null;
+        // before는 공식 값이라 그대로. 역할로 막힌 서포터·판정 불가도 같다(PM 총괄 12-08 04:23): 공식 값을 after로, 0.00을 delta로
+        // 내면
+        // '예상 전투력'·'변화 없음'으로 읽힌다.
+        boolean blocked = roleReason != null;
         return new Result(
             result.details().profile().characterName(),
             result.fetchedAt(),

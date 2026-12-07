@@ -6,7 +6,7 @@ package com.loakraken.common.api;
  */
 public final class EfficiencyRuleVersions {
   /** 전투력 시뮬레이터(팔찌 효율 포함) 규칙 버전. */
-  public static final String COMBAT_POWER_SIM = "combat-power-sim-v8";
+  public static final String COMBAT_POWER_SIM = "combat-power-sim-v9";
 
   /** 아크 그리드 효율 규칙 버전. combat-power/ark-grid-coefficients.json의 ruleVersion과 같아야 한다(시작 때 확인). */
   public static final String ARK_GRID = "ark-grid-efficiency-v1";

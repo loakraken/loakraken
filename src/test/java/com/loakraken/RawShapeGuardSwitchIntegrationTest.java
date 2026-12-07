@@ -65,6 +65,7 @@ class RawShapeGuardSwitchIntegrationTest {
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired ConfigurableEnvironment environment;
+  @Autowired io.micrometer.core.instrument.MeterRegistry meters;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
   private final JsonMapper mapper = new JsonMapper();
@@ -184,8 +185,73 @@ class RawShapeGuardSwitchIntegrationTest {
     org.mockito.Mockito.verifyNoInteractions(detailsPort);
   }
 
+  /**
+   * 스펙업 끄기(combat-power.kill.spec-up)는 다음 요청부터 목록·줄 상세·추천 순서·목표 경로를 막고, 캐시에 있는 캐릭터면 공식 호출이 하나도
+   * 없다(PM 총괄 12-07 S8 (c), 끄기 = 공식 호출 0). 스위치는 요청 처음에 한 번 읽은 값으로 본다. 끄면 다음 요청부터 돌아온다.
+   */
+  @Test
+  void 스펙업_끄기를_켜면_캐시된_캐릭터의_스펙업_화면이_공식_호출_없이_막힌다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    var card = search();
+    var target = card.at("/combatPower").decimalValue().add(BigDecimal.ONE).toBigInteger();
+    var open = surfaces(target);
+    var candidateId = open.get("guide").path("candidates").get(0).path("id").asText();
+    assertThat(candidateDetail(candidateId).statusCode()).isEqualTo(200);
+    var krakenPath = "/api/v1/characters/spec-up/path?limit=1&sort=KRAKEN&characterName=";
+    assertThat(ok(get(krakenPath + encode(NAME))).toString()).doesNotContain(CODE);
+
+    org.mockito.Mockito.clearInvocations(detailsPort);
+    double officialBefore = officialCalls();
+    switches(Map.of("combat-power.kill.spec-up", "true"));
+
+    var guide = ok(get("/api/v1/characters/spec-up?characterName=" + encode(NAME) + "&limit=5"));
+    assertThat(guide.path("candidates").size()).isZero();
+    assertThat(guide.path("krakenSortUnavailableReason").asText()).isEqualTo(CODE);
+    var detail = candidateDetail(candidateId);
+    assertThat(detail.statusCode()).as(detail.body()).isEqualTo(404);
+    for (var path :
+        List.of(
+            "/api/v1/characters/spec-up/path?limit=1&characterName=" + encode(NAME),
+            krakenPath + encode(NAME),
+            "/api/v1/characters/spec-up/goal?characterName="
+                + encode(NAME)
+                + "&targetCombatPower="
+                + target)) {
+      var blocked = ok(get(path));
+      assertThat(blocked.path("stopReasonCode").asText()).as(path).isEqualTo(CODE);
+      assertThat(blocked.path("steps").size()).as(path).isZero();
+      assertThat(blocked.path("finalCombatPower").isNull()).as(path).isTrue();
+    }
+    // 끄기 = 공식 호출 0: 캐릭터는 캐시에서 읽고 공식 조회·공식 요청 지표가 그대로다.
+    org.mockito.Mockito.verifyNoInteractions(detailsPort);
+    assertThat(officialCalls()).isEqualTo(officialBefore);
+
+    environment.getPropertySources().remove(SWITCHES);
+    assertThat(
+            ok(get("/api/v1/characters/spec-up?characterName=" + encode(NAME) + "&limit=5"))
+                .path("candidates")
+                .size())
+        .isPositive();
+    assertThat(candidateDetail(candidateId).statusCode()).isEqualTo(200);
+  }
+
+  /** 공식 호출 수: 게이트가 허가한 사용자 요청 호출과 공식 응답 수(모든 경로). */
+  private double officialCalls() {
+    double total = 0;
+    for (var timer : meters.find("loakraken.lostark.requests").timers()) total += timer.count();
+    for (var counter : meters.find("loakraken.lostark.calls").counters())
+      if (!"background".equals(counter.getId().getTag("origin"))) total += counter.count();
+    return total;
+  }
+
+  private HttpResponse<String> candidateDetail(String candidateId) throws Exception {
+    return get(
+        "/api/v1/characters/spec-up/candidates/" + candidateId + "?characterName=" + encode(NAME));
+  }
+
   @Test
   void 화면_끄기_스위치는_원문과_상관없이_그_화면만_막는다() throws Exception {
+
     when(auctions.cachedGems()).thenReturn(List.of());
     var card = search();
     var target = card.at("/combatPower").decimalValue().add(BigDecimal.ONE).toBigInteger();

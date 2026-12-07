@@ -78,6 +78,18 @@ class SpecUpDetailMismatchTest {
   }
 
   @Test
+  void 다시_만들어도_이미_실패한_저장소의_확인_읽기는_요청에_한_번이다() {
+    // 가짜 시세 서비스의 확인 읽기는 빈 값(= 저장소 실패)이다. 저장소가 멈춘 요청에서 다시 만들기가 확인 읽기를 되풀이하면 실패 명령이 저장소마다 하나 더
+    // 든다(PM 총괄·코드 리뷰 #1403 P2).
+    when(auctions.cachedGems()).thenReturn(cells(3_100_000), cells(3_000_000));
+    details.detail("캐릭터", "GEM_LEVEL:0:10");
+    assertThat(count("retry")).isEqualTo(1);
+    verify(auctions, times(1)).cachedGemsUnlessError();
+    verify(auctions, times(2)).cachedGems();
+    verify(specUp, times(1)).marketReads();
+  }
+
+  @Test
   void 두_번째에_맞으면_그_결과를_준다() {
     when(auctions.cachedGems()).thenReturn(cells(3_100_000), cells(3_000_000));
     var detail = details.detail("캐릭터", "GEM_LEVEL:0:10");

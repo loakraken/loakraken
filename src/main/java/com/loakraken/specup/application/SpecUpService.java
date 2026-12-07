@@ -940,7 +940,9 @@ public class SpecUpService {
               // 만든 뒤 지문은 보석 칸과 각인서 시세까지 새로 읽는다(위 gems·bookPrices를 다시 쓰지 않음). 만드는 동안 바뀐 입력을 보는 유일한
               // 확인이다(PM 총괄 12-07).
               if (!pricePending(built)
-                  && before.equals(guideSignature(snapshot, requested, includeCooldownGems, free)))
+                  && before.equals(
+                      guideSignatureAfter(
+                          snapshot, requested, includeCooldownGems, free, reads.fresh())))
                 guideCache.save(key, built, fill.reads());
               else guideOutcome("not_cached");
               return built;
@@ -1261,9 +1263,19 @@ public class SpecUpService {
       Sort requested,
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
-    // 스위치도 시세도 새로 읽는다: 만든 뒤 지문은 만드는 동안 바뀐 입력(스위치 포함)을 보는 확인이다. 요청의 시세 읽기를 쓰지 않고 새 것을
-    // 만든다(PM 총괄 12-07 S9a).
-    var fresh = marketReads();
+    return guideSignatureAfter(snapshot, requested, includeCooldownGems, free, marketReads());
+  }
+
+  /**
+   * 만든 뒤 지문. 스위치도 시세도 새로 읽는다: 만드는 동안 바뀐 입력(스위치 포함)을 보는 확인이다. 요청의 시세 읽기를 다시 쓰지 않고 같은 요청의 새 한 벌로
+   * 읽는다(PM 총괄 12-07 S9a, 이미 실패한 저장소는 확인 읽기 없이 지금 길로, #1403 P2).
+   */
+  private String guideSignatureAfter(
+      CharacterResult snapshot,
+      Sort requested,
+      Boolean includeCooldownGems,
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      SpecUpMarketReads fresh) {
     return guideSignature(
         snapshot,
         requested,

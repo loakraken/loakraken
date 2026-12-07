@@ -127,6 +127,34 @@ class SpecUpMarketReadsTest {
   }
 
   @Test
+  void 같은_요청의_새_한_벌은_새로_읽고_이미_실패한_저장소는_확인_읽기를_다시_하지_않는다() {
+    when(auctions.cachedGemsUnlessError()).thenReturn(Optional.empty());
+    when(auctions.cachedGems()).thenReturn(gems(3_000_000));
+    when(materials.cachedUnlessError()).thenReturn(Optional.empty());
+    when(materials.cached()).thenReturn(prices(0));
+    when(core.gemPricesUnlessError())
+        .thenReturn(Optional.of(gemPrices(900)), Optional.of(gemPrices(950)));
+    reads.gems();
+    reads.materials();
+    reads.gemPrices();
+
+    var next = reads.fresh();
+    assertThat(next.gems()).isEqualTo(gems(3_000_000));
+    assertThat(next.materials()).isEqualTo(prices(0));
+    // 실패하지 않은 저장소는 새로 읽는다(만든 뒤 지문은 새 값을 본다).
+    assertThat(next.gemPrices()).isEqualTo(gemPrices(950));
+    // 다음 한 벌도 같다.
+    next.fresh().gems();
+
+    // 저장소가 멈춰도 요청 하나의 저장소마다 확인 읽기(실패)는 한 번뿐이다.
+    verify(auctions, times(1)).cachedGemsUnlessError();
+    verify(materials, times(1)).cachedUnlessError();
+    verify(core, times(2)).gemPricesUnlessError();
+    verify(auctions, times(3)).cachedGems();
+    verify(materials, times(2)).cached();
+  }
+
+  @Test
   void 코어_줄_비용이_없으면_젬_시세는_빈_목록이고_읽지_않는다() {
     var withoutCore = new SpecUpMarketReads(auctions, materials, books, null);
 

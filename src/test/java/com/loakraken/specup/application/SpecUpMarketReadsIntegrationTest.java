@@ -287,6 +287,112 @@ class SpecUpMarketReadsIntegrationTest {
     assertThat(ids.stream().map(id -> details.detail(NAME, id)).toList()).isEqualTo(emptyDetails);
   }
 
+  /** 멈춘 저장소에 보낸(실패한) 명령 수, 저장소별(시험 스레드만). */
+  private final Map<String, Integer> failedCalls = new ConcurrentHashMap<>();
+
+  private org.mockito.stubbing.Answer<Object> stalled(String store, Object value) {
+    return invocation -> {
+      if (Thread.currentThread() == CENSUS.thread) failedCalls.merge(store, 1, Integer::sum);
+      if (value != null) return value;
+      throw new QueryTimeoutException("시험: 저장소 시간 초과");
+    };
+  }
+
+  /** stores의 저장소를 멈춘다: 읽을 때마다 시간 초과(보석 칸은 저장소 오류 값). */
+  private void stall(Set<String> stores) {
+    if (stores.contains("core")) {
+      org.mockito.Mockito.doAnswer(stalled("core", null))
+          .when(marketCache)
+          .findArkGridGemSnapshot();
+      org.mockito.Mockito.doAnswer(stalled("core", null))
+          .when(marketCache)
+          .findBoardScan(any(), any());
+    }
+    if (stores.contains("materials"))
+      org.mockito.Mockito.doAnswer(stalled("materials", null))
+          .when(marketCache)
+          .findRefiningMaterials();
+    if (stores.contains("books")) {
+      org.mockito.Mockito.doAnswer(stalled("books", null)).when(marketCache).findRelicBooks();
+      org.mockito.Mockito.doAnswer(stalled("books", Map.of()))
+          .when(marketCache)
+          .findRelicBookIcons();
+    }
+    if (stores.contains("gems")) {
+      org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
+          .when(auctionStore)
+          .findCellsUnlessError(anyList());
+      org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
+          .when(auctionStore)
+          .findLastCellUnlessError(anyString());
+      org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
+          .when(auctionStore)
+          .findCell(anyString());
+    }
+  }
+
+  private Map<String, Integer> failed(Runnable work) {
+    failedCalls.clear();
+    census(work);
+    return new TreeMap<>(failedCalls);
+  }
+
+  @Test
+  void 저장소가_멈춰도_요청_하나의_실패_명령은_develop보다_저장소마다_하나까지다() {
+    var ids = detailIds(rows());
+    // 모든 저장소가 멈춤: 목록 새로 만듦과 줄 상세(보석, 재련).
+    stall(Set.of("core", "materials", "books", "gems"));
+    var listAll =
+        failed(() -> specUp.guide(snapshot, SpecUpService.Sort.DELTA, 5, false, false, Set.of()));
+    var gemRow = failed(() -> details.detail(NAME, ids.get(0)));
+    var refineRow = failed(() -> details.detail(NAME, ids.get(1)));
+    // 코어 시세만 멈춤: 줄이 PENDING이 아니라 만든 뒤 지문까지 읽는다(같은 요청의 둘째 한 벌).
+    org.mockito.Mockito.reset(marketCache, auctionStore);
+    doReturn(snapshot).when(simulator).snapshot(NAME);
+    seedMarket();
+    stall(Set.of("core"));
+    var listCore =
+        failed(
+            () -> specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 5, false, false, Set.of()));
+
+    // develop(3844ac3c)에서 같은 시험으로 잰 실패 명령 수. 이 PR은 요청 하나에서 저장소마다 이보다 많아야 하나 더다.
+    var developListAll = Map.of("books", 1, "core", 1, "gems", 21, "materials", 2);
+    var developGemRow = Map.of("books", 1, "gems", 21, "materials", 2);
+    var developRefineRow = Map.of("books", 1, "gems", 21, "materials", 2);
+    var developListCore = Map.of("core", 2);
+    org.assertj.core.api.SoftAssertions.assertSoftly(
+        soft -> {
+          atMostOneMore(soft, "모두 멈춤: 목록", listAll, developListAll);
+          atMostOneMore(soft, "모두 멈춤: 줄 상세(보석)", gemRow, developGemRow);
+          atMostOneMore(soft, "모두 멈춤: 줄 상세(재련)", refineRow, developRefineRow);
+          atMostOneMore(soft, "코어만 멈춤: 목록", listCore, developListCore);
+          // 지금 값을 고정한다(늘면 여기서 먼저 보인다).
+          soft.assertThat(listAll)
+              .as("모두 멈춤: 목록")
+              .isEqualTo(Map.of("books", 1, "core", 2, "gems", 22, "materials", 3));
+          soft.assertThat(gemRow)
+              .as("모두 멈춤: 줄 상세(보석)")
+              .isEqualTo(Map.of("books", 1, "gems", 22, "materials", 2));
+          soft.assertThat(refineRow)
+              .as("모두 멈춤: 줄 상세(재련)")
+              .isEqualTo(Map.of("books", 1, "gems", 22, "materials", 3));
+          soft.assertThat(listCore).as("코어만 멈춤: 목록").isEqualTo(Map.of("core", 3));
+        });
+  }
+
+  private static void atMostOneMore(
+      org.assertj.core.api.SoftAssertions soft,
+      String label,
+      Map<String, Integer> actual,
+      Map<String, Integer> develop) {
+    soft.assertThat(actual.keySet()).as(label + ": 저장소").isEqualTo(develop.keySet());
+    develop.forEach(
+        (store, count) ->
+            soft.assertThat(actual.getOrDefault(store, 0))
+                .as(label + ": " + store)
+                .isLessThanOrEqualTo(count + 1));
+  }
+
   /** 보석 20칸, 재련 재료, 각인서 시세를 채운다(그래야 목록이 PENDING 없이 캐시된다). 아크 그리드 젬 시세는 비워 둔다. */
   private void seedMarket() {
     for (var kind : AuctionCatalog.GEM_KINDS)

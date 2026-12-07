@@ -126,11 +126,13 @@ public class SpecUpDetailService {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
     SpecUpService.countFree(meters, "detail", free);
     var snapshot = simulator.snapshot(characterName);
-    var built = build(snapshot, candidateId, includeCooldownGems, free);
-    // 목록을 만든 뒤 내역을 읽는 사이에 시세 캐시가 갱신되면 금액이 어긋난다. 한 번만 다시 만든다.
+    var reads = specUp.marketReads();
+    var built = build(snapshot, candidateId, includeCooldownGems, free, reads);
+    // 목록을 만든 뒤 내역을 읽는 사이에 시세 캐시가 갱신되면 금액이 어긋난다. 한 번만 다시 만든다(같은 요청의 새 읽기 한 벌: 새로 읽되 이미 실패한
+    // 저장소는 확인 읽기 없이 지금 길로, #1403 P2).
     if (!built.consistent()) {
       mismatch("retry");
-      built = build(snapshot, candidateId, includeCooldownGems, free);
+      built = build(snapshot, candidateId, includeCooldownGems, free, reads.fresh());
       // 두 번째도 어긋나면 틀린 금액을 내보내지 않는다(#554). 시세가 바뀌어 목록의 그 후보도 바뀐 것이라 같은 404로 목록을 다시 부르게 한다.
       if (!built.consistent()) {
         mismatch("rejected");
@@ -151,9 +153,9 @@ public class SpecUpDetailService {
       CharacterResult snapshot,
       String candidateId,
       Boolean includeCooldownGems,
-      Set<com.loakraken.specup.domain.FreeCurrency> free) {
-    // 목록과 내역이 이 만들기의 시세 읽기 하나를 같이 쓴다(PM 총괄 12-07 S9a). 다시 만들 때는 새로 만든다(새로 읽음).
-    var reads = specUp.marketReads();
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      SpecUpMarketReads reads) {
+    // 목록과 내역이 이 만들기의 시세 읽기 하나를 같이 쓴다(PM 총괄 12-07 S9a). 다시 만들 때는 새 한 벌을 받는다(새로 읽음).
     var guide =
         specUp.guide(
             snapshot,

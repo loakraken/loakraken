@@ -43,6 +43,18 @@ final class SpecUpMarketReads {
     this.core = core;
   }
 
+  /**
+   * 같은 요청의 새 읽기 한 벌(만든 뒤 지문, 줄 상세 다시 만들기): 값은 새로 읽지만, 이 요청에서 이미 실패한 저장소는 확인 읽기를 다시 하지 않고 바로 지금 길로
+   * 읽는다. 저장소가 멈췄을 때 요청 하나의 저장소마다 더 드는 명령이 실패한 확인 읽기 하나를 넘지 않게 한다(PM 총괄·코드 리뷰 #1403 P2).
+   */
+  synchronized SpecUpMarketReads fresh() {
+    var next = new SpecUpMarketReads(auctions, materials, books, core);
+    next.gemsUncached = gemsUncached;
+    next.refineUncached = refineUncached;
+    next.gemPricesUncached = gemPricesUncached;
+    return next;
+  }
+
   /** 보석 시세 표({@link MarketAuctionService#cachedGems}와 같은 값). */
   synchronized List<MarketAuctionService.GemCell> gems() {
     if (gems != null) return gems;

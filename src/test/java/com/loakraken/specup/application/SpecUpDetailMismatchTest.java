@@ -50,7 +50,7 @@ class SpecUpDetailMismatchTest {
         .thenReturn(mock(CharacterResult.class, RETURNS_DEEP_STUBS));
     // 목록: 빈 칸 10레벨 겁화, 비용 = 그때 즉시 구매 최저가 3,000,000.
     when(specUp.guide(
-            any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any()))
+            any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any(), any()))
         .thenReturn(guide(SpecUpCost.gem(3_000_000, null, false)));
     // 만들기마다 새 시세 읽기(가짜 시세 서비스는 실패를 알리지 않아 읽을 때마다 cachedGems를 부른다).
     when(specUp.marketReads())
@@ -72,7 +72,8 @@ class SpecUpDetailMismatchTest {
         .extracting(exception -> ((BusinessException) exception).errorCode())
         .isEqualTo(SpecUpErrorCode.SPEC_UP_CANDIDATE_NOT_FOUND);
     verify(specUp, times(2))
-        .guide(any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any());
+        .guide(
+            any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any(), any());
     assertThat(count("retry")).isEqualTo(1);
     assertThat(count("rejected")).isEqualTo(1);
   }
@@ -103,7 +104,8 @@ class SpecUpDetailMismatchTest {
     when(auctions.cachedGems()).thenReturn(cells(3_000_000));
     details.detail("캐릭터", "GEM_LEVEL:0:10");
     verify(specUp, times(1))
-        .guide(any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any());
+        .guide(
+            any(CharacterResult.class), any(), anyInt(), any(), anyBoolean(), any(), any(), any());
     assertThat(count("retry")).isZero();
   }
 

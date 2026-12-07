@@ -857,6 +857,25 @@ public class SpecUpService {
       boolean allRefineStages,
       Set<com.loakraken.specup.domain.FreeCurrency> free,
       SpecUpMarketReads reads) {
+    return guide(
+        snapshot, requested, limit, includeCooldownGems, allRefineStages, free, reads, null);
+  }
+
+  /**
+   * only: 줄 상세가 찾는 줄 id(PM 총괄 12-07 S11). 있으면 줄 상세 길(allRefineStages)에서 그 id 줄만 계산해 담는다. 목록 길은 늘
+   * null이다.
+   */
+  Guide guide(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      SpecUpMarketReads reads,
+      String only) {
+    if (only != null && !allRefineStages)
+      throw new IllegalArgumentException("only is for the row detail path");
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     // 스펙업 스위치는 요청 처음에 한 벌 읽어 이 요청의 막기·만들기·캐시 키가 같은 값을 쓴다(PM 총괄 12-07 S8). 만든 뒤 지문은 새로 읽는다(만드는
@@ -888,7 +907,8 @@ public class SpecUpService {
                   reads.gems(),
                   reads.books(),
                   reads,
-                  sw));
+                  sw,
+                  only));
     // 캐시 키 = 만들기 전 입력 지문(SHA-256). 연마 칸은 만들 때 무엇을 읽을지 미리 모르므로, 캐시에 읽은 칸을 같이 두고 꺼낼 때 그 칸이
     // 그대로인지 다시 본다(코드 리뷰 #1146 P1-1).
     // 보석 칸은 한 번 읽어 키와 만들기가 같이 쓴다 — 캐시한 목록이 그 키의 시세로 만든 것이 된다(만들기가 따로 읽으면 시세가 A → B → A로
@@ -933,7 +953,8 @@ public class SpecUpService {
                               gems,
                               bookPrices,
                               reads,
-                              sw));
+                              sw,
+                              null));
               guideOutcome("computed");
               // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
               // 채운 연마 칸은 읽은 기록에 있어 다음 요청이 그대로 쓴다.
@@ -1008,7 +1029,14 @@ public class SpecUpService {
     }
   }
 
-  /** 목록 만들기(캐시·자리 밖). limit은 순위에 든 후보를 자르는 수(캐시용은 전체). fill은 연마 시세 몫이자 읽은 칸 기록. */
+  /**
+   * 목록 만들기(캐시·자리 밖). limit은 순위에 든 후보를 자르는 수(캐시용은 전체). fill은 연마 시세 몫이자 읽은 칸 기록.
+   *
+   * <p>only(줄 상세의 줄 id, 목록은 null, PM 총괄 12-07 S11): 줄 계획은 지금처럼 모두 만든다 — 상세 응답의 pricesAt(목록 전체에서 가장
+   * 이른 시세 관측)과 아바타 시세 원함 기록이 그대로이게. 점수로 줄을 만드는 종류(스톤·아크 그리드 코어·카르마)는 pricesAt을 고치지 않아 그 종류를 물을 때만
+   * 만든다. 줄마다 계산(전투력·Δ크라켄 점수·코어 교체)은 그 id 줄만 한다. 줄 값은 다른 줄과 상관없다: 정렬·자르기는 줄 값을 바꾸지 않고, 줄 사이에 나눠 쓰는
+   * 것(계산 모델·코어 교체 점수 기억)은 입력만으로 값이 정해지는 기억이다.
+   */
   private Guide build(
       CharacterResult snapshot,
       Sort requested,
@@ -1020,7 +1048,8 @@ public class SpecUpService {
       List<MarketAuctionService.GemCell> gemCells,
       RelicBookPriceService.Snapshot bookPrices,
       SpecUpMarketReads reads,
-      SpecUpSwitches sw) {
+      SpecUpSwitches sw,
+      String only) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     var prices = new HashMap<String, MarketAuctionService.GemCell>();
@@ -1041,7 +1070,17 @@ public class SpecUpService {
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
     var coreSwapScores = new HashMap<String, Double>();
-    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores, reads, sw);
+    others(
+        snapshot,
+        planned,
+        krakenContext,
+        pricesAt,
+        fill,
+        coreSwaps,
+        coreSwapScores,
+        reads,
+        sw,
+        only == null ? null : only.split(":", 2)[0]);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = sw.removed();
     if (!removed.isEmpty())
@@ -1063,6 +1102,8 @@ public class SpecUpService {
     // 점수 입력 줄(연마 교체·스톤)의 계산 모델(보석·재련·팔찌)은 같은 캐시라 요청마다 한 번만 만든다(코드 리뷰 #945 P3: 줄마다 다시 만들었다).
     var models = new Models(snapshot);
     for (var plan : planned) {
+      // 줄 상세(S11): 찾는 id가 아닌 줄은 계산하지 않고 담지 않는다. 같은 id 줄이 여럿이면 모두 남아 지금과 같은 정렬로 첫 줄을 고른다.
+      if (only != null && !only.equals(plan.id())) continue;
       if (!cooldownGemsIncluded && "COOLDOWN".equals(plan.gemType())) continue;
       // 99·109·1010돌은 EFFICIENCY·KRAKEN 정렬 목록에만(PM 총괄 11-19).
       // DELTA는 비용을 보지 않아 맨 위에 오고, 추천 순서 DELTA와도 맞춘다.
@@ -2606,6 +2647,9 @@ public class SpecUpService {
   /**
    * 시뮬레이터 입력을 하나로 정할 수 없는 종류. 장신구 연마 교체·깨달음 카르마·어빌리티 스톤은 크라켄 점수를 낼 수 있으면 점수 입력에서 후보를 만들고(Δ크라켄 점수만,
    * #575), 그럴 수 없으면 종류마다 한 줄로 알린다(지원 현황표: 계산식 미확정). 팔찌·아크 그리드·아크 패시브는 한 줄 그대로.
+   *
+   * <p>asked: 줄 상세가 찾는 줄의 종류(id의 ':' 앞, 목록은 null, S11). 있으면 아크 그리드 코어·카르마·스톤 줄은 그 종류일 때만 만든다(셋 다
+   * pricesAt을 고치지 않는다). 연마 줄은 pricesAt을 고쳐 늘 만든다.
    */
   private void others(
       CharacterResult snapshot,
@@ -2616,7 +2660,8 @@ public class SpecUpService {
       Map<String, CorePointPricing.Swap> coreSwaps,
       Map<String, Double> coreSwapScores,
       SpecUpMarketReads reads,
-      SpecUpSwitches sw) {
+      SpecUpSwitches sw,
+      String asked) {
     var loadout = snapshot.details().loadout();
     boolean bracelet =
         loadout.equipment().stream()
@@ -2648,17 +2693,28 @@ public class SpecUpService {
       for (var row : polishRows)
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
-    if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
+    if (loadout.arkGrid() != null
+        && !loadout.arkGrid().slots().isEmpty()
+        && asks(asked, Kind.ARK_GRID_CORE.name()))
       arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores, reads);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
-    var karmaRows = scored ? SpecUpScoreCandidates.karma(context.input()) : null;
-    if (karmaRows != null) planned.addAll(karmaRows);
-    else planned.add(Planned.line("KARMA_LEVEL", "카르마 레벨"));
-    var stoneRows = scored ? SpecUpScoreCandidates.stone(kraken, context, loadout) : null;
-    if (stoneRows != null) planned.addAll(stoneRows);
-    else planned.add(Planned.line("ABILITY_STONE", "어빌리티 스톤 교체"));
+    if (asks(asked, "KARMA_LEVEL")) {
+      var karmaRows = scored ? SpecUpScoreCandidates.karma(context.input()) : null;
+      if (karmaRows != null) planned.addAll(karmaRows);
+      else planned.add(Planned.line("KARMA_LEVEL", "카르마 레벨"));
+    }
+    if (asks(asked, "ABILITY_STONE")) {
+      var stoneRows = scored ? SpecUpScoreCandidates.stone(kraken, context, loadout) : null;
+      if (stoneRows != null) planned.addAll(stoneRows);
+      else planned.add(Planned.line("ABILITY_STONE", "어빌리티 스톤 교체"));
+    }
+  }
+
+  /** 목록(asked == null)이거나 줄 상세가 그 종류를 찾는가(S11). */
+  private static boolean asks(String asked, String kind) {
+    return asked == null || asked.equals(kind);
   }
 
   /**

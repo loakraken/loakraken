@@ -164,7 +164,8 @@ public class SpecUpDetailService {
             includeCooldownGems == null ? Boolean.TRUE : includeCooldownGems,
             true,
             free,
-            reads);
+            reads,
+            candidateId);
     var candidate =
         guide.candidates().stream()
             .filter(item -> item.id().equals(candidateId))

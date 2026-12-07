@@ -247,15 +247,24 @@ public final class KrakenScoreEngine {
   // ---------------------------------------------------------------- 요소(원본 모듈 70015)
 
   public static Factors factors(JsonNode e, Tables tables) {
+    // 보석 [피해, 쿨감]은 한 번만 잰다(S3, PM 총괄 12-07): 예전에는 두 값을 따로 얻으려 같은 계산(딜 지분 프리셋 찾기 포함)을 두 번 했다. 같은 입력의
+    // 순수 계산이라 값은 같다. 인자를 읽는 순서도 예전과 같게 둔다.
+    double attackNoBracelet = attack(e, tables).attackNoBracelet();
+    double evolution = evolution(e);
+    double enlightenment = enlightenment(e);
+    double leap = leap(e);
+    double additionalDamage = additionalDamage(e);
+    double enemyDamage = enemyDamage(e, tables);
+    double[] gems = gems(e, tables);
     return new Factors(
-        attack(e, tables).attackNoBracelet(),
-        evolution(e),
-        enlightenment(e),
-        leap(e),
-        additionalDamage(e),
-        enemyDamage(e, tables),
-        gems(e, tables)[0],
-        gems(e, tables)[1],
+        attackNoBracelet,
+        evolution,
+        enlightenment,
+        leap,
+        additionalDamage,
+        enemyDamage,
+        gems[0],
+        gems[1],
         (e.path("stats").path("critical").asDouble()
                     + e.path("stats").path("haste").asDouble()
                     + e.path("stats").path("special").asDouble())

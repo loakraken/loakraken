@@ -407,18 +407,21 @@ class SpecUpCorePathIntegrationTest {
 
   /**
    * 두 코어 아크 그리드: 혼돈의 달 코어(Slots Index 4)와 혼돈의 해 코어(Slots Index 5), 둘 다 고대 16P(젬 포인트 4·4·4·4). 젬 하나로
-   * 17P로 올리는 교체 이득이 커서 곱과 합의 차가 허용 폭의 두 배를 넘는다(두 코어 시험이 확인).
+   * 17P로 올리는 교체 이득이 커서 곱과 합의 차가 허용 폭의 두 배를 넘는다(두 코어 시험이 확인). 젬 index는 실제처럼 그리드 안에서 겹치지 않는다(달 코어
+   * 0–3, 해 코어 4–7).
    */
   private static CharacterLoadout.ArkGrid dealerTwoCoreGrid() {
-    var gems =
-        List.of(
-            gem(0, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "추가 피해", 3, "낙인력", 1),
-            gem(1, 4, 4, 8, 4, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 2, "낙인력", 5),
-            gem(2, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 3, "낙인력", 2),
-            gem(3, 4, 7, 9, 2, "혼돈의 젬 : 왜곡", "혼돈", "보스 피해", 4, "공격력", 3));
     var slots = new ArrayList<CharacterLoadout.GridSlot>();
+    int first = 0;
     for (var core : List.of("4|혼돈의 달 코어 : 불타는 일격", "5|혼돈의 해 코어 : 현란한 공격")) {
       var parts = core.split("\\|");
+      var gems =
+          List.of(
+              gem(first, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "추가 피해", 3, "낙인력", 1),
+              gem(first + 1, 4, 4, 8, 4, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 2, "낙인력", 5),
+              gem(first + 2, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 3, "낙인력", 2),
+              gem(first + 3, 4, 7, 9, 2, "혼돈의 젬 : 왜곡", "혼돈", "보스 피해", 4, "공격력", 3));
+      first += 4;
       slots.add(
           new CharacterLoadout.GridSlot(
               Integer.parseInt(parts[0]),

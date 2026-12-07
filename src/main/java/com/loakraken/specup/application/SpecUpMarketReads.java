@@ -1,0 +1,85 @@
+package com.loakraken.specup.application;
+
+import com.loakraken.market.application.ArkGridGemPriceService;
+import com.loakraken.market.application.MarketAuctionService;
+import com.loakraken.market.application.RefiningMaterialPriceService;
+import com.loakraken.market.application.RelicBookPriceService;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 요청 하나의 시세 읽기(PM 총괄 12-07 S9a): 보석 칸, 재련 재료, 각인서, 아크 그리드 젬 시세를 저장소마다 처음 쓸 때 한 번 읽고 그 요청 안에서 다시 쓴다.
+ * 스위치 한 벌({@link SpecUpSwitches})과 같이 요청마다 새로 만들어 아래로 넘기고, 요청 밖에서 나눠 쓰지 않는다.
+ *
+ * <ul>
+ *   <li>쓰지 않은 저장소는 읽지 않는다. 만들 때는 아무것도 읽지 않으므로 막기 확인 뒤에 처음 읽힌다.
+ *   <li>읽다 실패하면(저장소 오류·시간 초과) 그 저장소는 아무것도 두지 않고, 그 요청의 그 저장소 읽기는 지금처럼 부를 때마다 따로 읽는다.
+ *   <li>만든 뒤 지문(guideSignature 4인자)은 이것을 쓰지 않고 새로 읽는다.
+ * </ul>
+ */
+final class SpecUpMarketReads {
+  private final MarketAuctionService auctions;
+  private final RefiningMaterialPriceService materials;
+  private final RelicBookPriceService books;
+  private final CorePointPricing core;
+
+  private List<MarketAuctionService.GemCell> gems;
+  private boolean gemsUncached;
+  private Optional<RefiningMaterialPriceService.Prices> refine;
+  private boolean refineUncached;
+  private RelicBookPriceService.Snapshot bookPrices;
+  private List<ArkGridGemPriceService.Price> gemPrices;
+  private boolean gemPricesUncached;
+
+  /** core는 없을 수 있다(코어 줄 비용이 없는 시험 객체). */
+  SpecUpMarketReads(
+      MarketAuctionService auctions,
+      RefiningMaterialPriceService materials,
+      RelicBookPriceService books,
+      CorePointPricing core) {
+    this.auctions = auctions;
+    this.materials = materials;
+    this.books = books;
+    this.core = core;
+  }
+
+  /** 보석 시세 표({@link MarketAuctionService#cachedGems}와 같은 값). */
+  synchronized List<MarketAuctionService.GemCell> gems() {
+    if (gems != null) return gems;
+    if (!gemsUncached) {
+      var read = auctions.cachedGemsUnlessError();
+      if (read.isPresent()) return gems = read.get();
+      gemsUncached = true;
+    }
+    return auctions.cachedGems();
+  }
+
+  /** 재련 재료 시세({@link RefiningMaterialPriceService#cached}와 같은 값). */
+  synchronized Optional<RefiningMaterialPriceService.Prices> materials() {
+    if (refine != null) return refine;
+    if (!refineUncached) {
+      var read = materials.cachedUnlessError();
+      if (read.isPresent()) return refine = read.get();
+      refineUncached = true;
+    }
+    return materials.cached();
+  }
+
+  /** 각인서 시세 스냅숏. 읽다 실패한 스냅숏은 다음 읽기에 넘기지 않고 새로 받는다. */
+  synchronized RelicBookPriceService.Snapshot books() {
+    if (bookPrices == null || bookPrices.failed()) bookPrices = books.snapshot();
+    return bookPrices;
+  }
+
+  /** 아크 그리드 젬 1개 시세(코어 줄 비용·지문). 코어 줄 비용이 없으면 빈 목록(읽지 않음). */
+  synchronized List<ArkGridGemPriceService.Price> gemPrices() {
+    if (gemPrices != null) return gemPrices;
+    if (core == null) return List.of();
+    if (!gemPricesUncached) {
+      var read = core.gemPricesUnlessError();
+      if (read.isPresent()) return gemPrices = read.get();
+      gemPricesUncached = true;
+    }
+    return core.gemPrices();
+  }
+}

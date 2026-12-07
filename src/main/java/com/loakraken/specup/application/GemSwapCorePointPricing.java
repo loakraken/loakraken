@@ -5,6 +5,7 @@ import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.domain.ArkGridGemProcessing;
 import com.loakraken.character.domain.ArkGridGemTables;
 import com.loakraken.character.domain.CharacterLoadout;
+import com.loakraken.market.application.ArkGridGemPriceService;
 import com.loakraken.market.application.ArkGridGemPriceSource;
 import com.loakraken.specup.domain.SpecUpCost;
 import java.time.Instant;
@@ -13,6 +14,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -88,6 +91,27 @@ class GemSwapCorePointPricing implements CorePointPricing {
       CharacterLoadout.GridSlot core,
       List<Integer> targetPoints,
       SupportValuer supportValuer) {
+    return swaps(snapshot, core, targetPoints, supportValuer, prices::cachedPrices);
+  }
+
+  @Override
+  public Optional<List<ArkGridGemPriceService.Price>> gemPricesUnlessError() {
+    return prices.cachedPricesUnlessError();
+  }
+
+  @Override
+  public List<ArkGridGemPriceService.Price> gemPrices() {
+    return prices.cachedPrices();
+  }
+
+  /** 젬 시세는 값을 매길 수 있는 코어에서만 gemPrices로 받는다(지금처럼 그 전에 끝나면 읽지 않음). */
+  @Override
+  public Map<Integer, Swap> swaps(
+      CharacterResult snapshot,
+      CharacterLoadout.GridSlot core,
+      List<Integer> targetPoints,
+      SupportValuer supportValuer,
+      Supplier<List<ArkGridGemPriceService.Price>> gemPrices) {
     var result = new LinkedHashMap<Integer, Swap>();
     var roleReason = CombatPowerSimulationService.roleReason(snapshot);
     boolean support = roleReason != null && supportValuer != null;
@@ -104,7 +128,7 @@ class GemSwapCorePointPricing implements CorePointPricing {
             : series.startsWith("혼돈") ? GemRankingService.CHAOS_TYPES : null;
     if (types == null) return result;
     var unitPrices = new HashMap<String, Unit>();
-    for (var price : prices.cachedPrices())
+    for (var price : gemPrices.get())
       if (price.unitPrice() > 0)
         unitPrices.put(
             price.grade() + "|" + price.type(), new Unit(price.unitPrice(), price.observedAt()));
@@ -312,8 +336,13 @@ class GemSwapCorePointPricing implements CorePointPricing {
 
   @Override
   public String signature() {
+    return signature(prices.cachedPrices());
+  }
+
+  @Override
+  public String signature(List<ArkGridGemPriceService.Price> gemPrices) {
     var parts = new java.util.TreeMap<String, String>();
-    for (var price : prices.cachedPrices())
+    for (var price : gemPrices)
       parts.put(
           price.grade() + "|" + price.type(),
           price.unitPrice()

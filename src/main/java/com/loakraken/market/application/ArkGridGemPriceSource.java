@@ -1,6 +1,7 @@
 package com.loakraken.market.application;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 아크 그리드 젬 1개 시세 출처(스펙업 코어 줄 비용, PM 총괄 12-01). 쓰는 쪽은 이 인터페이스만 본다: 지금 구현은 거래소 보드 캐시({@link
@@ -8,4 +9,12 @@ import java.util.List;
  */
 public interface ArkGridGemPriceSource {
   List<ArkGridGemPriceService.Price> cachedPrices();
+
+  /**
+   * cachedPrices와 같고, 캐시를 읽지 못했으면 빈 값이다(요청 하나의 시세 읽기가 실패한 읽기를 두지 않게, PM 총괄 12-07 S9a). 기본은 실패를 알 수
+   * 없어 cachedPrices 그대로다.
+   */
+  default Optional<List<ArkGridGemPriceService.Price>> cachedPricesUnlessError() {
+    return Optional.of(cachedPrices());
+  }
 }

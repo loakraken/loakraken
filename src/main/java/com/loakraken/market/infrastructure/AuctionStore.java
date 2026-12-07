@@ -56,15 +56,21 @@ class AuctionStore implements AuctionPort {
    */
   @Override
   public Map<String, AuctionCell> findCells(List<String> keys) {
+    return findCellsUnlessError(keys).orElseGet(java.util.LinkedHashMap::new);
+  }
+
+  /** findCells와 같고, MGET이 실패하면 빈 값(findCells는 그때 빈 표). */
+  @Override
+  public Optional<Map<String, AuctionCell>> findCellsUnlessError(List<String> keys) {
     var cells = new java.util.LinkedHashMap<String, AuctionCell>();
-    if (keys.isEmpty()) return cells;
+    if (keys.isEmpty()) return Optional.of(cells);
     List<String> values;
     try {
       values = redis.opsForValue().multiGet(keys.stream().map(key -> CELL_PREFIX + key).toList());
     } catch (DataAccessException | IllegalArgumentException exception) {
-      return cells;
+      return Optional.empty();
     }
-    if (values == null) return cells;
+    if (values == null) return Optional.of(cells);
     for (int i = 0; i < keys.size() && i < values.size(); i++) {
       var json = values.get(i);
       if (json == null) continue;
@@ -75,7 +81,7 @@ class AuctionStore implements AuctionPort {
         // 읽지 못한 칸만 빠진다(findCell과 같음).
       }
     }
-    return cells;
+    return Optional.of(cells);
   }
 
   @Override
@@ -86,13 +92,25 @@ class AuctionStore implements AuctionPort {
   /** 마지막 값은 해시 하나: at = 관측 시각(epoch ms), v = 칸 JSON. */
   @Override
   public Optional<AuctionCell> findLastCell(String key) {
+    return findLastCellUnlessError(key).flatMap(cell -> cell);
+  }
+
+  /** findLastCell과 같은 값을 안에 담고, 저장소를 쓰지 못하면 바깥이 빈 값(읽지 못한 글은 안이 빈 값, findLastCell과 같음). */
+  @Override
+  public Optional<Optional<AuctionCell>> findLastCellUnlessError(String key) {
+    Object json;
     try {
-      Object json = redis.opsForHash().get(LAST_PREFIX + key, "v");
-      return json == null
-          ? Optional.empty()
-          : Optional.ofNullable(mapper.readValue(json.toString(), AuctionCell.class));
-    } catch (DataAccessException | JacksonException | IllegalArgumentException exception) {
+      json = redis.opsForHash().get(LAST_PREFIX + key, "v");
+    } catch (DataAccessException | IllegalArgumentException exception) {
       return Optional.empty();
+    }
+    try {
+      return Optional.of(
+          json == null
+              ? Optional.empty()
+              : Optional.ofNullable(mapper.readValue(json.toString(), AuctionCell.class)));
+    } catch (JacksonException | IllegalArgumentException exception) {
+      return Optional.of(Optional.empty());
     }
   }
 

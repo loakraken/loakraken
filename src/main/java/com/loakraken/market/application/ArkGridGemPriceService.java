@@ -33,19 +33,25 @@ public class ArkGridGemPriceService implements ArkGridGemPriceSource {
    * 경로). 둘 다 없거나 읽지 못하면 빈 목록(쓰는 쪽은 시세 없음).
    */
   public List<Price> cachedPrices() {
-    if (cache == null) return List.of();
+    return cachedPricesUnlessError().orElse(List.of());
+  }
+
+  /** cachedPrices와 같고, 캐시를 읽지 못했으면 빈 값(cachedPrices는 그때 빈 목록). */
+  @Override
+  public Optional<List<Price>> cachedPricesUnlessError() {
+    if (cache == null) return Optional.of(List.of());
     Optional<MarketBoardScan> scan;
     try {
       scan = cache.findArkGridGemSnapshot();
       if (scan.isEmpty())
         scan = cache.findBoardScan(MarketTab.ARK_GRID, MarketTab.ARK_GRID.defaultTier());
     } catch (RuntimeException exception) {
-      return List.of();
+      return Optional.empty();
     }
-    if (scan.isEmpty()) return List.of();
+    if (scan.isEmpty()) return Optional.of(List.of());
     var result = new ArrayList<Price>();
     for (var gem : catalog.gems()) priced(gem, scan.get()).ifPresent(result::add);
-    return List.copyOf(result);
+    return Optional.of(List.copyOf(result));
   }
 
   /** 젬 하나의 1개 즉시 구매 최저가(묶음이면 1개 값, 올림)와 스캔 관측 시각. */

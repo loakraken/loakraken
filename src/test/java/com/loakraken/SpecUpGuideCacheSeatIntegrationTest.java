@@ -320,16 +320,16 @@ class SpecUpGuideCacheSeatIntegrationTest {
   @Test
   void 만드는_동안_재련_재료_칸이_잠깐_비면_그_목록은_캐시하지_않는다() throws Exception {
     var calls = new AtomicInteger();
-    // 지문은 앞뒤 모두 재료 관측 시각이 같은데(멀쩡한 키), 만들기 안에서만 재료 칸 읽기가 비는 경우(코드 리뷰 #1146 delta P2). 재료 읽기 순서: 1 =
-    // 만들기 전 지문, 2 = 만들기 안, 3 = 만든 뒤 지문. 보석 칸은 만들기가 키의 읽기를 같이 써서 만들기 안의 고리가 되지 않는다.
+    // 지문은 앞뒤 모두 재료 관측 시각이 같은데(멀쩡한 키), 만들기 안에서만 재료 칸 읽기가 비는 경우(코드 리뷰 #1146 delta P2). 첫 재료 읽기가
+    // 실패해 그 요청이 재료를 따로 읽을 때다(S9a): 1 = 만들기 전 지문, 2 = 만들기 안. PENDING이 있으면 만든 뒤 지문은 읽지 않는다. 보석 칸은
+    // 만들기가 키의 읽기를 같이 써서 만들기 안의 고리가 되지 않는다.
     when(auctions.cachedGems()).thenReturn(gemCells());
     search();
     seedMarket();
+    materialsPerCall();
     doAnswer(
             invocation -> {
-              int n = calls.incrementAndGet();
-              if (n == 2) redis.delete("market:v1:refining-materials");
-              if (n == 3) saveMaterials();
+              if (calls.incrementAndGet() == 2) redis.delete("market:v1:refining-materials");
               return invocation.callRealMethod();
             })
         .when(materials)
@@ -340,6 +340,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
 
     // 재련 줄이 REFINE_PRICE_PENDING인 목록 — 두면 같은 키로 60초 동안 PENDING을 준다.
     var first = guide("EFFICIENCY", 5);
+    // 잠깐 빈 칸은 다음 요청 전에 돌아온다(같은 관측 시각).
+    saveMaterials();
     var second = guide("EFFICIENCY", 5);
     guide("EFFICIENCY", 5);
 
@@ -422,7 +424,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(expected).isNotEmpty();
     double hits = outcome("cache_hit");
 
-    // 재료 읽기 1 = 만들기 전 지문(보석 칸 다음) → B, 2 = 만들기 안 → A. 만든 뒤 지문은 A를 본다.
+    // 재료를 따로 읽는 요청(S9a: 첫 재료 읽기가 실패): 재료 읽기 1 = 만들기 전 지문(보석 칸 다음) → B, 2 = 만들기 안 → A. 만든 뒤 지문은 A를
+    // 본다.
     var tripled = new ArrayList<MarketAuctionService.GemCell>();
     for (var cell : gemCells())
       tripled.add(
@@ -435,6 +438,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
               MarketAuctionService.Status.READY,
               false));
     var calls = new AtomicInteger();
+    materialsPerCall();
     doAnswer(
             invocation -> {
               int n = calls.incrementAndGet();
@@ -552,8 +556,25 @@ class SpecUpGuideCacheSeatIntegrationTest {
     return costs;
   }
 
+  /**
+   * 요청의 시세 읽기가 재련 재료를 두지 않게, 설치 뒤 첫 확인 읽기(cachedUnlessError)를 실패로 돌린다(PM 총괄 12-07 S9a: 실패한 저장소는
+   * 지금처럼 부를 때마다 따로 읽음). 그 요청의 재료 읽기 cached()는 1 = 만들기 전 지문, 2 = 만들기 안이다. 만든 뒤 지문은 새 시세 읽기다. 실패가 없으면
+   * 만들기는 키의 읽기를 같이 써서 재료를 다시 읽지 않는다. cached()도 안에서 확인 읽기를 부르므로(가짜 객체가 그 부름도 봄) 실패는 첫 번째 하나뿐이다.
+   */
+  private void materialsPerCall() {
+    var checked = new AtomicInteger();
+    doAnswer(
+            invocation ->
+                checked.incrementAndGet() == 1
+                    ? java.util.Optional.empty()
+                    : invocation.callRealMethod())
+        .when(materials)
+        .cachedUnlessError();
+  }
+
   /** 목록을 만드는 안(재료 읽기 2번째 = 만들기 안)에서 자리를 쥔 채 멈춘다. 1번째는 만들기 전 지문이다. */
   private void pauseInBuild(AtomicInteger calls, CountDownLatch building, CountDownLatch release) {
+    materialsPerCall();
     doAnswer(
             invocation -> {
               if (calls.incrementAndGet() == 2) {

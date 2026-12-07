@@ -838,6 +838,24 @@ public class SpecUpService {
       Boolean includeCooldownGems,
       boolean allRefineStages,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    return guide(
+        snapshot, requested, limit, includeCooldownGems, allRefineStages, free, marketReads());
+  }
+
+  /** 요청 하나의 시세 읽기(PM 총괄 12-07 S9a). 만들 때는 읽지 않는다. 요청(또는 줄 상세의 다시 만들기)마다 새로 만든다. */
+  SpecUpMarketReads marketReads() {
+    return new SpecUpMarketReads(auctions, materials, books, corePointPricing);
+  }
+
+  /** reads: 이 요청의 시세 읽기(줄 상세는 내역을 만들 때도 같은 것을 쓴다). */
+  Guide guide(
+      CharacterResult snapshot,
+      Sort requested,
+      int limit,
+      Boolean includeCooldownGems,
+      boolean allRefineStages,
+      Set<com.loakraken.specup.domain.FreeCurrency> free,
+      SpecUpMarketReads reads) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
     // 스펙업 스위치는 요청 처음에 한 벌 읽어 이 요청의 막기·만들기·캐시 키가 같은 값을 쓴다(PM 총괄 12-07 S8). 만든 뒤 지문은 새로 읽는다(만드는
@@ -866,8 +884,9 @@ public class SpecUpService {
                   true,
                   new MarketAuctionService.PolishFill(false),
                   free,
-                  auctions.cachedGems(),
-                  books.snapshot(),
+                  reads.gems(),
+                  reads.books(),
+                  reads,
                   sw));
     // 캐시 키 = 만들기 전 입력 지문(SHA-256). 연마 칸은 만들 때 무엇을 읽을지 미리 모르므로, 캐시에 읽은 칸을 같이 두고 꺼낼 때 그 칸이
     // 그대로인지 다시 본다(코드 리뷰 #1146 P1-1).
@@ -875,10 +894,11 @@ public class SpecUpService {
     // 바뀔 때 B로 만든 목록이 A 키에 남았다, PM 총괄 12-07). 만든 뒤 지문은 아래에서 새로 읽는다.
     // 각인서 시세도 같다: 스냅숏 하나를 키와 만들기가 같이 쓴다. 키의 관측 시각과 만들기의 값이 같은 스캔에서 온다(코드 리뷰 #1379 P3-1, PM 총괄
     // 12-07).
-    var gems = auctions.cachedGems();
-    var bookPrices = books.snapshot();
+    // 재련 재료·아크 그리드 젬 시세는 이 요청의 시세 읽기로 키와 만들기가 같이 쓴다(PM 총괄 12-07 S9a). 읽다 실패하면 지금처럼 따로 읽는다.
+    var gems = reads.gems();
+    var bookPrices = reads.books();
     var before =
-        guideSignature(snapshot, requested, includeCooldownGems, free, gems, bookPrices, sw);
+        guideSignature(snapshot, requested, includeCooldownGems, free, gems, bookPrices, reads, sw);
     var key = sha256(before);
     var cached = guideCache.find(key, this::polishUnchanged);
     if (cached != null) {
@@ -909,6 +929,7 @@ public class SpecUpService {
                               free,
                               gems,
                               bookPrices,
+                              reads,
                               sw));
               guideOutcome("computed");
               // 만드는 동안 입력(시세 칸·스위치)이 바뀌었으면 캐시하지 않는다 — 옛 입력으로 만든 숫자를 새 입력의 키로 두지 않게(P1-2). 만드는 동안
@@ -975,6 +996,7 @@ public class SpecUpService {
       Set<com.loakraken.specup.domain.FreeCurrency> free,
       List<MarketAuctionService.GemCell> gemCells,
       RelicBookPriceService.Snapshot bookPrices,
+      SpecUpMarketReads reads,
       SpecUpSwitches sw) {
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
@@ -988,7 +1010,7 @@ public class SpecUpService {
     // 저장소에서 다시 읽고 다시 풀었다(PM 총괄 12-07). 목록은 캐시 키를 만든 스냅숏을 넘긴다(#1379 P3-1). 만든 뒤 지문은 각인서 관측 시각을
     // 새로 읽는 그대로다.
     engravings(loadout, bookPrices::price, bookPrices::icon, pricesAt, planned);
-    var refinePrices = withFree(materials.cached(), free);
+    var refinePrices = withFree(reads.materials(), free);
     refines(loadout, refinePrices, pricesAt, planned, sw);
     if (sw.armGuard()) armGuard(loadout, refinePrices, pricesAt, planned);
     if (sw.avatarGrade()) avatarGrades(snapshot, planned);
@@ -996,7 +1018,7 @@ public class SpecUpService {
     // 줄 상세(allRefineStages)는 목록이 이미 채운 연마 시세 칸만 쓴다 — 다시 만들기(최대 두 번)마다 채우기 몫을 새로 쓰지 않게(코드 리뷰 10-25).
     var coreSwaps = new HashMap<String, CorePointPricing.Swap>();
     var coreSwapScores = new HashMap<String, Double>();
-    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores, sw);
+    others(snapshot, planned, krakenContext, pricesAt, fill, coreSwaps, coreSwapScores, reads, sw);
     // 없어지는 시스템의 단계 종류(spec-up.removed-kinds)는 목록에서 뺀다. 비면 그대로.
     var removed = sw.removed();
     if (!removed.isEmpty())
@@ -1239,18 +1261,24 @@ public class SpecUpService {
       Sort requested,
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
-    // 스위치도 새로 읽는다: 만든 뒤 지문은 만드는 동안 바뀐 입력(스위치 포함)을 보는 확인이다.
+    // 스위치도 시세도 새로 읽는다: 만든 뒤 지문은 만드는 동안 바뀐 입력(스위치 포함)을 보는 확인이다. 요청의 시세 읽기를 쓰지 않고 새 것을
+    // 만든다(PM 총괄 12-07 S9a).
+    var fresh = marketReads();
     return guideSignature(
         snapshot,
         requested,
         includeCooldownGems,
         free,
-        auctions.cachedGems(),
-        books.snapshot(),
+        fresh.gems(),
+        fresh.books(),
+        fresh,
         switches());
   }
 
-  /** gemCells·bookPrices·sw: 이 지문에 넣을 보석 칸, 각인서 시세, 스위치(만들기 전 키는 만들기와 같은 읽기를 넘긴다). */
+  /**
+   * gemCells·bookPrices·reads·sw: 이 지문에 넣을 보석 칸, 각인서 시세, 그 밖 시세(재련 재료·아크 그리드 젬), 스위치(만들기 전 키는 만들기와
+   * 같은 읽기를 넘긴다).
+   */
   private String guideSignature(
       CharacterResult snapshot,
       Sort requested,
@@ -1258,6 +1286,7 @@ public class SpecUpService {
       Set<com.loakraken.specup.domain.FreeCurrency> free,
       List<MarketAuctionService.GemCell> gemCells,
       RelicBookPriceService.Snapshot bookPrices,
+      SpecUpMarketReads reads,
       SpecUpSwitches sw) {
     var profile = snapshot.details().profile();
     var gems = new StringBuilder();
@@ -1279,7 +1308,7 @@ public class SpecUpService {
             requested.name(),
             String.valueOf(includeCooldownGems),
             gems.toString(),
-            String.valueOf(materials.cached().map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
+            String.valueOf(reads.materials().map(p -> p.observedAt().toEpochMilli()).orElse(0L)),
             String.valueOf(bookPrices.observedAt().map(Instant::toEpochMilli).orElse(0L)),
             RULE_VERSION,
             simulator.ruleVersion(),
@@ -1300,7 +1329,7 @@ public class SpecUpService {
                             : "[" + avatarPrices.signature(profile.className()) + "]")
                     : "-"))
         + sw.removed().signature()
-        + (corePointPricing == null ? "" : corePointPricing.signature())
+        + (corePointPricing == null ? "" : corePointPricing.signature(reads.gemPrices()))
         + (free == null || free.isEmpty()
             ? ""
             : ":fc" + com.loakraken.specup.domain.FreeCurrency.canonical(free));
@@ -2553,6 +2582,7 @@ public class SpecUpService {
       MarketAuctionService.PolishFill fill,
       Map<String, CorePointPricing.Swap> coreSwaps,
       Map<String, Double> coreSwapScores,
+      SpecUpMarketReads reads,
       SpecUpSwitches sw) {
     var loadout = snapshot.details().loadout();
     boolean bracelet =
@@ -2585,7 +2615,7 @@ public class SpecUpService {
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
     if (loadout.arkGrid() != null && !loadout.arkGrid().slots().isEmpty())
-      arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores);
+      arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores, reads);
     if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
@@ -2610,7 +2640,8 @@ public class SpecUpService {
       List<Planned> planned,
       Map<String, CorePointPricing.Swap> coreSwaps,
       SpecUpKrakenScore.Context context,
-      Map<String, Double> coreSwapScores) {
+      Map<String, Double> coreSwapScores,
+      SpecUpMarketReads reads) {
     var loadout = snapshot.details().loadout();
     // 서포터 코어 젬 교체(PM 총괄·계산 검증 12-04): 서포터 점수를 낼 수 있으면 교체 값을 성공한 끝의 기대 Δ서포터 점수로 잰다(끝마다 한 번만, 목록과 같은
     // 기억). 딜러·점수를 낼 수 없는 캐릭터는 쓰지 않는다(예전과 같음).
@@ -2644,7 +2675,8 @@ public class SpecUpService {
                               slot.grade(),
                               outcomes,
                               coreSwapScores)
-                      : null);
+                      : null,
+                  reads::gemPrices);
       for (var point : targets) {
         var id = "ARK_GRID_CORE:" + slot.index() + ":" + point;
         var swap = swaps.get(point);

@@ -25,6 +25,14 @@ public interface AuctionPort {
     return cells;
   }
 
+  /**
+   * {@link #findCells}와 같은 값이고, 저장소를 쓰지 못했으면 빈 값이다(요청 하나의 시세 읽기가 실패한 읽기를 두지 않게, PM 총괄 12-07 S9a).
+   * 기본은 실패를 알 수 없어 findCells 그대로다.
+   */
+  default Optional<Map<String, AuctionCell>> findCellsUnlessError(List<String> keys) {
+    return Optional.of(findCells(keys));
+  }
+
   void saveCell(String key, AuctionCell cell);
 
   /**
@@ -33,6 +41,11 @@ public interface AuctionPort {
    */
   default Optional<AuctionCell> findLastCell(String key) {
     return Optional.empty();
+  }
+
+  /** {@link #findLastCell}과 같은 값을 안에 담고, 저장소를 쓰지 못했으면 바깥이 빈 값이다. 기본은 findLastCell 그대로다. */
+  default Optional<Optional<AuctionCell>> findLastCellUnlessError(String key) {
+    return Optional.of(findLastCell(key));
   }
 
   /** 시세 표 칸의 마지막 관측 값을 남긴다(만료 없음 — 키는 보석 20칸 + 장신구 예열 24칸, 고정 44개로 늘지 않음). */

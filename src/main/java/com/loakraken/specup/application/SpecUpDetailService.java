@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 
 /**
@@ -151,6 +152,8 @@ public class SpecUpDetailService {
       String candidateId,
       Boolean includeCooldownGems,
       Set<com.loakraken.specup.domain.FreeCurrency> free) {
+    // 목록과 내역이 이 만들기의 시세 읽기 하나를 같이 쓴다(PM 총괄 12-07 S9a). 다시 만들 때는 새로 만든다(새로 읽음).
+    var reads = specUp.marketReads();
     var guide =
         specUp.guide(
             snapshot,
@@ -158,8 +161,8 @@ public class SpecUpDetailService {
             Integer.MAX_VALUE,
             includeCooldownGems == null ? Boolean.TRUE : includeCooldownGems,
             true,
-            free);
-    var refinePrices = SpecUpService.withFree(materials.cached(), free);
+            free,
+            reads);
     var candidate =
         guide.candidates().stream()
             .filter(item -> item.id().equals(candidateId))
@@ -182,7 +185,12 @@ public class SpecUpDetailService {
       case "GEM_LEVEL" -> {
         stats = gemStats(candidate);
         market =
-            gemMarket(loadout, Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), candidate);
+            gemMarket(
+                loadout,
+                Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]),
+                candidate,
+                reads::gems);
         consistent = matches(candidate.cost(), gemTotal(market));
       }
       case "ENGRAVING_LEVEL" -> {
@@ -196,7 +204,7 @@ public class SpecUpDetailService {
                 item,
                 item.detail().refineLevel(),
                 Integer.parseInt(parts[2]),
-                refinePrices,
+                SpecUpService.withFree(reads.materials(), free),
                 candidate.cost());
         materialRows = rows.materials();
         goldFee = rows.goldFee();
@@ -563,6 +571,16 @@ public class SpecUpDetailService {
    * 칸 효과의 종류, 빈 칸은 겁화). 칸을 아직 받지 못했으면 그 줄은 넣지 않는다.
    */
   List<Market> gemMarket(CharacterLoadout loadout, int slot, int next, Candidate candidate) {
+    return gemMarket(loadout, slot, next, candidate, auctions::cachedGems);
+  }
+
+  /** gems: 쓸 보석 시세 표(줄 상세는 목록을 만든 시세 읽기의 표). 줄을 만들 때만 부른다. */
+  private List<Market> gemMarket(
+      CharacterLoadout loadout,
+      int slot,
+      int next,
+      Candidate candidate,
+      Supplier<List<MarketAuctionService.GemCell>> gems) {
     String kind = CombatPowerGemModel.EMPTY_SLOT_KIND;
     int level = 0;
     if (!Boolean.TRUE.equals(candidate.emptySlot()) && loadout.gems() != null) {
@@ -571,7 +589,7 @@ public class SpecUpDetailService {
       kind = priceKind(loadout, gem);
       level = gem.level();
     }
-    return gemMarket(kind, level, next, candidate.cost());
+    return gemMarket(kind, level, next, candidate.cost(), gems);
   }
 
   /** 칸의 보석(없으면 null). */
@@ -596,9 +614,18 @@ public class SpecUpDetailService {
 
   /** level 보석을 next로 바꾸는 시세 줄: next 칸 BUY, 비용이 GEM_UPGRADE면 level 칸 SELL. */
   List<Market> gemMarket(String kind, int level, int next, SpecUpCost cost) {
+    return gemMarket(kind, level, next, cost, auctions::cachedGems);
+  }
+
+  private List<Market> gemMarket(
+      String kind,
+      int level,
+      int next,
+      SpecUpCost cost,
+      Supplier<List<MarketAuctionService.GemCell>> gems) {
     if (kind == null) return null;
     var cells = new HashMap<String, MarketAuctionService.GemCell>();
-    for (var cell : auctions.cachedGems()) cells.put(cell.kind() + ":" + cell.level(), cell);
+    for (var cell : gems.get()) cells.put(cell.kind() + ":" + cell.level(), cell);
     var rows = new ArrayList<Market>();
     var buy = cells.get(kind + ":" + next);
     if (buy != null && buy.cell() != null && buy.cell().minBuyPrice() != null)

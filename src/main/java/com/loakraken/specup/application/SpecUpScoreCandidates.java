@@ -98,6 +98,15 @@ final class SpecUpScoreCandidates {
    */
   static List<SpecUpService.Planned> stone(
       SpecUpKrakenScore scorer, SpecUpKrakenScore.Context context, CharacterLoadout loadout) {
+    return stone(scorer, context, loadout, new java.util.HashMap<>());
+  }
+
+  /** 위와 같고, 낸 줄마다 배치를 고를 때 잰 Δ점수(반올림 전)를 scores에 줄 id로 넣는다(목록이 같은 값을 다시 재지 않게, 정리 PR 12-07). */
+  static List<SpecUpService.Planned> stone(
+      SpecUpKrakenScore scorer,
+      SpecUpKrakenScore.Context context,
+      CharacterLoadout loadout,
+      Map<String, Double> scores) {
     var current = SpecUpKrakenScore.stoneLevels(context.input());
     if (current == null) return null;
     var names = List.copyOf(current.keySet());
@@ -112,9 +121,11 @@ final class SpecUpScoreCandidates {
       double bestDelta = oriented.delta();
       if (SpecUpKrakenScore.round2(bestDelta).signum() <= 0) continue;
       var label = target[0] + "" + target[1] + "돌";
+      var id = "ABILITY_STONE:" + best.get(names.get(0)) + ":" + best.get(names.get(1));
+      scores.put(id, bestDelta);
       planned.add(
           SpecUpService.Planned.scored(
-              "ABILITY_STONE:" + best.get(names.get(0)) + ":" + best.get(names.get(1)),
+              id,
               "ABILITY_STONE",
               item == null ? "어빌리티 스톤" : item.name(),
               stoneText(current),

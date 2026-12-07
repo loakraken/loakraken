@@ -480,30 +480,34 @@ public final class KrakenScoreBracelet {
     double stream = streamOfEdge(e) ? 27.6 : 0;
     double classRate = classCritRate(e, tables, move, special) + stream;
     double engraving = 0;
-    var adrenalineLegend = new double[] {0, 1.5, 3, 4.5};
-    var adrenalineRelic = new double[] {6, 7.5, 9, 10.5, 12};
-    var daggerLegend = new double[] {0, .75, 1.5, 2.25};
-    var daggerRelic = new double[] {3, 3.75, 4.5, 5.25, 6};
-    var stone = Map.of("1", 3.0, "2", 3.75, "3", 5.25, "4", 6.0);
     for (var item : e.path("engraving")) {
       var name = tables.text().compactName(item.path("name").asString(""));
       var grade = item.path("grade").asString("");
       int level = item.path("level").asInt();
       if (name.equals("아드레날린")) {
         engraving += 8;
-        if (grade.equals("전설")) engraving += at(adrenalineLegend, level);
-        else if (grade.equals("유물")) engraving += at(adrenalineRelic, level);
+        if (grade.equals("전설")) engraving += at(ADRENALINE_LEGEND, level);
+        else if (grade.equals("유물")) engraving += at(ADRENALINE_RELIC, level);
       } else if (name.equals("정밀단도")) {
         engraving += 18;
-        if (grade.equals("전설")) engraving += at(daggerLegend, level);
-        else if (grade.equals("유물")) engraving += at(daggerRelic, level);
+        if (grade.equals("전설")) engraving += at(DAGGER_LEGEND, level);
+        else if (grade.equals("유물")) engraving += at(DAGGER_RELIC, level);
         if (truthy(item.path("stone")))
-          engraving += stone.getOrDefault(KrakenScoreEngine.jsString(item.path("stone")), 0.0);
+          engraving +=
+              DAGGER_STONE.getOrDefault(KrakenScoreEngine.jsString(item.path("stone")), 0.0);
       }
     }
     double total = r + p + f + h + enlightenment + classRate + engraving + 0 + 0;
     return jsRound(100 * total) / 100;
   }
+
+  // 치명타 적중 각인 표(호출마다 새로 만들지 않음, 정리 PR 12-07). 읽기만 한다.
+  private static final double[] ADRENALINE_LEGEND = {0, 1.5, 3, 4.5};
+  private static final double[] ADRENALINE_RELIC = {6, 7.5, 9, 10.5, 12};
+  private static final double[] DAGGER_LEGEND = {0, .75, 1.5, 2.25};
+  private static final double[] DAGGER_RELIC = {3, 3.75, 4.5, 5.25, 6};
+  private static final Map<String, Double> DAGGER_STONE =
+      Map.of("1", 3.0, "2", 3.75, "3", 5.25, "4", 6.0);
 
   private static double at(double[] values, int index) {
     return index >= 0 && index < values.length ? values[index] : 0;
@@ -593,10 +597,12 @@ public final class KrakenScoreBracelet {
     return 200 + a + c + m + g + o + u;
   }
 
+  private static final Map<String, Double> BLUNT_STONE =
+      Map.of("1", 7.5, "2", 9.4, "3", 13.2, "4", 15.0);
+
   /** 71552 o: 치명타 피해량 각인합(예리한 둔기 + 스톤, 정밀 단도). */
   private static double engravingCritDamage(JsonNode e, KrakenScoreEngine.Tables tables) {
     if (!truthy(e.path("engraving"))) return 0;
-    var bluntStone = Map.of("1", 7.5, "2", 9.4, "3", 13.2, "4", 15.0);
     double u = 0;
     double f = 0;
     for (var item : e.path("engraving")) {
@@ -609,7 +615,7 @@ public final class KrakenScoreBracelet {
         var value = s0Value(tables, "예리한 둔기", name, grade, level, "critDmg");
         double stone = 0;
         if (truthy(item.path("stone"))) {
-          var add = bluntStone.get(KrakenScoreEngine.jsString(item.path("stone")));
+          var add = BLUNT_STONE.get(KrakenScoreEngine.jsString(item.path("stone")));
           if (add != null) stone = add;
         }
         u += (value != null ? value : 0) + stone;

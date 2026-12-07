@@ -101,16 +101,27 @@ public final class KrakenScoreEngine {
         (pow(stat(e, tables, true, true) * weaponWithBracelet / 6, 0.5) + vambrace.baseAtkFlat)
             * bonus.baseAtkBonus;
     double u = (o + 0 + bonus.atkPlus) * bonus.atkPer;
-    double noBracelet =
-        jsRound(
-            (Math.floor(
-                        (pow(stat(e, tables, false, false) * weapon(e, tables, false) / 6, 0.5)
-                                + vambrace.baseAtkFlat)
-                            * bonus.baseAtkBonus)
-                    + 0
-                    + bonus.atkPlus)
-                * bonus.atkPer);
-    return new Attack(m, jsRound(g), o, jsRound(u), noBracelet);
+    return new Attack(m, jsRound(g), o, jsRound(u), noBracelet(e, tables, vambrace, bonus));
+  }
+
+  /**
+   * 팔찌를 뺀 공격력만(딜러 요소의 공격력 칸). {@link #attack}의 attackNoBracelet과 같은 식이다. 요소 계산은 이 값만 쓰므로 팔찌를 넣은
+   * 스탯·무기 공격력은 재지 않는다(정리 PR, PM 총괄 12-07).
+   */
+  public static double attackNoBracelet(JsonNode e, Tables tables) {
+    var vambrace = vambrace(e);
+    return noBracelet(e, tables, vambrace, attackBonus(e, tables, vambrace));
+  }
+
+  private static double noBracelet(JsonNode e, Tables tables, Vambrace vambrace, Bonus bonus) {
+    return jsRound(
+        (Math.floor(
+                    (pow(stat(e, tables, false, false) * weapon(e, tables, false) / 6, 0.5)
+                            + vambrace.baseAtkFlat)
+                        * bonus.baseAtkBonus)
+                + 0
+                + bonus.atkPlus)
+            * bonus.atkPer);
   }
 
   private record Vambrace(double weaponAtkFlat, double baseAtkFlat, double baseAtkPercent) {}
@@ -253,7 +264,7 @@ public final class KrakenScoreEngine {
   public static Factors factors(JsonNode e, Tables tables) {
     // 보석 [피해, 쿨감]은 한 번만 잰다(S3, PM 총괄 12-07): 예전에는 두 값을 따로 얻으려 같은 계산(딜 지분 프리셋 찾기 포함)을 두 번 했다. 같은 입력의
     // 순수 계산이라 값은 같다. 인자를 읽는 순서도 예전과 같게 둔다.
-    double attackNoBracelet = attack(e, tables).attackNoBracelet();
+    double attackNoBracelet = attackNoBracelet(e, tables);
     double evolution = evolution(e);
     double enlightenment = enlightenment(e);
     double leap = leap(e);
@@ -347,7 +358,7 @@ public final class KrakenScoreEngine {
     boolean gemCooldown = keep(written, "gemCooldown");
     double[] gems = gemDamage && gemCooldown ? null : gems(e, tables);
     return new Factors(
-        keep(written, "attack") ? before.attack() : attack(e, tables).attackNoBracelet(),
+        keep(written, "attack") ? before.attack() : attackNoBracelet(e, tables),
         keep(written, "evolution") ? before.evolution() : evolution(e),
         keep(written, "enlightenment") ? before.enlightenment() : enlightenment(e),
         keep(written, "leap") ? before.leap() : leap(e),
@@ -369,7 +380,7 @@ public final class KrakenScoreEngine {
   /** 요소 하나만 잰다(값은 {@link #factors(JsonNode, Tables)}의 그 칸과 같다). 읽는 곳 표 시험이 요소마다 따로 재려고 쓴다. */
   public static double factor(String name, JsonNode e, Tables tables) {
     return switch (name) {
-      case "attack" -> attack(e, tables).attackNoBracelet();
+      case "attack" -> attackNoBracelet(e, tables);
       case "evolution" -> evolution(e);
       case "enlightenment" -> enlightenment(e);
       case "leap" -> leap(e);
@@ -689,12 +700,15 @@ public final class KrakenScoreEngine {
     if (name.equals("운율의 파도 보주")) return orbFactor(25, 1e3, trinity);
     if (name.equals("확산하는 안개의 보주")) return orbFactor(30, 1200, trinity);
     if (name.equals("타오르는 태양의 보주")) return orbFactor(18, 720, trinity);
-    if (Pattern.compile("영험한 비전의 보주|신비로운 투영의 보주|응축된 자연의 보주|눈부신 비전의 보주").matcher(name).find())
-      return orbFactor(20, 800, trinity);
-    if (Pattern.compile("신성한 자연의 보주|온화한 투영의 보주|생명의 대지 보주").matcher(name).find())
-      return orbFactor(14, 544, trinity);
+    if (ORB_20.matcher(name).find()) return orbFactor(20, 800, trinity);
+    if (ORB_14.matcher(name).find()) return orbFactor(14, 544, trinity);
     return 1;
   }
+
+  /** 보주 이름 식(호출마다 새로 만들지 않음, 예전과 같은 식). */
+  static final Pattern ORB_20 = Pattern.compile("영험한 비전의 보주|신비로운 투영의 보주|응축된 자연의 보주|눈부신 비전의 보주");
+
+  static final Pattern ORB_14 = Pattern.compile("신성한 자연의 보주|온화한 투영의 보주|생명의 대지 보주");
 
   private static double orbFactor(double base, double coefficient, double trinity) {
     return quarter(floor6((base + coefficient * trinity / 1e8) / 1e4 + 1));

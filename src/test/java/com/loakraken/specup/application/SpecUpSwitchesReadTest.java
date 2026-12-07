@@ -98,9 +98,36 @@ class SpecUpSwitchesReadTest {
     }
   }
 
+  /** 끔의 다른 표기(no/0/FALSE/off)도 S8과 같이 끔이다. 기본값이 켬인 완갑 스위치도 끔이 된다. */
+  @ParameterizedTest
+  @ValueSource(strings = {"no", "0", "FALSE", "off"})
+  void 끔의_다른_표기도_끔이다(String value) {
+    for (var key : BOOLEAN_KEYS)
+      assertThat(flag(read(new MockEnvironment().withProperty(key, value)), key)).as(key).isFalse();
+  }
+
+  /** 앞뒤 공백은 무시한다(S8과 같음). */
+  @Test
+  void 앞뒤_공백이_있는_켬도_켬이다() {
+    for (var key : BOOLEAN_KEYS)
+      assertThat(flag(read(new MockEnvironment().withProperty(key, " YES ")), key))
+          .as(key)
+          .isTrue();
+  }
+
+  /** 빈 값은 값이 없을 때와 같이 기본값이다(완갑만 켬). */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "  "})
+  void 빈_값이면_기본값이다(String value) {
+    for (var key : BOOLEAN_KEYS)
+      assertThat(flag(read(new MockEnvironment().withProperty(key, value)), key))
+          .as(key)
+          .isEqualTo(key.equals("spec-up.arm-guard.enabled"));
+  }
+
   /** 지금 코드가 요청에서 거절할 값은 시작할 때 거절한다(빠른 실패). */
   @ParameterizedTest
-  @ValueSource(strings = {"maybe", "enabled", "2", "tru"})
+  @ValueSource(strings = {"maybe", "enabled", "2", "tru", "y"})
   void 참_거짓으로_읽을_수_없는_값이면_읽기가_실패한다(String value) {
     for (var key : BOOLEAN_KEYS)
       assertThatThrownBy(() -> read(new MockEnvironment().withProperty(key, value)))

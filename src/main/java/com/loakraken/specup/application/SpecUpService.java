@@ -332,7 +332,7 @@ public class SpecUpService {
       }
     }
     var fill = new MarketAuctionService.PolishFill(false);
-    prefetchPolish(loadout, context, rows, topIds, fill);
+    prefetchPolish(loadout, context, rows, topIds, fill, null);
     var pricesAt = new Instant[1];
     var steps = new ArrayList<PolishStep>();
     for (var row : rows) {
@@ -901,7 +901,9 @@ public class SpecUpService {
     var before =
         guideSignature(snapshot, requested, includeCooldownGems, free, gems, bookPrices, reads, sw);
     var key = sha256(before);
-    var cached = guideCache.find(key, this::polishUnchanged);
+    java.util.function.Predicate<List<MarketAuctionService.PolishRead>> unchanged =
+        polishReads -> polishUnchanged(polishReads, reads);
+    var cached = guideCache.find(key, unchanged);
     if (cached != null) {
       guideOutcome("cache_hit");
       return cached.withLimit(limit);
@@ -911,7 +913,7 @@ public class SpecUpService {
             key,
             deadline,
             () -> {
-              var hit = guideCache.find(key, this::polishUnchanged);
+              var hit = guideCache.find(key, unchanged);
               if (hit != null) return hit;
               var fill = new MarketAuctionService.PolishFill(polishPriceFill);
               var built =
@@ -962,11 +964,17 @@ public class SpecUpService {
   }
 
   /** 캐시한 목록이 읽었던 연마 칸이 지금도 같은가(캐시만 봄, 채우지 않음, 공식 호출 없음). */
-  private boolean polishUnchanged(List<MarketAuctionService.PolishRead> reads) {
+  private boolean polishUnchanged(
+      List<MarketAuctionService.PolishRead> reads, SpecUpMarketReads market) {
     if (reads.isEmpty()) return true;
-    // 칸들을 MGET 한 번으로 본다(PM 총괄 12-07 S9b). 저장소 오류면 칸마다 지금처럼 본다.
-    var batch = auctions.cachedPolishPricesUnlessError(reads);
-    var now = batch == null ? null : batch.orElse(null);
+    // 칸들을 MGET 한 번으로 본다(PM 총괄 12-07 S9b). 저장소 오류면 칸마다 지금처럼 본다. 이 요청에서 경매장 칸 저장소가 이미 실패했으면 MGET을
+    // 하지 않고, MGET이 실패하면 표시한다(요청 하나의 실패 명령이 develop보다 하나까지 더, 코드 리뷰·PM 총괄 #1405 P3).
+    List<MarketAuctionService.PolishPrice> now = null;
+    if (!market.auctionFailed()) {
+      var batch = auctions.cachedPolishPricesUnlessError(reads);
+      if (batch != null && batch.isPresent()) now = batch.get();
+      else if (batch != null) market.auctionFailedNow();
+    }
     for (int i = 0; i < reads.size(); i++) {
       var read = reads.get(i);
       var price =
@@ -2636,7 +2644,7 @@ public class SpecUpService {
                 ? SpecUpSupportPolish.rows(kraken, context, loadout, polishValues)
                 : SpecUpScoreCandidates.polish(context.input(), loadout, polishValues);
     if (polishRows != null) {
-      prefetchPolish(loadout, context, polishRows, java.util.Set.of(), fill);
+      prefetchPolish(loadout, context, polishRows, java.util.Set.of(), fill, reads);
       for (var row : polishRows)
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
@@ -2903,14 +2911,17 @@ public class SpecUpService {
 
   /**
    * 연마 줄들이 읽을 시세 칸을 줄을 돌기 전에 MGET 한 번으로 읽어 fill에 둔다(PM 총괄 12-07 S9b). 저장소 오류면 아무것도 두지 않아 줄마다 지금처럼
-   * 읽는다. afterTop은 '상·상 뒤' 셋째 줄 후보 id.
+   * 읽는다. afterTop은 '상·상 뒤' 셋째 줄 후보 id. reads가 있으면 그 요청에서 경매장 칸 저장소가 이미 실패했을 때 읽지 않고, 읽다 실패하면 표시한다
+   * (요청 하나의 실패 명령이 develop보다 하나까지 더, 코드 리뷰·PM 총괄 #1405 P3). 경로·목표의 연마 단계는 요청에 한 번이라 reads 없이 부른다.
    */
   private void prefetchPolish(
       CharacterLoadout loadout,
       SpecUpKrakenScore.Context context,
       List<Planned> rows,
       java.util.Set<String> afterTop,
-      MarketAuctionService.PolishFill fill) {
+      MarketAuctionService.PolishFill fill,
+      SpecUpMarketReads reads) {
+    if (reads != null && reads.auctionFailed()) return;
     var wants = new ArrayList<MarketAuctionService.PolishWant>();
     for (var row : rows) {
       if (!(row.kraken() instanceof SpecUpKrakenScore.Polish polish)) continue;
@@ -2927,7 +2938,8 @@ public class SpecUpService {
         // 미리 읽기만 건너뛴다: 그 줄은 비용을 낼 때 지금 길로 읽고, 거기서 생기는 일도 지금과 같다.
       }
     }
-    if (!wants.isEmpty()) auctions.prefetchPolish(fill, wants);
+    if (!wants.isEmpty() && !auctions.prefetchPolish(fill, wants) && reads != null)
+      reads.auctionFailedNow();
   }
 
   private static Change change(

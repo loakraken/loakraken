@@ -500,6 +500,85 @@ class SpecUpMarketReadsIntegrationTest {
   }
 
   /** 보석 20칸, 재련 재료, 각인서 시세를 채운다(그래야 목록이 PENDING 없이 캐시된다). 아크 그리드 젬 시세는 비워 둔다. */
+  /** 보석 칸 키(seedMarket이 채움). 이 밖의 경매장 칸 키는 연마 칸이다. */
+  private final Set<String> gemKeys = ConcurrentHashMap.newKeySet();
+
+  /** 연마 칸만 멈춘다: 연마 칸 키를 읽으면 시험 스레드에서 세고 저장소 오류 값(빈 값)을 준다. 보석 칸은 그대로 읽는다. */
+  private void stallPolish() {
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              List<String> keys = invocation.getArgument(0);
+              if (keys.stream().allMatch(gemKeys::contains)) return invocation.callRealMethod();
+              if (Thread.currentThread() == CENSUS.thread)
+                failedCalls.merge("polish", 1, Integer::sum);
+              return Optional.empty();
+            })
+        .when(auctionStore)
+        .findCellsUnlessError(anyList());
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              String key = invocation.getArgument(0);
+              if (gemKeys.contains(key)) return invocation.callRealMethod();
+              if (Thread.currentThread() == CENSUS.thread)
+                failedCalls.merge("polish", 1, Integer::sum);
+              return Optional.empty();
+            })
+        .when(auctionStore)
+        .findCell(anyString());
+  }
+
+  @Test
+  void 연마_칸이_멈춰도_요청_하나의_연마_칸_실패_명령은_develop보다_하나까지다() throws Exception {
+    seedMarket();
+    var polished = polishSnapshot();
+    // 목록 캐시: 멈추기 전에 만들어 둔다(KRAKEN 3개, 이 시험만 쓰는 조합).
+    specUp.guide(polished, SpecUpService.Sort.KRAKEN, 3, null, false, Set.of());
+    stallPolish();
+    double hits = outcome("cache_hit");
+    var hit =
+        failed(() -> specUp.guide(polished, SpecUpService.Sort.KRAKEN, 3, null, false, Set.of()));
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    // 목록 새로 만듦.
+    var list =
+        failed(() -> specUp.guide(polished, SpecUpService.Sort.DELTA, 7, null, false, Set.of()));
+    // 줄 상세가 내역이 어긋나 다시 만드는 요청: 같은 요청의 한 벌로 만들고, 새 한 벌로 다시 만든다.
+    var retry =
+        failed(
+            () -> {
+              var reads = specUp.marketReads();
+              specUp.guide(
+                  polished,
+                  SpecUpService.Sort.DELTA,
+                  Integer.MAX_VALUE,
+                  false,
+                  true,
+                  Set.of(),
+                  reads);
+              specUp.guide(
+                  polished,
+                  SpecUpService.Sort.DELTA,
+                  Integer.MAX_VALUE,
+                  false,
+                  true,
+                  Set.of(),
+                  reads.fresh());
+            });
+
+    // develop(3844ac3c)에서 같은 요청을 잰 연마 칸 실패 명령 수(줄 상세 다시 만들기는 만들기 두 번).
+    var developHit = Map.of("polish", 19);
+    var developList = Map.of("polish", 19);
+    var developRetry = Map.of("polish", 38);
+    org.assertj.core.api.SoftAssertions.assertSoftly(
+        soft -> {
+          atMostOneMore(soft, "연마만 멈춤: 목록 캐시", hit, developHit);
+          atMostOneMore(soft, "연마만 멈춤: 목록 새로 만듦", list, developList);
+          atMostOneMore(soft, "연마만 멈춤: 줄 상세 다시 만들기", retry, developRetry);
+          soft.assertThat(hit).as("연마만 멈춤: 목록 캐시").isEqualTo(Map.of("polish", 20));
+          soft.assertThat(list).as("연마만 멈춤: 목록 새로 만듦").isEqualTo(Map.of("polish", 20));
+          soft.assertThat(retry).as("연마만 멈춤: 줄 상세 다시 만들기").isEqualTo(Map.of("polish", 39));
+        });
+  }
+
   private void seedMarket() {
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--) {
@@ -513,6 +592,7 @@ class SpecUpMarketReadsIntegrationTest {
                     List.of(),
                     1)
                 .key();
+        gemKeys.add(key);
         auctionStore.saveCell(key, new AuctionPort.AuctionCell(10_000L * level * level, 5, AT));
       }
     marketCache.saveRefiningMaterials(

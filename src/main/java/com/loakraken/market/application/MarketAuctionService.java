@@ -620,18 +620,21 @@ public class MarketAuctionService {
   /**
    * 요청 하나가 읽을 연마 칸을 MGET 한 번으로 미리 읽어 fill에 둔다(없는 칸도 없음으로 둔다). 공식 호출·채우기·채우기 지표는 없다. 경매장 스위치가 꺼져 있거나
    * 칸으로 나타낼 수 없는 줄은 읽지 않는다. 저장소 오류면 아무것도 두지 않는다 — 그 칸은 읽을 때마다 지금처럼 저장소에서 읽는다.
+   *
+   * @return 저장소 오류면 false(읽을 칸이 없어 읽지 않았으면 true)
    */
-  public void prefetchPolish(PolishFill fill, List<PolishWant> wants) {
-    if (fill == null || wants == null || wants.isEmpty() || !auctionSwitch.on()) return;
+  public boolean prefetchPolish(PolishFill fill, List<PolishWant> wants) {
+    if (fill == null || wants == null || wants.isEmpty() || !auctionSwitch.on()) return true;
     var keys = new java.util.LinkedHashSet<String>();
     for (var want : wants) {
       var query = polishQuery(slotOf(want.part()), want.lines());
       if (query != null && fill.seen(query.key()) == null) keys.add(query.key());
     }
-    if (keys.isEmpty()) return;
+    if (keys.isEmpty()) return true;
     var cells = auctions.findCellsUnlessError(List.copyOf(keys));
-    if (cells.isEmpty()) return;
+    if (cells.isEmpty()) return false;
     for (var key : keys) fill.saw(key, Optional.ofNullable(cells.get().get(key)));
+    return true;
   }
 
   /**

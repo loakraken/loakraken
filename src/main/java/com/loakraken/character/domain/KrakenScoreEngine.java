@@ -858,8 +858,16 @@ public final class KrakenScoreEngine {
 
   /** 딜러 점수(원본 32142 xV = i(l(e), d6(e))): 요소 11개 × (팔찌 총배율 × 1.021) ÷ 1930. 곱하는 순서도 원본 그대로다. */
   public static double dealerScore(JsonNode e, Tables tables) {
+    return dealerScore(e, tables, KrakenScoreBracelet.total(e, tables));
+  }
+
+  /** 팔찌 총배율 여덟 값을 이미 잰 딜러 점수(값은 {@link #dealerScore(JsonNode, Tables)}와 같은 식·같은 순서). */
+  public static double dealerScore(JsonNode e, Tables tables, KrakenScoreBracelet.Parts bracelet) {
+    return dealerScore(e, tables, bracelet.total());
+  }
+
+  private static double dealerScore(JsonNode e, Tables tables, double t) {
     var f = factors(e, tables);
-    double t = KrakenScoreBracelet.total(e, tables);
     return f.attack()
         * f.evolution()
         * f.enlightenment()

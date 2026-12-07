@@ -43,7 +43,7 @@ class CharacterSnapshotReadersTest {
                 .path("tables"));
     var scorer = SpecUpKrakenCopyFixtures.scorer();
     var bracelet = new BraceletRealService(tables);
-    int scored = 0;
+    var ok = new java.util.TreeMap<String, Integer>();
     for (var id : IDS) {
       var sample = sample(id);
       var loadout =
@@ -63,14 +63,16 @@ class CharacterSnapshotReadersTest {
       JsonNode input = shared.krakenScoreInput();
       assertThat(input).as(id).isNotNull();
 
-      quietly(shared::analysis);
-      quietly(() -> bracelet.compute(shared));
-      quietly(() -> KrakenScoreBracelet.total(input, tables, false));
-      quietly(() -> KrakenScoreBracelet.total(input, tables, true));
-      quietly(() -> DealerCombatPower.of(input, tables, cpTables));
+      quietly(ok, "analysis", shared::analysis);
+      quietly(ok, "bracelet", () -> bracelet.compute(shared));
+      quietly(ok, "braceletTotal", () -> KrakenScoreBracelet.total(input, tables, false));
+      quietly(ok, "braceletTotal", () -> KrakenScoreBracelet.total(input, tables, true));
+      quietly(ok, "combatPower", () -> DealerCombatPower.of(input, tables, cpTables));
       for (boolean support : new boolean[] {false, true}) {
         Double base =
             quietly(
+                ok,
+                support ? "supportScore" : "dealerScore",
                 () ->
                     support
                         ? KrakenScoreSupport.score(input, tables)
@@ -79,17 +81,20 @@ class CharacterSnapshotReadersTest {
         var context = new SpecUpKrakenScore.Context(input, base, null, support);
         for (var candidate : candidates(scorer, sample)) {
           quietly(
+              ok,
+              "delta",
               () ->
                   candidate.edit() != null
                       ? scorer.delta(context, candidate.edit())
                       : scorer.delta(context, sample.loadout(), candidate.change()));
-          scored++;
         }
         if (sample.loadout() != null && sample.loadout().arkGrid() != null)
           for (var slot : sample.loadout().arkGrid().slots()) {
             if (slot == null || slot.index() == null) continue;
             var rates = Map.of(outcome(support), 1.0);
             quietly(
+                ok,
+                "coreSwap",
                 () ->
                     scorer.coreSwapDelta(
                         context, sample.loadout(), slot.index(), "고대", rates, new HashMap<>()));
@@ -97,12 +102,28 @@ class CharacterSnapshotReadersTest {
       }
       assertThat(MAPPER.writeValueAsString(shared)).as(id + " 읽은 뒤").isEqualTo(written);
     }
-    assertThat(scored).as("후보 Δ를 잰 수").isGreaterThan(300);
+    // 실패를 삼키므로 부른 수가 아니라 값을 낸 수를 본다(코드 리뷰 #1397 P3-2): 읽는 계산마다 실제로 값을 냈다.
+    assertThat(ok)
+        .as("값을 낸 수 %s", ok)
+        .containsKeys(
+            "analysis",
+            "bracelet",
+            "braceletTotal",
+            "combatPower",
+            "dealerScore",
+            "supportScore",
+            "delta",
+            "coreSwap");
+    assertThat(ok.get("analysis")).isEqualTo(IDS.size());
+    assertThat(ok.get("bracelet")).isEqualTo(IDS.size());
+    assertThat(ok.get("delta")).as("값을 낸 후보 Δ").isGreaterThan(300);
   }
 
-  private static <T> T quietly(Callable<T> call) {
+  private static <T> T quietly(Map<String, Integer> ok, String label, Callable<T> call) {
     try {
-      return call.call();
+      T value = call.call();
+      if (value != null) ok.merge(label, 1, Integer::sum);
+      return value;
     } catch (Exception exception) {
       // 값이 아니라 입력을 바꾸지 않는지 본다: 계산이 실패해도 다음 읽기로 간다.
       return null;

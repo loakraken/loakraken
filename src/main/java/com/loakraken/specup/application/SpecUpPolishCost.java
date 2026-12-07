@@ -109,6 +109,31 @@ final class SpecUpPolishCost {
     return SpecUpCost.polish(amount, tradeable).withItemPrice(targetPrice.minBuyPrice());
   }
 
+  /**
+   * {@link #cost}가 읽을 수 있는 연마 칸(목표 조합, 거래 가능하면 지금 조합). 시세 없이 정해지는 줄(키 줄이 없음·거래 여부 모름)은 칸이 없다. 미리 한
+   * 번에 읽기 위한 목록이라 cost가 실제로 읽지 않는 칸이 섞여도 된다.
+   */
+  static List<MarketAuctionService.PolishWant> wants(
+      boolean support,
+      CharacterLoadout.Equipment item,
+      List<String> current,
+      List<String> next,
+      CombatPowerPolishValues values,
+      boolean targetKeepFlat) {
+    boolean keepFlat = keepFlat(support, item.type(), current, values);
+    var target = keyLines(support, next, keepFlat || targetKeepFlat);
+    if (target == null) return List.of();
+    var tradeable = tradeable(item);
+    if (tradeable == null) return List.of();
+    var wants = new ArrayList<MarketAuctionService.PolishWant>();
+    wants.add(new MarketAuctionService.PolishWant(item.type(), target));
+    if (tradeable) {
+      var mine = keyLines(support, current, keepFlat);
+      if (mine != null) wants.add(new MarketAuctionService.PolishWant(item.type(), mine));
+    }
+    return wants;
+  }
+
   private static SpecUpCost missing(PolishPrice price, boolean fillEnabled) {
     return price.status() == PolishStatus.MISSING && fillEnabled
         ? SpecUpCost.POLISH_PRICE_PENDING

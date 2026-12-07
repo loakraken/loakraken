@@ -332,6 +332,7 @@ public class SpecUpService {
       }
     }
     var fill = new MarketAuctionService.PolishFill(false);
+    prefetchPolish(loadout, context, rows, topIds, fill);
     var pricesAt = new Instant[1];
     var steps = new ArrayList<PolishStep>();
     for (var row : rows) {
@@ -939,7 +940,10 @@ public class SpecUpService {
               // 22:40). 다음 요청이 새로 만든다.
               // 만든 뒤 지문은 보석 칸과 각인서 시세까지 새로 읽는다(위 gems·bookPrices를 다시 쓰지 않음). 만드는 동안 바뀐 입력을 보는 유일한
               // 확인이다(PM 총괄 12-07).
+              // 이 요청의 코어 시세 읽기가 실패했으면(코어 비용이 미확정으로 나왔을 수 있음) 두지 않는다. 만든 뒤 지문도 읽지 않는다(코드 리뷰 #1403
+              // P3-1·P2).
               if (!pricePending(built)
+                  && !reads.failed()
                   && before.equals(
                       guideSignatureAfter(
                           snapshot, requested, includeCooldownGems, free, reads.fresh())))
@@ -959,9 +963,18 @@ public class SpecUpService {
 
   /** 캐시한 목록이 읽었던 연마 칸이 지금도 같은가(캐시만 봄, 채우지 않음, 공식 호출 없음). */
   private boolean polishUnchanged(List<MarketAuctionService.PolishRead> reads) {
-    for (var read : reads)
-      if (!samePolish(auctions.cachedPolishPrice(read.part(), read.lines()), read.price()))
-        return false;
+    if (reads.isEmpty()) return true;
+    // 칸들을 MGET 한 번으로 본다(PM 총괄 12-07 S9b). 저장소 오류면 칸마다 지금처럼 본다.
+    var batch = auctions.cachedPolishPricesUnlessError(reads);
+    var now = batch == null ? null : batch.orElse(null);
+    for (int i = 0; i < reads.size(); i++) {
+      var read = reads.get(i);
+      var price =
+          now != null && i < now.size()
+              ? now.get(i)
+              : auctions.cachedPolishPrice(read.part(), read.lines());
+      if (!samePolish(price, read.price())) return false;
+    }
     return true;
   }
 
@@ -2623,6 +2636,7 @@ public class SpecUpService {
                 ? SpecUpSupportPolish.rows(kraken, context, loadout, polishValues)
                 : SpecUpScoreCandidates.polish(context.input(), loadout, polishValues);
     if (polishRows != null) {
+      prefetchPolish(loadout, context, polishRows, java.util.Set.of(), fill);
       for (var row : polishRows)
         planned.add(row.withCost(polishCost(loadout, context, row, fill, pricesAt)));
     } else if (polish) planned.add(Planned.line(Kind.POLISH, "장신구 연마 효과"));
@@ -2857,8 +2871,25 @@ public class SpecUpService {
       Instant[] pricesAt,
       boolean afterTop) {
     if (!(row.kraken() instanceof SpecUpKrakenScore.Polish polish)) return row.cost();
-    int index = Integer.parseInt(row.id().split(":")[1]);
-    var item = loadout.equipment().get(index);
+    return SpecUpPolishCost.cost(
+        auctions,
+        fill,
+        polishPriceFill,
+        context.support(),
+        polishItem(loadout, row),
+        polishCurrent(context, polish),
+        polish.option(),
+        polishValues,
+        pricesAt,
+        afterTop);
+  }
+
+  private static CharacterLoadout.Equipment polishItem(CharacterLoadout loadout, Planned row) {
+    return loadout.equipment().get(Integer.parseInt(row.id().split(":")[1]));
+  }
+
+  private static List<String> polishCurrent(
+      SpecUpKrakenScore.Context context, SpecUpKrakenScore.Polish polish) {
     var current = new ArrayList<String>();
     context
         .input()
@@ -2867,17 +2898,36 @@ public class SpecUpService {
         .path(polish.slot())
         .path("option")
         .forEach(line -> current.add(line.asString("")));
-    return SpecUpPolishCost.cost(
-        auctions,
-        fill,
-        polishPriceFill,
-        context.support(),
-        item,
-        current,
-        polish.option(),
-        polishValues,
-        pricesAt,
-        afterTop);
+    return current;
+  }
+
+  /**
+   * 연마 줄들이 읽을 시세 칸을 줄을 돌기 전에 MGET 한 번으로 읽어 fill에 둔다(PM 총괄 12-07 S9b). 저장소 오류면 아무것도 두지 않아 줄마다 지금처럼
+   * 읽는다. afterTop은 '상·상 뒤' 셋째 줄 후보 id.
+   */
+  private void prefetchPolish(
+      CharacterLoadout loadout,
+      SpecUpKrakenScore.Context context,
+      List<Planned> rows,
+      java.util.Set<String> afterTop,
+      MarketAuctionService.PolishFill fill) {
+    var wants = new ArrayList<MarketAuctionService.PolishWant>();
+    for (var row : rows) {
+      if (!(row.kraken() instanceof SpecUpKrakenScore.Polish polish)) continue;
+      try {
+        wants.addAll(
+            SpecUpPolishCost.wants(
+                context.support(),
+                polishItem(loadout, row),
+                polishCurrent(context, polish),
+                polish.option(),
+                polishValues,
+                afterTop.contains(row.id())));
+      } catch (RuntimeException exception) {
+        // 미리 읽기만 건너뛴다: 그 줄은 비용을 낼 때 지금 길로 읽고, 거기서 생기는 일도 지금과 같다.
+      }
+    }
+    if (!wants.isEmpty()) auctions.prefetchPolish(fill, wants);
   }
 
   private static Change change(

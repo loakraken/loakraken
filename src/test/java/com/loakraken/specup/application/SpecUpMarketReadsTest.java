@@ -127,6 +127,31 @@ class SpecUpMarketReadsTest {
   }
 
   @Test
+  void 코어_시세_읽기가_실패하면_그_요청은_실패로_남고_다른_저장소_실패는_세지_않는다() {
+    // 보석 칸·재련 재료·각인서 실패는 그 줄 비용이 PENDING이 되어 목록을 이미 캐시하지 않는다.
+    when(auctions.cachedGemsUnlessError()).thenReturn(Optional.empty());
+    when(materials.cachedUnlessError()).thenReturn(Optional.empty());
+    var failedBooks = mock(RelicBookPriceService.Snapshot.class);
+    when(failedBooks.failed()).thenReturn(true);
+    when(books.snapshot()).thenReturn(failedBooks);
+    when(core.gemPricesUnlessError()).thenReturn(Optional.of(gemPrices(900)));
+    reads.gems();
+    reads.materials();
+    reads.books();
+    reads.gemPrices();
+    assertThat(reads.failed()).isFalse();
+
+    // 코어 시세가 한 번 실패하면 살아나도(다음 읽기는 지금 길) 그 요청은 실패로 남고, 같은 요청의 새 한 벌도 같다.
+    var one = new SpecUpMarketReads(auctions, materials, books, core);
+    when(core.gemPricesUnlessError()).thenReturn(Optional.empty());
+    when(core.gemPrices()).thenReturn(List.of(), gemPrices(950));
+    one.gemPrices();
+    assertThat(one.gemPrices()).isEqualTo(gemPrices(950));
+    assertThat(one.failed()).isTrue();
+    assertThat(one.fresh().failed()).isTrue();
+  }
+
+  @Test
   void 같은_요청의_새_한_벌은_새로_읽고_이미_실패한_저장소는_확인_읽기를_다시_하지_않는다() {
     when(auctions.cachedGemsUnlessError()).thenReturn(Optional.empty());
     when(auctions.cachedGems()).thenReturn(gems(3_000_000));
@@ -145,6 +170,8 @@ class SpecUpMarketReadsTest {
     assertThat(next.gemPrices()).isEqualTo(gemPrices(950));
     // 다음 한 벌도 같다.
     next.fresh().gems();
+    // 보석 칸·재련 재료 실패는 요청 실패로 세지 않는다(그 줄은 PENDING이라 이미 캐시하지 않음).
+    assertThat(next.failed()).isFalse();
 
     // 저장소가 멈춰도 요청 하나의 저장소마다 확인 읽기(실패)는 한 번뿐이다.
     verify(auctions, times(1)).cachedGemsUnlessError();

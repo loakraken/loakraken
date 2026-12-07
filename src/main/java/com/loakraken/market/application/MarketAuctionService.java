@@ -560,6 +560,12 @@ public class MarketAuctionService {
     private int left;
     private final List<PolishRead> reads = new ArrayList<>();
 
+    /**
+     * 이 요청에서 저장소로 이미 본 연마 칸(키 → 칸, 없던 칸은 빈 값). {@link #prefetchPolish}가 MGET 한 번으로 채우고, 이 몫으로 채운 칸도
+     * 남는다. 없는 키는 아직 보지 않은 칸이라 지금처럼 저장소에서 읽는다(PM 총괄 12-07 S9b).
+     */
+    private final Map<String, Optional<AuctionCell>> seen = new java.util.HashMap<>();
+
     public PolishFill(boolean enabled) {
       this.enabled = enabled;
       this.left = enabled ? MAX_FETCH_PER_REQUEST : 0;
@@ -589,6 +595,73 @@ public class MarketAuctionService {
     void stop() {
       left = 0;
     }
+
+    /** 이 요청에서 본 칸(없던 칸은 빈 값). 아직 보지 않았으면 null. */
+    Optional<AuctionCell> seen(String key) {
+      return seen.get(key);
+    }
+
+    void saw(String key, Optional<AuctionCell> cell) {
+      seen.put(key, cell);
+    }
+
+    void forget(String key) {
+      seen.remove(key);
+    }
+  }
+
+  /** 읽을 연마 칸 하나(장신구 부위와 시세 키 줄). */
+  public record PolishWant(String part, List<PolishLine> lines) {
+    public PolishWant {
+      lines = List.copyOf(lines);
+    }
+  }
+
+  /**
+   * 요청 하나가 읽을 연마 칸을 MGET 한 번으로 미리 읽어 fill에 둔다(없는 칸도 없음으로 둔다). 공식 호출·채우기·채우기 지표는 없다. 경매장 스위치가 꺼져 있거나
+   * 칸으로 나타낼 수 없는 줄은 읽지 않는다. 저장소 오류면 아무것도 두지 않는다 — 그 칸은 읽을 때마다 지금처럼 저장소에서 읽는다.
+   */
+  public void prefetchPolish(PolishFill fill, List<PolishWant> wants) {
+    if (fill == null || wants == null || wants.isEmpty() || !auctionSwitch.on()) return;
+    var keys = new java.util.LinkedHashSet<String>();
+    for (var want : wants) {
+      var query = polishQuery(slotOf(want.part()), want.lines());
+      if (query != null && fill.seen(query.key()) == null) keys.add(query.key());
+    }
+    if (keys.isEmpty()) return;
+    var cells = auctions.findCellsUnlessError(List.copyOf(keys));
+    if (cells.isEmpty()) return;
+    for (var key : keys) fill.saw(key, Optional.ofNullable(cells.get().get(key)));
+  }
+
+  /**
+   * reads의 칸마다 {@link #cachedPolishPrice}와 같은 값을 MGET 한 번으로 본다(같은 순서). 저장소 오류면 빈 값 — 부르는 쪽이 칸마다
+   * 지금처럼 읽는다.
+   */
+  public Optional<List<PolishPrice>> cachedPolishPricesUnlessError(List<PolishRead> reads) {
+    if (!auctionSwitch.on())
+      return Optional.of(reads.stream().map(read -> PolishPrice.MISSING).toList());
+    var keys = new ArrayList<String>();
+    for (var read : reads) {
+      var query = polishQuery(slotOf(read.part()), read.lines());
+      keys.add(query == null ? null : query.key());
+    }
+    var wanted = keys.stream().filter(java.util.Objects::nonNull).distinct().toList();
+    Map<String, AuctionCell> cells = Map.of();
+    if (!wanted.isEmpty()) {
+      var read = auctions.findCellsUnlessError(wanted);
+      if (read.isEmpty()) return Optional.empty();
+      cells = read.get();
+    }
+    var prices = new ArrayList<PolishPrice>();
+    for (var key : keys) {
+      if (key == null) prices.add(PolishPrice.UNSUPPORTED);
+      else {
+        var cell = cells.get(key);
+        prices.add(cell == null ? PolishPrice.MISSING : price(cell));
+      }
+    }
+    return Optional.of(List.copyOf(prices));
   }
 
   /**
@@ -613,52 +686,64 @@ public class MarketAuctionService {
   /** 연마 시세를 찾은 결과와 지표 사건 이름(MarketMetrics.polishFill). */
   private record PolishLookup(PolishPrice price, String event) {}
 
-  private PolishLookup lookupPolish(Slot slot, List<PolishLine> lines, PolishFill fill) {
-    // 경매장 스위치가 꺼지면 캐시도 읽지 않고 MISSING이다(스펙업 연마 비용은 PENDING).
-    if (!auctionSwitch.on()) return new PolishLookup(PolishPrice.MISSING, "auction_off");
-    var unsupported = new PolishLookup(PolishPrice.UNSUPPORTED, "unsupported");
-    if (slot == null || lines == null || lines.isEmpty() || lines.size() > 3) return unsupported;
+  /** 연마 줄을 나타내는 경매장 칸. 줄이 1~3개가 아니거나, 경매장 연마 옵션이 아닌 줄이 있거나, 세 줄인데 모두 상이 아니면 null(UNSUPPORTED). */
+  private AuctionQuery polishQuery(Slot slot, List<PolishLine> lines) {
+    if (slot == null || lines == null || lines.isEmpty() || lines.size() > 3) return null;
     var pairs = new ArrayList<java.util.Map.Entry<PolishOption, Level>>();
     for (var line : lines) {
       var option = line.percent() ? POLISH_OPTIONS.get(line.name()) : null;
-      if (option == null || !AuctionCatalog.fits(slot, option)) return unsupported;
+      if (option == null || !AuctionCatalog.fits(slot, option)) return null;
       BigDecimal value;
       try {
         value = new BigDecimal(line.value().replace("+", "").replace("%", "").strip());
       } catch (NumberFormatException exception) {
-        return unsupported;
+        return null;
       }
       var level = option.levelOf(value).orElse(null);
-      if (level == null) return unsupported;
+      if (level == null) return null;
       pairs.add(java.util.Map.entry(option, level));
     }
     if (pairs.size() == 3 && pairs.stream().anyMatch(pair -> pair.getValue() != Level.HIGH))
-      return unsupported;
+      return null;
     // 보석·장신구 표 칸과 같은 키가 되게 표의 옵션 순서(딜러 → 서포터 → 코드)로 줄을 세운다.
     pairs.sort(java.util.Comparator.comparingInt(pair -> boardOrder(slot, pair.getKey())));
-    var query =
-        accessoryQuery(
-            Grade.ANCIENT,
-            slot,
-            pairs.stream().map(java.util.Map.Entry::getKey).toList(),
-            pairs.stream().map(java.util.Map.Entry::getValue).toList(),
-            null,
-            1);
-    var cached = auctions.findCell(query.key());
+    return accessoryQuery(
+        Grade.ANCIENT,
+        slot,
+        pairs.stream().map(java.util.Map.Entry::getKey).toList(),
+        pairs.stream().map(java.util.Map.Entry::getValue).toList(),
+        null,
+        1);
+  }
+
+  private PolishLookup lookupPolish(Slot slot, List<PolishLine> lines, PolishFill fill) {
+    // 경매장 스위치가 꺼지면 캐시도 읽지 않고 MISSING이다(스펙업 연마 비용은 PENDING).
+    if (!auctionSwitch.on()) return new PolishLookup(PolishPrice.MISSING, "auction_off");
+    var query = polishQuery(slot, lines);
+    if (query == null) return new PolishLookup(PolishPrice.UNSUPPORTED, "unsupported");
+    // 이 요청에서 이미 본 칸이면 그 값(없던 칸도 다시 읽지 않음). 아직 보지 않은 칸만 저장소에서 읽는다.
+    var seen = fill == null ? null : fill.seen(query.key());
+    var cached = seen != null ? seen : auctions.findCell(query.key());
     if (cached.isPresent()) return new PolishLookup(price(cached.get()), "cache_hit");
     if (fill == null || !fill.enabled()) return new PolishLookup(PolishPrice.MISSING, "fill_off");
     // 표 채우기와 같은 잠금: 동시에 같은 칸을 두 번 부르지 않게(잠금을 못 잡으면 이번엔 채우지 않음, 코드 리뷰 10-25). 몫은 잠금을 잡은 뒤에만
     // 쓴다(잠금을 못 잡아 몫만 버리지 않게).
     if (!fillLock.tryLock()) return new PolishLookup(PolishPrice.MISSING, "lock_busy");
     try {
+      // 잠근 뒤 다시 보기는 미리 읽은 값을 쓰지 않고 저장소를 읽는다 — 요청 중에 다른 쪽이 채운 칸을 본다.
       var again = auctions.findCell(query.key());
-      if (again.isPresent()) return new PolishLookup(price(again.get()), "cache_hit");
+      if (again.isPresent()) {
+        fill.saw(query.key(), again);
+        return new PolishLookup(price(again.get()), "cache_hit");
+      }
       if (!fill.take()) return new PolishLookup(PolishPrice.MISSING, "no_budget");
       var cell =
           toCell(
               gate.withClientBucket(
                   RESERVE, BOARD_FILL, BOARD_FILL_ALL, () -> search.search(query)));
       remember(query.key(), cell);
+      // 채운 칸은 다음에 저장소에서 다시 읽는다(지금과 같은 값: 저장소에 남긴 칸).
+      fill.forget(query.key());
       return new PolishLookup(price(cell), "filled");
     } catch (BusinessException exception) {
       fill.stop();

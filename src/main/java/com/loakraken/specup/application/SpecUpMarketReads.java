@@ -83,6 +83,14 @@ final class SpecUpMarketReads {
     return bookPrices;
   }
 
+  /**
+   * 아크 그리드 젬 시세 읽기가 이 요청에서 한 번이라도 실패했는가. 실패하면 빈 시세가 되어 코어 줄 비용이 미확정으로 나오므로 그 목록을 캐시하지 않는다(코드 리뷰
+   * #1403 P3-1). 다음 요청이 새로 읽는다. 보석 칸·재련 재료·각인서는 실패하면 그 줄 비용이 PENDING이 되고, PENDING 목록은 이미 캐시하지 않는다.
+   */
+  synchronized boolean failed() {
+    return gemPricesUncached;
+  }
+
   /** 아크 그리드 젬 1개 시세(코어 줄 비용·지문). 코어 줄 비용이 없으면 빈 목록(읽지 않음). */
   synchronized List<ArkGridGemPriceService.Price> gemPrices() {
     if (gemPrices != null) return gemPrices;

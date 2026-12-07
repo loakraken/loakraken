@@ -488,9 +488,9 @@ public class SpecUpGoalService {
     if (!specUp.enabled()) throw new BusinessException(SpecUpErrorCode.SPEC_UP_DISABLED);
     SpecUpService.countFree(meters, "path", free);
     var snapshot = simulator.snapshot(characterName);
-    // 스위치는 요청 처음에 한 번 읽어 아래로 넘긴다(PM 총괄 12-07 S8). 다음 요청은 새로 읽는다.
+    // 스위치는 시작할 때 읽은 한 벌을 아래로 넘긴다(PM 총괄 12-07 S8·S12).
     var sw = specUp.switches();
-    // 2부 대비 막기(계약 2026-11-28): 결과 캐시보다 먼저 본다 — 스위치를 켜면 다음 요청부터 적용된다.
+    // 2부 대비 막기(계약 2026-11-28): 결과 캐시보다 먼저 본다 — 스위치는 api를 다시 띄우면 적용된다(S12).
     if (specUpBlocked(snapshot, sw)) return blockedPath(snapshot, requested, limit);
     // KRAKEN(PM 총괄 11-15 (d)): 스위치가 꺼졌거나 점수를 낼 수 없으면 EFFICIENCY로 되돌리고 그 이유를 준다(목록
     // krakenSortUnavailableReason과

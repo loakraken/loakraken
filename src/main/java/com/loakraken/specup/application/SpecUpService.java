@@ -61,7 +61,7 @@ public class SpecUpService {
 
   /**
    * 팔 보호구(완갑) 재련 줄을 낼지(spec-up.arm-guard.enabled, 기본 켬). 끄면 목록·줄 상세 모두 완갑 줄이 없다(되돌리기 없이 숨기는 스위치,
-   * PM-프론트 10-25). 요청마다 설정을 읽어, 이미 채워진 캐시(캐릭터·시세·목표 경로·회차별 최적)가 있어도 꺼진 뒤 첫 요청부터 빠진다.
+   * PM-프론트 10-25). 시작할 때 읽는다(S12): api를 다시 띄우면 이미 채워진 캐시(캐릭터·시세·목표 경로·회차별 최적)가 있어도 첫 요청부터 빠진다.
    */
   private final org.springframework.core.env.Environment environment;
 
@@ -100,8 +100,8 @@ public class SpecUpService {
     this.enabled = enabled;
     this.environment = environment;
     this.meters = meters;
-    // 모르는 값은 시작 때 경고 한 줄만(시작을 막지 않음). 값은 요청마다 읽는다(다른 스위치와 같음).
-    var atStart = readRemovedKinds();
+    // 모르는 값은 시작 때 경고 한 줄만(시작을 막지 않음, 지금과 같음). 값은 다른 스위치와 함께 시작할 때 한 번 읽는다(S12).
+    var atStart = removedKinds(environment);
     if (!atStart.ignored().isEmpty())
       log.warn(
           "event=spec_up_removed_kinds_ignored values={} removable={}",
@@ -109,14 +109,46 @@ public class SpecUpService {
           new java.util.TreeSet<>(SpecUpRemovedKinds.REMOVABLE));
   }
 
-  /** 마지막으로 읽은 원문과 그 해석(같은 원문이면 다시 해석하지 않음). */
-  private volatile SpecUpRemovedKinds.Parsed removedKindsParsed;
+  /** 시작할 때 한 번 읽은 스펙업 스위치(PM 총괄 12-07 S12). 처음 부를 때까지 시작 읽기가 없었으면(시험 객체) 그때 읽는다. */
+  private volatile SpecUpSwitches boundSwitches;
 
   /**
-   * 스펙업 스위치를 지금 한 번 읽는다(PM 총괄 12-07 S8). 요청 입구와 요청 밖 일(예열)이 일을 시작할 때 한 번 부르고 그 값을 아래로 넘긴다 — 줄·후보마다
-   * 설정을 다시 읽지 않는다. 다음 요청은 새로 읽으므로 스위치를 바꾸면 다음 요청부터 적용된다(지금과 같음).
+   * 스펙업 스위치(PM 총괄 12-07 S12). 시작할 때 한 번 읽은 값을 준다 — 이 스위치들은 환경 변수·yaml에서만 오고 api를 다시 만들어야 바뀐다(실행 중에
+   * 설정 원천을 바꾸는 곳이 없다). 요청 입구와 요청 밖 일(예열)이 일을 시작할 때 부르고 그 값을 아래로 넘긴다.
    */
   SpecUpSwitches switches() {
+    var bound = boundSwitches;
+    if (bound == null) {
+      bound = readSwitches(environment, guard);
+      boundSwitches = bound;
+    }
+    return bound;
+  }
+
+  /**
+   * 시작할 때 스위치를 읽는다(주입이 끝난 뒤라 막기 스위치도 읽음). 지금 코드가 요청에서 거절할 값(참·거짓으로 읽을 수 없는 값)이면 여기서 실패해 api가 뜨지
+   * 않는다.
+   */
+  @jakarta.annotation.PostConstruct
+  void bindSwitches() {
+    boundSwitches = readSwitches(environment, guard);
+  }
+
+  /**
+   * 시험 전용: 설정을 바꾼 시험이 스위치를 다시 읽게 한다(PM 총괄 12-07 S12 A). 운영 코드는 부르지 않는다 — RegressionGuardTest가
+   * src/main에서 이 이름을 부르는 곳이 없는지 본다. 운영에서는 스위치가 시작할 때 한 번만 읽힌다.
+   */
+  public void rebindSwitchesForTest() {
+    bindSwitches();
+  }
+
+  /**
+   * 설정에서 스펙업 스위치를 지금 읽는다(S8의 요청마다 읽기와 같은 이름·기본값·해석). 시작할 때만 부른다. guard가 없으면(시험 객체) 끄기·막기 모두 꺼짐.
+   * 참·거짓으로 읽을 수 없는 값이면 Spring 변환 예외를 그대로 던진다.
+   */
+  static SpecUpSwitches readSwitches(
+      org.springframework.core.env.Environment environment,
+      com.loakraken.character.application.CombatPowerGuard guard) {
     return new SpecUpSwitches(
         environment.getProperty("spec-up.arm-guard.enabled", Boolean.class, true),
         environment.getProperty("spec-up.advanced-refine-cost.enabled", Boolean.class, false),
@@ -126,7 +158,7 @@ public class SpecUpService {
         environment.getProperty("spec-up.karma-cp.enabled", Boolean.class, false),
         environment.getProperty("spec-up.polish-path.enabled", Boolean.class, false),
         environment.getProperty("spec-up.support-order.enabled", Boolean.class, false),
-        readRemovedKinds(),
+        removedKinds(environment),
         guard == null
             ? com.loakraken.character.application.CombatPowerGuard.Read.open(
                 com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP)
@@ -134,16 +166,12 @@ public class SpecUpService {
   }
 
   /**
-   * 없어지는 시스템의 단계 종류(spec-up.removed-kinds, 기본 빈 값). switches()가 읽는다. 비면 목록·추천 순서·목표 경로·캐시 키 모두 지금과
-   * 같다.
+   * 없어지는 시스템의 단계 종류(spec-up.removed-kinds, 기본 빈 값). 시작할 때 스위치와 함께 읽는다. 비면 목록·추천 순서·목표 경로·캐시 키 모두
+   * 지금과 같다.
    */
-  private SpecUpRemovedKinds readRemovedKinds() {
-    var raw = environment.getProperty("spec-up.removed-kinds", "");
-    var last = removedKindsParsed;
-    if (last != null && last.raw().equals(raw)) return last.kinds();
-    var parsed = new SpecUpRemovedKinds.Parsed(raw, SpecUpRemovedKinds.parse(raw));
-    removedKindsParsed = parsed;
-    return parsed.kinds();
+  private static SpecUpRemovedKinds removedKinds(
+      org.springframework.core.env.Environment environment) {
+    return SpecUpRemovedKinds.parse(environment.getProperty("spec-up.removed-kinds", ""));
   }
 
   /**
@@ -878,8 +906,7 @@ public class SpecUpService {
       throw new IllegalArgumentException("only is for the row detail path");
     var profile = snapshot.details().profile();
     var loadout = snapshot.details().loadout();
-    // 스펙업 스위치는 요청 처음에 한 벌 읽어 이 요청의 막기·만들기·캐시 키가 같은 값을 쓴다(PM 총괄 12-07 S8). 만든 뒤 지문은 새로 읽는다(만드는
-    // 동안 스위치가 바뀌면 캐시하지 않게).
+    // 스펙업 스위치는 시작할 때 읽은 한 벌이다(PM 총괄 12-07 S12). 이 요청의 막기·만들기·캐시 키가 같은 값을 쓴다.
     var sw = switches();
     // 2부 대비 막기(계약 2026-11-28, 계산 검증 P2·PM 총괄 02:58): 후보를 만들기 전에 본다. 막으면 후보 0개(오늘 표에서 나온 보석·재련 목표·%도
     // 내지 않음)와 맨 위 이유(krakenSortUnavailableReason)만. 줄 상세는 후보가 없어 SPEC_UP_CANDIDATE_NOT_FOUND다. 요청마다
@@ -1329,8 +1356,8 @@ public class SpecUpService {
   }
 
   /**
-   * 만든 뒤 지문. 스위치도 시세도 새로 읽는다: 만드는 동안 바뀐 입력(스위치 포함)을 보는 확인이다. 요청의 시세 읽기를 다시 쓰지 않고 같은 요청의 새 한 벌로
-   * 읽는다(PM 총괄 12-07 S9a, 이미 실패한 저장소는 확인 읽기 없이 지금 길로, #1403 P2).
+   * 만든 뒤 지문. 시세를 새로 읽는다: 만드는 동안 바뀐 입력을 보는 확인이다. 스위치는 시작할 때 읽은 한 벌이라 만드는 동안 바뀌지 않는다(S12). 요청의 시세 읽기를
+   * 다시 쓰지 않고 같은 요청의 새 한 벌로 읽는다(PM 총괄 12-07 S9a, 이미 실패한 저장소는 확인 읽기 없이 지금 길로, #1403 P2).
    */
   private String guideSignatureAfter(
       CharacterResult snapshot,

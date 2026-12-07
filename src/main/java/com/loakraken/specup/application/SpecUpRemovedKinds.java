@@ -43,9 +43,6 @@ record SpecUpRemovedKinds(Set<String> kinds, List<String> ignored) {
 
   static final SpecUpRemovedKinds NONE = new SpecUpRemovedKinds(Set.of(), List.of());
 
-  /** 원문과 해석(같은 원문이면 다시 해석하지 않게). */
-  record Parsed(String raw, SpecUpRemovedKinds kinds) {}
-
   SpecUpRemovedKinds {
     kinds = Set.copyOf(kinds);
     ignored = List.copyOf(ignored);

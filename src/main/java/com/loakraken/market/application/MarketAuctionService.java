@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -169,13 +170,31 @@ public class MarketAuctionService {
    * 주지 않는다(null).
    */
   public List<GemCell> cachedGems() {
-    if (!auctionSwitch.on()) return pendingGems();
+    return readGems(false).orElseThrow();
+  }
+
+  /**
+   * {@link #cachedGems}와 같은 표이고, 칸이나 마지막 값을 읽다 저장소를 쓰지 못했으면 빈 값이다. 요청 하나의 시세 읽기는 빈 값이면 그 표를 두지 않고
+   * cachedGems로 읽는다(PM 총괄 12-07 S9a).
+   */
+  public Optional<List<GemCell>> cachedGemsUnlessError() {
+    return readGems(true);
+  }
+
+  /** checked면 저장소 실패에서 빈 값, 아니면 지금처럼 실패한 칸을 비운 표(빈 값이 되지 않음). */
+  private Optional<List<GemCell>> readGems(boolean checked) {
+    if (!auctionSwitch.on()) return Optional.of(pendingGems());
     // 20칸을 왕복 한 번으로 읽는다(칸마다 GET이면 목록 하나에 왕복 60번, PM 총괄 12-07). 값은 칸마다 읽던 것과 같다.
     var keys = new ArrayList<String>();
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
         keys.add(gemQuery(kind, level, 1).key());
-    var cells = auctions.findCells(keys);
+    Map<String, AuctionCell> cells;
+    if (checked) {
+      var read = auctions.findCellsUnlessError(keys);
+      if (read.isEmpty()) return Optional.empty();
+      cells = read.get();
+    } else cells = auctions.findCells(keys);
     var result = new ArrayList<GemCell>();
     int index = 0;
     for (var kind : AuctionCatalog.GEM_KINDS)
@@ -183,7 +202,14 @@ public class MarketAuctionService {
         var key = keys.get(index++);
         var cell = cells.get(key);
         // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25).
-        var last = cell == null ? auctions.findLastCell(key).orElse(null) : null;
+        AuctionCell last = null;
+        if (cell == null) {
+          if (checked) {
+            var read = auctions.findLastCellUnlessError(key);
+            if (read.isEmpty()) return Optional.empty();
+            last = read.get().orElse(null);
+          } else last = auctions.findLastCell(key).orElse(null);
+        }
         result.add(
             new GemCell(
                 kind,
@@ -194,7 +220,7 @@ public class MarketAuctionService {
                 cell == null && last == null ? Status.PENDING : Status.READY,
                 last != null));
       }
-    return result;
+    return Optional.of(result);
   }
 
   /**

@@ -68,6 +68,11 @@ public class RelicBookPriceService {
       this.cache = cache;
     }
 
+    /** 시세 스캔이나 아이콘을 읽다 실패했는가(요청 하나의 시세 읽기는 실패한 스냅숏을 다음 읽기에 넘기지 않는다, PM 총괄 12-07 S9a). */
+    public synchronized boolean failed() {
+      return scanFailed || iconsFailed;
+    }
+
     /** 시세 스캔(처음 한 번 읽음). 읽지 못했으면 scanFailed. */
     private synchronized Optional<RelicBookScan> scan() {
       if (!scanRead) {

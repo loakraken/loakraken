@@ -171,12 +171,40 @@ class SpecUpSwitchRecordIntegrationTest {
         Arguments.of("combat-power.kill.spec-up", "true"));
   }
 
-  /**
-   * 한 요청씩: 줄 상세 목록 두 기준, 추천 순서 두 기준, 목록 캐시 키(요청이 처음에 읽은 스위치로 만드는 지문). 묶음 캐릭터에는 상급 재련·아바타 등급 줄이 없어 그
-   * 두 스위치는 캐시 키로 갈린다(다음 요청이 옛 스위치로 만든 목록을 다시 쓰지 않음). 그 줄 값이 요청 사이에 바뀌는 것은
-   * SpecUpAvatarGradeRowsIntegrationTest와 SpecUpAdvancedRefineSwitchIntegrationTest가 본다.
-   */
-  private Supplier<String> answers(CharacterResult snapshot) {
+  /** 한 요청의 답: 줄 상세 목록 두 기준, 추천 순서 두 기준, 목록 캐시 키(요청이 처음에 읽은 스위치로 만드는 지문). */
+  record Answer(
+      SpecUpService.Guide efficiency,
+      SpecUpService.Guide kraken,
+      SpecUpGoalService.Path path,
+      SpecUpGoalService.Path krakenPath,
+      String key) {
+    String text() {
+      return efficiency + "\n" + kraken + "\n" + path + "\n" + krakenPath + "\n" + key;
+    }
+
+    /** 목록 줄 가운데 이 종류(빼기 종류: 팔 보호구 재련은 ARM_GUARD). */
+    List<SpecUpService.Candidate> rows(String kind) {
+      return efficiency.candidates().stream()
+          .filter(
+              row ->
+                  kind.equals(
+                      SpecUpRemovedKinds.kindOf(
+                          row.kind(), row.change() == null ? null : row.change().kind().name())))
+          .toList();
+    }
+
+    boolean steps(String kind) {
+      return Stream.concat(path.steps().stream(), krakenPath.steps().stream())
+          .anyMatch(step -> kind.equals(step.kind()));
+    }
+
+    /** 이 종류 줄이 있고 하나라도 Δ전투력을 낸다. */
+    boolean rowsWithCp(String kind) {
+      return rows(kind).stream().anyMatch(row -> row.deltaCombatPower() != null);
+    }
+  }
+
+  private Supplier<Answer> answers(CharacterResult snapshot) {
     return () -> {
       var efficiency = specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true);
       var kraken = specUp.guide(snapshot, SpecUpService.Sort.KRAKEN, 200, null, true);
@@ -186,8 +214,80 @@ class SpecUpSwitchRecordIntegrationTest {
       assertThat(path.stopReasonCode()).isNotEqualTo("TIME_LIMIT");
       assertThat(krakenPath.stopReasonCode()).isNotEqualTo("TIME_LIMIT");
       var key = specUp.guideSignature(snapshot, SpecUpService.Sort.EFFICIENCY, null);
-      return efficiency + "\n" + kraken + "\n" + path + "\n" + krakenPath + "\n" + key;
+      return new Answer(efficiency, kraken, path, krakenPath, key);
     };
+  }
+
+  /** 지문의 스위치 칸(ag pc sc kc pp so acg pf av 순서). */
+  private static final java.util.regex.Pattern AVATAR_ON =
+      java.util.regex.Pattern.compile("(ag|-)(pc|-)(sc|-)(kc|-)(pp|-)(so|-)(acg|-)(pf|-)av");
+
+  private static final java.util.regex.Pattern SWITCHES =
+      java.util.regex.Pattern.compile(":(ag|-)(pc|-)(sc|-)(kc|-)(pp|-)(so|-)(acg|-)(pf|-)(av|-)");
+
+  /** 스위치마다 그 스위치가 바꾸는 칸을 계산 결과에서 본다(코드 리뷰 #1401 P3-1: 지문만 바뀌고 계산은 옛 값인 경우를 가른다). */
+  private static void affected(String key, Answer before, Answer after) {
+    switch (key) {
+      case "spec-up.arm-guard.enabled" -> {
+        assertThat(before.rows("ARM_GUARD")).isNotEmpty();
+        assertThat(after.rows("ARM_GUARD")).isEmpty();
+        assertThat(after.steps("ARM_GUARD")).isFalse();
+      }
+      case "spec-up.polish-cp.enabled" -> {
+        assertThat(before.rowsWithCp("POLISH")).isTrue();
+        assertThat(after.rows("POLISH")).isNotEmpty();
+        assertThat(after.rowsWithCp("POLISH")).isFalse();
+      }
+      // 묶음 캐릭터는 스톤·카르마 스위치를 켜도 그 줄에 Δ전투력이 나오지 않아 지문 칸으로 본다. 줄 값이 요청 사이에 바뀌는 것은
+      // SpecUpStoneCpIntegrationTest·SpecUpKarmaCpIntegrationTest의 전환 시험이 본다.
+      case "spec-up.stone-cp.enabled" -> {
+        assertThat(SWITCHES.matcher(before.key()).results().map(m -> m.group(3)))
+            .containsOnly("sc");
+        assertThat(SWITCHES.matcher(after.key()).results().map(m -> m.group(3))).containsOnly("-");
+      }
+      case "spec-up.karma-cp.enabled" -> {
+        assertThat(SWITCHES.matcher(before.key()).results().map(m -> m.group(4)))
+            .containsOnly("kc");
+        assertThat(SWITCHES.matcher(after.key()).results().map(m -> m.group(4))).containsOnly("-");
+        assertThat(after.steps("KARMA_LEVEL")).isFalse();
+      }
+      case "spec-up.polish-path.enabled" -> {
+        assertThat(before.steps("POLISH")).isTrue();
+        assertThat(after.steps("POLISH")).isFalse();
+      }
+      case "spec-up.support-order.enabled" -> {
+        assertThat(before.kraken().supportOrderAvailable()).isTrue();
+        assertThat(before.krakenPath().pick()).isEqualTo("KRAKEN");
+        assertThat(after.kraken().supportOrderAvailable()).isFalse();
+        assertThat(after.krakenPath().pick()).isEqualTo("EFFICIENCY");
+      }
+      case "spec-up.removed-kinds" -> {
+        for (var kind : List.of("EQUIPMENT_QUALITY", "ABILITY_STONE", "KARMA_LEVEL", "POLISH")) {
+          assertThat(after.rows(kind)).as(kind).isEmpty();
+          assertThat(after.steps(kind)).as(kind).isFalse();
+        }
+        assertThat(
+                List.of("EQUIPMENT_QUALITY", "ABILITY_STONE", "KARMA_LEVEL", "POLISH").stream()
+                    .anyMatch(kind -> !before.rows(kind).isEmpty()))
+            .isTrue();
+      }
+      case "combat-power.kill.spec-up" -> {
+        assertThat(before.efficiency().candidates()).isNotEmpty();
+        assertThat(after.efficiency().candidates()).isEmpty();
+        assertThat(after.kraken().krakenSortUnavailableReason())
+            .isEqualTo("GAME_UPDATE_UNSUPPORTED");
+      }
+      // 묶음 캐릭터에 줄이 없는 둘은 요청이 읽은 스위치가 지문에 들어간 칸으로 본다.
+      case "spec-up.advanced-refine-cost.enabled" -> {
+        assertThat(before.key()).contains("adv-off");
+        assertThat(after.key()).doesNotContain("adv-off");
+      }
+      case "spec-up.avatar-grade.enabled" -> {
+        assertThat(AVATAR_ON.matcher(before.key()).find()).isFalse();
+        assertThat(AVATAR_ON.matcher(after.key()).find()).isTrue();
+      }
+      default -> throw new AssertionError("no field check for " + key);
+    }
   }
 
   @ParameterizedTest(name = "{0}={1}")
@@ -204,9 +304,12 @@ class SpecUpSwitchRecordIntegrationTest {
     changed.put(key, flipped);
     install(changed);
     var second = answers.get();
-    assertThat(second).as("%s=%s", key, flipped).isNotEqualTo(first);
+    assertThat(second.text()).as("%s=%s", key, flipped).isNotEqualTo(first.text());
+    affected(key, first, second);
 
     install(BASE);
-    assertThat(answers.get()).as("%s 되돌림", key).isEqualTo(first);
+    var back = answers.get();
+    assertThat(back.text()).as("%s 되돌림", key).isEqualTo(first.text());
+    affected(key, back, second);
   }
 }

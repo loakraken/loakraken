@@ -53,6 +53,7 @@ class SpecUpStoneCpIntegrationTest {
   @Autowired StringRedisTemplate redis;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
+  @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -107,7 +108,38 @@ class SpecUpStoneCpIntegrationTest {
         .isPositive();
   }
 
+  /**
+   * 스위치를 두 요청 사이에 끄면 둘째 요청의 스톤 줄은 Δ전투력이 없고, 다시 켜면 돌아온다(PM 총괄 12-07 S8: 스위치는 요청 처음에 한 번 읽은 값, 코드 리뷰
+   * #1401 P3-1: 계산이 그 값을 쓰는지 줄 값으로 본다).
+   */
+  @Test
+  void 두_요청_사이에_스톤_스위치를_끄면_둘째_요청의_스톤_줄_Δ전투력이_없다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    search();
+    var source = "stone-flip-test";
+    try {
+      for (var on : List.of(true, false, true)) {
+        environment.getPropertySources().remove(source);
+        environment
+            .getPropertySources()
+            .addFirst(
+                new org.springframework.core.env.MapPropertySource(
+                    source, java.util.Map.of("spec-up.stone-cp.enabled", String.valueOf(on))));
+        JsonNode row = null;
+        for (var candidate : guide("&sort=DELTA&limit=200").path("candidates"))
+          if ("ABILITY_STONE:2:3".equals(candidate.path("id").asText())) row = candidate;
+        if (on) {
+          assertThat(row).as("켬: 스톤 줄").isNotNull();
+          assertThat(row.path("deltaCombatPower").decimalValue()).isPositive();
+        } else assertThat(row == null || row.path("deltaCombatPower").isNull()).as("끔").isTrue();
+      }
+    } finally {
+      environment.getPropertySources().remove(source);
+    }
+  }
+
   private static JsonNode find(JsonNode candidates, String id) {
+
     for (var candidate : candidates) if (id.equals(candidate.path("id").asText())) return candidate;
     throw new AssertionError(id + " 후보가 없습니다");
   }

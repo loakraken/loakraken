@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
@@ -268,17 +269,140 @@ public final class KrakenScoreEngine {
         enemyDamage,
         gems[0],
         gems[1],
-        (e.path("stats").path("critical").asDouble()
-                    + e.path("stats").path("haste").asDouble()
-                    + e.path("stats").path("special").asDouble())
-                / 100
-                * 2
-                / 100
-            + 1.3,
-        e.path("armory").path("equipment").path("weapon").path("grade").asString("").contains("에스더")
-            ? 1.01
-            : 1,
+        stats(e),
+        esther(e),
         orb(e));
+  }
+
+  /** {@link Factors} 칸 이름(칸 순서). */
+  public static final List<String> FACTOR_NAMES =
+      List.of(
+          "attack",
+          "evolution",
+          "enlightenment",
+          "leap",
+          "additionalDamage",
+          "enemyDamage",
+          "gemDamage",
+          "gemCooldown",
+          "stats",
+          "esther",
+          "orb");
+
+  /**
+   * 요소마다 읽는 곳(KrakenScoreBracelet.SECTIONS 가운데). 코드에서 읽는 경로를 따라 정했고, 망설여지면 읽는다고 둔다. 진화·도약·특성·보주는 아는
+   * 곳 밖(arkPassive.evolution·leap, stats, armory.orb)만 읽는다. 시험이 고정 자료마다 읽지 않는 곳을 다른 자료의 것·빈 값으로 바꿔도
+   * 값이 비트까지 같은지 모두 본다.
+   */
+  public static final Map<String, Set<String>> FACTOR_READS =
+      Map.ofEntries(
+          Map.entry(
+              "attack",
+              Set.of(
+                  "gem",
+                  "armory.equipment",
+                  "armory.abilityStone",
+                  "armory.accessory.necklace",
+                  "armory.accessory.earing1",
+                  "armory.accessory.earing2",
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "arkGrid",
+                  "arkPassive.enlightenment",
+                  "avatar")),
+          Map.entry("evolution", Set.of()),
+          Map.entry("enlightenment", Set.of("arkPassive.enlightenment")),
+          Map.entry("leap", Set.of()),
+          Map.entry(
+              "additionalDamage",
+              Set.of("armory.equipment", "armory.accessory.necklace", "arkGrid")),
+          Map.entry(
+              "enemyDamage",
+              Set.of(
+                  "armory.accessory.necklace",
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "engraving",
+                  "arkGrid")),
+          Map.entry("gemDamage", Set.of("gem", "arkGrid")),
+          Map.entry("gemCooldown", Set.of("gem")),
+          Map.entry("stats", Set.of()),
+          Map.entry("esther", Set.of("armory.equipment")),
+          Map.entry("orb", Set.of()));
+
+  /**
+   * 바탕 입력의 요소 before를 다시 쓰는 요소 11개(PM 총괄 12-07 (5) 요소 다음). written은 e가 바탕 입력에서 바뀐 곳(점수 입력 맨 위부터의
+   * 경로를 '.'으로 이은 것)이다. 바뀐 곳이 그 요소가 읽는 곳({@link #FACTOR_READS})과 겹치지 않으면 before의 값을 그대로 쓰고, 겹치면 새로
+   * 잰다. 요소는 입력과 표만으로 정해지므로 다시 쓴 값은 새로 잰 값과 비트까지 같다.
+   *
+   * <p>닫힌 쪽으로 안전하게: before가 없거나, written이 비었거나, 모르는 곳(KrakenScoreBracelet.SECTIONS 밖)이 있으면 모두 새로
+   * 잰다.
+   */
+  public static Factors factors(JsonNode e, Tables tables, Factors before, Set<String> written) {
+    if (before == null
+        || written == null
+        || written.isEmpty()
+        || !KrakenScoreBracelet.SECTIONS.containsAll(written)) return factors(e, tables);
+    boolean gemDamage = keep(written, "gemDamage");
+    boolean gemCooldown = keep(written, "gemCooldown");
+    double[] gems = gemDamage && gemCooldown ? null : gems(e, tables);
+    return new Factors(
+        keep(written, "attack") ? before.attack() : attack(e, tables).attackNoBracelet(),
+        keep(written, "evolution") ? before.evolution() : evolution(e),
+        keep(written, "enlightenment") ? before.enlightenment() : enlightenment(e),
+        keep(written, "leap") ? before.leap() : leap(e),
+        keep(written, "additionalDamage") ? before.additionalDamage() : additionalDamage(e),
+        keep(written, "enemyDamage") ? before.enemyDamage() : enemyDamage(e, tables),
+        gemDamage ? before.gemDamage() : gems[0],
+        gemCooldown ? before.gemCooldown() : gems[1],
+        keep(written, "stats") ? before.stats() : stats(e),
+        keep(written, "esther") ? before.esther() : esther(e),
+        keep(written, "orb") ? before.orb() : orb(e));
+  }
+
+  /** 요소 name이 바뀐 곳을 읽지 않는가. */
+  private static boolean keep(Set<String> written, String name) {
+    for (var section : FACTOR_READS.get(name)) if (written.contains(section)) return false;
+    return true;
+  }
+
+  /** 요소 하나만 잰다(값은 {@link #factors(JsonNode, Tables)}의 그 칸과 같다). 읽는 곳 표 시험이 요소마다 따로 재려고 쓴다. */
+  public static double factor(String name, JsonNode e, Tables tables) {
+    return switch (name) {
+      case "attack" -> attack(e, tables).attackNoBracelet();
+      case "evolution" -> evolution(e);
+      case "enlightenment" -> enlightenment(e);
+      case "leap" -> leap(e);
+      case "additionalDamage" -> additionalDamage(e);
+      case "enemyDamage" -> enemyDamage(e, tables);
+      case "gemDamage" -> gems(e, tables)[0];
+      case "gemCooldown" -> gems(e, tables)[1];
+      case "stats" -> stats(e);
+      case "esther" -> esther(e);
+      case "orb" -> orb(e);
+      default -> throw new IllegalArgumentException(name);
+    };
+  }
+
+  private static double stats(JsonNode e) {
+    return (e.path("stats").path("critical").asDouble()
+                + e.path("stats").path("haste").asDouble()
+                + e.path("stats").path("special").asDouble())
+            / 100
+            * 2
+            / 100
+        + 1.3;
+  }
+
+  private static double esther(JsonNode e) {
+    return e.path("armory")
+            .path("equipment")
+            .path("weapon")
+            .path("grade")
+            .asString("")
+            .contains("에스더")
+        ? 1.01
+        : 1;
   }
 
   private static double evolution(JsonNode e) {
@@ -866,8 +990,16 @@ public final class KrakenScoreEngine {
     return dealerScore(e, tables, bracelet.total());
   }
 
+  /** 요소 11개와 팔찌 총배율 여덟 값을 이미 잰 딜러 점수(값은 {@link #dealerScore(JsonNode, Tables)}와 같은 식·같은 순서). */
+  public static double dealerScore(Factors f, KrakenScoreBracelet.Parts bracelet) {
+    return product(f, bracelet.total());
+  }
+
   private static double dealerScore(JsonNode e, Tables tables, double t) {
-    var f = factors(e, tables);
+    return product(factors(e, tables), t);
+  }
+
+  private static double product(Factors f, double t) {
     return f.attack()
         * f.evolution()
         * f.enlightenment()

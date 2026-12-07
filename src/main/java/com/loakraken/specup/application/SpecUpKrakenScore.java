@@ -68,13 +68,23 @@ public class SpecUpKrakenScore {
       double before,
       String unavailable,
       boolean support,
-      KrakenScoreBracelet.Parts bracelet) {
+      KrakenScoreBracelet.Parts bracelet,
+      KrakenScoreEngine.Factors factors) {
+    Context(
+        JsonNode input,
+        double before,
+        String unavailable,
+        boolean support,
+        KrakenScoreBracelet.Parts bracelet) {
+      this(input, before, unavailable, support, bracelet, null);
+    }
+
     Context(JsonNode input, double before, String unavailable, boolean support) {
-      this(input, before, unavailable, support, null);
+      this(input, before, unavailable, support, null, null);
     }
 
     Context(JsonNode input, double before, String unavailable) {
-      this(input, before, unavailable, false, null);
+      this(input, before, unavailable, false, null, null);
     }
 
     boolean available() {
@@ -131,10 +141,13 @@ public class SpecUpKrakenScore {
           com.loakraken.character.domain.CombatPowerReasons.CHARACTER_DATA_UNREADABLE.code(),
           support);
     // 딜러는 바탕 입력의 팔찌 총배율 여덟 값을 문맥에 둔다: 후보마다 그 후보가 바꾸지 않는 곳만 읽는 값은 다시 쓴다(PM 총괄 12-07 (5) 팔찌 먼저).
+    // 요소 11개도 같다(PM 총괄 12-07 (5) 요소 다음).
     var bracelet = support ? null : braceletParts(input, null, null);
-    double before = bracelet == null ? score(input, support) : dealer(input, bracelet);
+    var factors = bracelet == null ? null : factors(input, null, null);
+    double before =
+        factors == null ? score(input, support) : KrakenScoreEngine.dealerScore(factors, bracelet);
     if (!usable(before)) return new Context(null, Double.NaN, "SCORE_UNAVAILABLE", support);
-    return new Context(input, before, null, support, bracelet);
+    return new Context(input, before, null, support, bracelet, factors);
   }
 
   /** 팔찌 총배율 여덟 값(before·written이 있으면 다시 쓰는 값). 재지 못하면 null(점수는 예전 길로 재어 같은 실패를 낸다). */
@@ -149,11 +162,15 @@ public class SpecUpKrakenScore {
     }
   }
 
-  private double dealer(JsonNode input, KrakenScoreBracelet.Parts bracelet) {
+  /** 요소 11개(before·written이 있으면 다시 쓰는 값). 재지 못하면 null(점수는 예전 길로 재어 같은 실패를 낸다). */
+  private KrakenScoreEngine.Factors factors(
+      JsonNode input, KrakenScoreEngine.Factors before, Set<String> written) {
     try {
-      return KrakenScoreEngine.dealerScore(input, tables, bracelet);
+      return before == null
+          ? KrakenScoreEngine.factors(input, tables)
+          : KrakenScoreEngine.factors(input, tables, before, written);
     } catch (RuntimeException exception) {
-      return Double.NaN;
+      return null;
     }
   }
 
@@ -582,16 +599,25 @@ public class SpecUpKrakenScore {
   }
 
   /**
-   * 후보 사본의 Δ점수. written은 사본을 만든 경로(writes)다. 딜러이고 문맥에 바탕 팔찌 값이 있으면 후보가 바꾸지 않은 곳만 읽는 팔찌 값을 다시 쓴다.
-   * 모르는 경로가 있거나 경로가 없으면 KrakenScoreBracelet이 모두 새로 잰다. 점수 값은 예전과 비트까지 같다.
+   * 후보 사본의 Δ점수. written은 사본을 만든 경로(writes)다. 딜러이고 문맥에 바탕 팔찌 값이 있으면 후보가 바꾸지 않은 곳만 읽는 팔찌 값과 요소를 다시
+   * 쓴다(문맥에 바탕 요소가 없으면 요소는 모두 새로 잰다). 모르는 경로가 있거나 경로가 없으면 KrakenScoreBracelet·KrakenScoreEngine이 모두
+   * 새로 잰다. 점수 값은 예전과 비트까지 같다.
    */
   private Double rescore(Context context, ObjectNode copy, boolean applied, String[][] written) {
     if (!applied) return null;
     double after;
     if (context.support() || context.bracelet() == null) after = score(copy, context.support());
     else {
-      var bracelet = braceletParts(copy, context.bracelet(), sections(written));
-      after = bracelet == null ? score(copy, false) : dealer(copy, bracelet);
+      var sections = sections(written);
+      var bracelet = braceletParts(copy, context.bracelet(), sections);
+      var factors =
+          bracelet == null
+              ? null
+              : context.factors() == null
+                  ? factors(copy, null, null)
+                  : factors(copy, context.factors(), sections);
+      after =
+          factors == null ? score(copy, false) : KrakenScoreEngine.dealerScore(factors, bracelet);
     }
     return usable(after) ? after - context.before() : null;
   }

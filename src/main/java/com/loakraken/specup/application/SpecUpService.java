@@ -1756,7 +1756,9 @@ public class SpecUpService {
           null,
           plan.kraken() != null
               ? CombatPowerReasons.SCORE_ONLY
-              : CombatPowerReasons.MODEL_UNCONFIRMED,
+              : Kind.ARK_PASSIVE_POINT.name().equals(plan.kind())
+                  ? CombatPowerReasons.NO_COST_SOURCE
+                  : CombatPowerReasons.MODEL_UNCONFIRMED,
           null);
     // 후보마다 계산 모델을 다시 만들지 않고 요청 하나의 모델을 나눠 쓴다(simulate(snapshot, changes)는 models(snapshot)로 같은 계산).
     return evaluated(plan, simulator.simulate(snapshot, models.get(), List.of(plan.change())));
@@ -2802,7 +2804,10 @@ public class SpecUpService {
         && !loadout.arkGrid().slots().isEmpty()
         && asks(asked, Kind.ARK_GRID_CORE.name()))
       arkGridCores(snapshot, planned, coreSwaps, context, coreSwapScores, reads);
-    if (loadout.arkPassive() != null && !loadout.arkPassive().points().isEmpty())
+    // 모든 트리가 최대면 더 얻을 포인트가 없어 줄을 뺀다(PM 총괄 12-08 (b), 최대는 시뮬레이터 계수 값).
+    if (loadout.arkPassive() != null
+        && !loadout.arkPassive().points().isEmpty()
+        && simulator.arkPassivePointRoom(loadout))
       planned.add(Planned.line(Kind.ARK_PASSIVE_POINT, "아크 패시브 포인트"));
     // 앞으로 계산할 종류는 지금 한 줄로만 알린다(PM-백엔드 16:37 ②, kind는 문자열이라 값이 늘어도 깨지지 않음).
     if (asks(asked, "KARMA_LEVEL")) {

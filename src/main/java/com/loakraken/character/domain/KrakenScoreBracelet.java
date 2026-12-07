@@ -45,8 +45,11 @@ public final class KrakenScoreBracelet {
     double g = attackRatio(e, tables, l, tier);
     double p = addDamageRatio(e, tables);
     double r = statRatio(e, stats);
-    double w = critRatio(e, tables, entries);
-    double speed = speedRatio(e, tables, entries);
+    // 속도(공격·이동)는 처음 필요할 때 한 번만 잰다(S5a, PM 총괄 12-07): 예전에는 치적, 질풍노도 치피, 공속 비가 각자 다시 쟀다. 같은 입력의
+    // 순수 계산이라 값은 같다.
+    var speeds = new SpeedsOnce(e, tables);
+    double w = critRatio(e, tables, entries, speeds);
+    double speed = speedRatio(entries, speeds);
     double i = finalDamage(e, tables, devil);
     double staggered = 1 + (product(entries, "staggeredTargetDmg") - 1) * .25;
     double x = fallbackRatio(e, tables, l, entries, tier);
@@ -272,7 +275,7 @@ public final class KrakenScoreBracelet {
   // ---------------------------------------------------------------- 치명 비(32674·20084·17468)
 
   private static double critRatio(
-      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries) {
+      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries, SpeedsOnce speeds) {
     double o = sum(entries, "critRate");
     double c = sum(entries, "critDmg");
     double s = 1;
@@ -283,8 +286,8 @@ public final class KrakenScoreBracelet {
     }
     double f = product(entries, "atkBuffPlus");
     if (o == 0 && c == 0 && s == 1 && f == 1) return 1;
-    double m = critRate(e, tables);
-    double l = critDamage(e, tables);
+    double m = critRate(e, tables, speeds);
+    double l = critDamage(e, tables, speeds);
     double g = critFinalDamage(e, tables);
     double p = 0;
     for (var node : e.path("arkPassive").path("evolution").path("nodes"))
@@ -324,7 +327,7 @@ public final class KrakenScoreBracelet {
   private static final Pattern RING_CRIT = Pattern.compile("치명타 적중률\\s*\\+(\\d+(\\.\\d+)?)%");
 
   /** 32674 k: 최종 치적(팔찌 제외). */
-  private static double critRate(JsonNode e, KrakenScoreEngine.Tables tables) {
+  private static double critRate(JsonNode e, KrakenScoreEngine.Tables tables, SpeedsOnce speeds) {
     double k = e.path("stats").path("critical").asDouble(0);
     double p = ringSum(e, RING_CRIT);
     double r = Math.floor(k / .2794) / 100;
@@ -366,7 +369,7 @@ public final class KrakenScoreBracelet {
         default -> {}
       }
     }
-    double move = speeds(e, tables).withBraceletMove;
+    double move = speeds.get().withBraceletMove;
     double special = e.path("stats").path("special").asDouble(0);
     double stream = streamOfEdge(e) ? 27.6 : 0;
     double classRate = classCritRate(e, tables, move, special) + stream;
@@ -437,7 +440,7 @@ public final class KrakenScoreBracelet {
   private static final Pattern RING_CRIT_DMG = Pattern.compile("치명타 피해\\s*\\+(\\d+(\\.\\d+)?)%");
 
   /** 20084 s: 팔찌 제외 치명타 피해. */
-  private static double critDamage(JsonNode e, KrakenScoreEngine.Tables tables) {
+  private static double critDamage(JsonNode e, KrakenScoreEngine.Tables tables, SpeedsOnce speeds) {
     double a = engravingCritDamage(e, tables);
     double c = 0;
     for (var node : e.path("arkPassive").path("enlightenment").path("nodes")) {
@@ -462,8 +465,7 @@ public final class KrakenScoreBracelet {
       m =
           secondClass.equals("질풍노도")
               ? base
-                  + Math.floor(
-                          1.2 * Math.min(Math.max(speeds(e, tables).withBraceletMove, 0), 40) * 100)
+                  + Math.floor(1.2 * Math.min(Math.max(speeds.get().withBraceletMove, 0), 40) * 100)
                       / 100
               : base;
     }
@@ -530,16 +532,32 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 속도 비(78512)
 
-  private static double speedRatio(
-      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries) {
+  private static double speedRatio(List<JsonNode> entries, SpeedsOnce speeds) {
     double r = sum(entries, "atkSpeed");
     if (r == 0) return 1;
-    double n = speeds(e, tables).withoutBraceletAttack;
+    double n = speeds.get().withoutBraceletAttack;
     double l = Math.max(0, Math.min(n + r, 140) - n);
     return l == 0 ? 1 : 1 + l / r * (1 + r * SPEED_UNIT - 1);
   }
 
   private record Speeds(double withoutBraceletAttack, double withBraceletMove) {}
+
+  /** 팔찌 합계 한 번 안에서 속도를 처음 쓸 때 재고 그 값을 다시 쓴다(그 호출 안에서만 씀, 함께 쓰지 않음). */
+  private static final class SpeedsOnce {
+    private final JsonNode e;
+    private final KrakenScoreEngine.Tables tables;
+    private Speeds value;
+
+    SpeedsOnce(JsonNode e, KrakenScoreEngine.Tables tables) {
+      this.e = e;
+      this.tables = tables;
+    }
+
+    Speeds get() {
+      if (value == null) value = speeds(e, tables);
+      return value;
+    }
+  }
 
   private static Speeds speeds(JsonNode e, KrakenScoreEngine.Tables tables) {
     double haste = e.path("stats").path("haste").asDouble(0);

@@ -99,6 +99,9 @@ character:
     enabled: ${CHARACTER_HISTORY_ENABLED:true}
   views:
     enabled: ${CHARACTER_VIEWS_ENABLED:true}
+  # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(S6). 기본 켬, false·off면 예전처럼 매번 푼다(되돌리기 스위치).
+  snapshot-memo:
+    enabled: ${CHARACTER_SNAPSHOT_MEMO_ENABLED:true}
 
 market:
   cache:

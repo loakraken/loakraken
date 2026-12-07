@@ -26,16 +26,34 @@ class ValkeyCharacterCache implements CharacterCache {
   private final JsonMapper mapper;
   private final LostArkProperties properties;
   private final CharacterMetrics metrics;
+  private final CharacterSnapshotMemo snapshots;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  ValkeyCharacterCache(
+      StringRedisTemplate redis,
+      JsonMapper mapper,
+      LostArkProperties properties,
+      CharacterMetrics metrics,
+      CharacterSnapshotMemo snapshots) {
+    this.redis = redis;
+    this.mapper = mapper;
+    this.properties = properties;
+    this.metrics = metrics;
+    this.snapshots = snapshots;
+  }
+
+  /** 시험용: 기본(켬) 메모. */
   ValkeyCharacterCache(
       StringRedisTemplate redis,
       JsonMapper mapper,
       LostArkProperties properties,
       CharacterMetrics metrics) {
-    this.redis = redis;
-    this.mapper = mapper;
-    this.properties = properties;
-    this.metrics = metrics;
+    this(
+        redis,
+        mapper,
+        properties,
+        metrics,
+        new CharacterSnapshotMemo(true, properties.summaryTtl(), java.time.Clock.systemUTC()));
   }
 
   @Override
@@ -109,14 +127,22 @@ class ValkeyCharacterCache implements CharacterCache {
 
   private <T> Optional<T> read(String key, Class<T> type, Predicate<T> complete) {
     var kind = kind(key);
+    // 캐릭터 결과(summary·armory)만 푼 값을 다시 쓴다(S6). 원정대 목록은 작아 예전처럼 매번 푼다.
+    boolean memo = type == CharacterResult.class;
     try {
       String json = redis.opsForValue().get(key);
       if (json == null) {
+        if (memo) snapshots.drop(key);
         metrics.cache(kind, CacheOutcome.MISS);
         return Optional.empty();
       }
       try {
-        var result = mapper.readValue(json, type);
+        T result;
+        if (memo && snapshots.enabled()) {
+          var parsed = snapshots.parse(key, json, type, raw -> mapper.readValue(raw, type));
+          metrics.snapshotMemo(kind, parsed.reused());
+          result = parsed.value();
+        } else result = mapper.readValue(json, type);
         if (result != null && complete.test(result)) {
           metrics.cache(kind, CacheOutcome.HIT);
           return Optional.of(result);
@@ -124,6 +150,7 @@ class ValkeyCharacterCache implements CharacterCache {
       } catch (JacksonException ignored) {
         // 손상되거나 이전 버전인 캐시는 제거한 뒤 정상 경로로 다시 조회한다.
       }
+      if (memo) snapshots.drop(key);
       metrics.cache(kind, CacheOutcome.INVALID);
       redis.delete(key);
       metrics.cache(kind, CacheOutcome.MISS);

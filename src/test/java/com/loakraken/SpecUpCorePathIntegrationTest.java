@@ -76,6 +76,12 @@ class SpecUpCorePathIntegrationTest {
   /** 코어 기대 배수를 실제로 확인한 단계 수(코어 뒤 단계, 다른 단계 뒤에 고른 코어). */
   private int scaledChecks;
 
+  /** 코어 둘 이상의 기대 배수 곱을 확인한 단계 수(두 번째 코어 뒤 일반 단계, 다른 코어 뒤에 고른 코어). */
+  private int productChecks;
+
+  /** 곱 Π(1 + g)와 합 1 + Σg로 잰 단계 전투력의 차 가운데 가장 큰 값(픽스처가 둘을 가려내는지 보는 값). */
+  private BigDecimal productGap = BigDecimal.ZERO;
+
   @BeforeEach
   @AfterEach
   void 정리() {
@@ -123,6 +129,46 @@ class SpecUpCorePathIntegrationTest {
     assertThat(coreSteps).isPositive();
     // 배수를 실제로 본 단계(코어 뒤 단계 또는 다른 단계 뒤에 고른 코어)가 있어야 위 확인이 뜻이 있다.
     assertThat(scaledChecks).isPositive();
+  }
+
+  @Test
+  void 딜러_경로가_코어_둘을_고르면_그_뒤_단계는_두_기대_배수의_곱이다() throws Exception {
+    prices();
+    search(DEALER, "l01", "블레이드", dealerTwoCoreGrid());
+    var rows = new HashMap<String, JsonNode>();
+    for (var sort : List.of("EFFICIENCY", "KRAKEN"))
+      for (var row : guide(DEALER, sort).path("candidates"))
+        if ("CORE_GEM_SWAP_EXPECTED".equals(row.at("/cost/code").asString()))
+          rows.merge(row.path("id").asString(), row, (a, b) -> merged(a, b));
+    // 두 코어 모두 값이 매겨진 교체 줄이 있다(칸마다 하나 이상).
+    var slots = new HashSet<String>();
+    for (var id : rows.keySet()) slots.add(id.substring(0, id.lastIndexOf(':')));
+    assertThat(slots).hasSize(2);
+    for (var sort : List.of("EFFICIENCY", "DELTA", "KRAKEN")) {
+      var path =
+          data(
+              get(
+                  "/api/v1/characters/spec-up/path?sort="
+                      + sort
+                      + "&characterName="
+                      + encode(DEALER)));
+      checkSteps(DEALER, path, rows, sort, path.path("combatPower").decimalValue());
+    }
+    var before = data(guideRaw(DEALER, "EFFICIENCY")).path("combatPower").decimalValue();
+    var goal =
+        data(
+            get(
+                "/api/v1/characters/spec-up/goal?targetCombatPower="
+                    + before
+                        .multiply(new BigDecimal("1.3"))
+                        .setScale(0, java.math.RoundingMode.DOWN)
+                    + "&characterName="
+                    + encode(DEALER)));
+    checkSteps(DEALER, goal, rows, "goal", before);
+    // 적어도 한 경로가 두 코어를 모두 골라, 곱 Π(1 + g)를 코어 하나를 넘어 실제로 확인했다.
+    assertThat(productChecks).isPositive();
+    // 이 픽스처에서 곱과 합(1 + g1 + g2)의 차가 허용 폭의 두 배보다 커서, 합으로 바뀌면 위 비교가 실패한다.
+    assertThat(productGap).isGreaterThan(tolerance(2).multiply(BigDecimal.TWO));
   }
 
   @Test
@@ -181,6 +227,9 @@ class SpecUpCorePathIntegrationTest {
     var applied = new LinkedHashMap<String, JsonNode>();
     // 고른 코어 교체의 기대 배수 Π(1 + g). g는 목록 줄의 기대 Δ ÷ 지금 전투력(목록 Δ = 지금 전투력 × g, 소수 둘째 자리).
     var factor = BigDecimal.ONE;
+    var gainSum = BigDecimal.ONE;
+    // 전투력을 매긴 코어(배수에 들어간 코어) 수. g는 목록 Δ(소수 둘째 자리)에서 얻어 코어마다 약 0.005의 오차가 생긴다.
+    int priced = 0;
     var previous = before;
     var previousScore = answer.path("krakenScore");
     int cores = 0;
@@ -212,7 +261,10 @@ class SpecUpCorePathIntegrationTest {
               .isCloseTo(previous.multiply(g), Offset.offset(new BigDecimal("0.02")));
           assertThat(delta.signum()).as(id).isPositive();
           factor = factor.multiply(BigDecimal.ONE.add(g), MathContext.DECIMAL64);
+          gainSum = gainSum.add(g);
           if (previous.compareTo(before) != 0) scaledChecks++;
+          if (priced > 0) productChecks++;
+          priced++;
         }
         if (kraken)
           assertThat(step.path("deltaKrakenScore").decimalValue())
@@ -229,8 +281,12 @@ class SpecUpCorePathIntegrationTest {
           var simulated = data(simulate(name, changes.toString())).path("after").decimalValue();
           assertThat(after.decimalValue())
               .as(label + " " + id)
-              .isCloseTo(simulated.multiply(factor), Offset.offset(new BigDecimal("0.02")));
+              .isCloseTo(simulated.multiply(factor), Offset.offset(tolerance(priced)));
           scaledChecks++;
+          if (priced > 1) {
+            productChecks++;
+            productGap = productGap.max(simulated.multiply(factor.subtract(gainSum)).abs());
+          }
         }
       }
       if (!after.isNull()) {
@@ -248,6 +304,15 @@ class SpecUpCorePathIntegrationTest {
       }
     }
     return cores;
+  }
+
+  /**
+   * 시뮬레이터 × 기대 배수 비교의 허용 폭: 반올림 0.01 + g 오차(코어마다 약 0.005). 코어 하나면 지금까지와 같은 0.02다. 코어 둘의 곱과 합(1 + g1
+   * + g2)의 차(전투력 × g1 × g2)가 이 폭의 두 배보다 큰지는 두 코어 시험이 직접 확인한다.
+   */
+  private static BigDecimal tolerance(int pricedCores) {
+    return new BigDecimal("0.015")
+        .add(new BigDecimal("0.005").multiply(BigDecimal.valueOf(pricedCores)));
   }
 
   /** 두 정렬의 같은 줄: KRAKEN 쪽의 Δ점수를 EFFICIENCY 줄에 얹는다. */
@@ -338,6 +403,37 @@ class SpecUpCorePathIntegrationTest {
             new CharacterLoadout.GridEffect("아군 피해 강화", 24, null, null),
             new CharacterLoadout.GridEffect("공격력", 34, null, null),
             new CharacterLoadout.GridEffect("보스 피해", 4, null, null)));
+  }
+
+  /**
+   * 두 코어 아크 그리드: 혼돈의 달 코어(Slots Index 4)와 혼돈의 해 코어(Slots Index 5), 둘 다 고대 16P(젬 포인트 4·4·4·4). 젬 하나로
+   * 17P로 올리는 교체 이득이 커서 곱과 합의 차가 허용 폭의 두 배를 넘는다(두 코어 시험이 확인). 젬 index는 실제처럼 그리드 안에서 겹치지 않는다(달 코어
+   * 0–3, 해 코어 4–7).
+   */
+  private static CharacterLoadout.ArkGrid dealerTwoCoreGrid() {
+    var slots = new ArrayList<CharacterLoadout.GridSlot>();
+    int first = 0;
+    for (var core : List.of("4|혼돈의 달 코어 : 불타는 일격", "5|혼돈의 해 코어 : 현란한 공격")) {
+      var parts = core.split("\\|");
+      var gems =
+          List.of(
+              gem(first, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "추가 피해", 3, "낙인력", 1),
+              gem(first + 1, 4, 4, 8, 4, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 2, "낙인력", 5),
+              gem(first + 2, 4, 3, 8, 5, "혼돈의 젬 : 침식", "혼돈", "아군 피해 강화", 3, "낙인력", 2),
+              gem(first + 3, 4, 7, 9, 2, "혼돈의 젬 : 왜곡", "혼돈", "보스 피해", 4, "공격력", 3));
+      first += 4;
+      slots.add(
+          new CharacterLoadout.GridSlot(
+              Integer.parseInt(parts[0]),
+              null,
+              parts[1],
+              16,
+              "고대",
+              gems,
+              new CharacterLoadout.CoreDetail("혼돈", 17, List.of(), List.of()),
+              null));
+    }
+    return new CharacterLoadout.ArkGrid(slots, dealerGrid().effects());
   }
 
   /** 서포터 코어 교체 시험과 같은 질서의 해 코어(18P). */

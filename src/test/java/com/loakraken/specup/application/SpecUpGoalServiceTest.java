@@ -46,6 +46,7 @@ class SpecUpGoalServiceTest {
         false,
         false,
         false,
+        false,
         SpecUpRemovedKinds.NONE,
         com.loakraken.character.application.CombatPowerGuard.Read.open(
             com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP));

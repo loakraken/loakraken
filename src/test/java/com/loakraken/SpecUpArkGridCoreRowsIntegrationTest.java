@@ -146,7 +146,7 @@ class SpecUpArkGridCoreRowsIntegrationTest {
                   .add(core.path("deltaCombatPower").decimalValue()));
     }
 
-    // 목록에만: 추천 순서(세 기준)·목표 경로의 단계와 비용 모름 목록에 코어가 없다.
+    // 목록에만(spec-up.core-path.enabled 끔, 기본값): 추천 순서(세 기준)·목표 경로의 단계와 비용 모름 목록에 코어가 없다.
     for (var sort : List.of("EFFICIENCY", "DELTA", "KRAKEN")) {
       var path =
           data(

@@ -32,6 +32,24 @@ class RegressionGuardTest {
     assertThat(hits(VAGUE_TERMS)).as("회귀 점검표 B2 단서 문구").isEmpty();
   }
 
+  /** 스펙업 스위치 다시 읽기는 시험 전용이다(PM 총괄 12-07 S12): 운영 코드에는 선언 하나만 있고 부르는 곳이 없다. */
+  @Test
+  void 운영_코드는_스펙업_스위치를_다시_읽지_않는다() throws IOException {
+    var calls = new ArrayList<String>();
+    try (Stream<Path> files = Files.walk(Path.of("src", "main"))) {
+      for (var file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+        var lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        for (int i = 0; i < lines.size(); i++) {
+          var line = lines.get(i);
+          if (line.contains("rebindSwitchesForTest(")
+              && !line.contains("public void rebindSwitchesForTest()"))
+            calls.add(file + ":" + (i + 1));
+        }
+      }
+    }
+    assertThat(calls).as("src/main의 rebindSwitchesForTest 호출").isEmpty();
+  }
+
   private static List<String> hits(List<String> terms) throws IOException {
     var hits = new ArrayList<String>();
     try (Stream<Path> files = Files.walk(Path.of("src", "main"))) {

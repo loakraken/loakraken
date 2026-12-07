@@ -63,6 +63,7 @@ class SpecUpAvatarGradeRowsIntegrationTest {
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
   // 거래소 공식 검색(아바타 시세 채우기가 쓰는 길). 요청 경로는 부르지 않는다.
@@ -221,12 +222,14 @@ class SpecUpAvatarGradeRowsIntegrationTest {
     search();
     var off = new MapPropertySource("avatar-off", Map.of("spec-up.avatar-grade.enabled", "false"));
     environment.getPropertySources().addFirst(off);
+    specUp.rebindSwitchesForTest();
     try {
       var candidates = guide().path("candidates");
       assertThat(candidates.isEmpty()).isFalse();
       assertThat(candidates.toString()).doesNotContain("AVATAR_GRADE");
     } finally {
       environment.getPropertySources().remove("avatar-off");
+      specUp.rebindSwitchesForTest();
     }
     // 다시 켜면 캐시된 꺼진 목록을 주지 않는다(목록 캐시 키에 스위치가 든다).
     assertThat(guide().path("candidates").toString()).contains("AVATAR_GRADE:TOP:LEGENDARY");

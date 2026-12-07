@@ -54,6 +54,7 @@ class SpecUpStoneCpIntegrationTest {
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
   @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -109,8 +110,8 @@ class SpecUpStoneCpIntegrationTest {
   }
 
   /**
-   * 스위치를 두 요청 사이에 끄면 둘째 요청의 스톤 줄은 Δ전투력이 없고, 다시 켜면 돌아온다(PM 총괄 12-07 S8: 스위치는 요청 처음에 한 번 읽은 값, 코드 리뷰
-   * #1401 P3-1: 계산이 그 값을 쓰는지 줄 값으로 본다).
+   * 스위치를 두 요청 사이에 끄고 다시 읽으면(S12: 시험 전용 다시 읽기로 api 다시 띄우기를 흉내 냄) 둘째 요청의 스톤 줄은 Δ전투력이 없고, 다시 켜면
+   * 돌아온다(PM 총괄 12-07 S8: 스위치는 요청 처음에 한 번 읽은 값, 코드 리뷰 #1401 P3-1: 계산이 그 값을 쓰는지 줄 값으로 본다).
    */
   @Test
   void 두_요청_사이에_스톤_스위치를_끄면_둘째_요청의_스톤_줄_Δ전투력이_없다() throws Exception {
@@ -125,6 +126,7 @@ class SpecUpStoneCpIntegrationTest {
             .addFirst(
                 new org.springframework.core.env.MapPropertySource(
                     source, java.util.Map.of("spec-up.stone-cp.enabled", String.valueOf(on))));
+        specUp.rebindSwitchesForTest();
         JsonNode row = null;
         for (var candidate : guide("&sort=DELTA&limit=200").path("candidates"))
           if ("ABILITY_STONE:2:3".equals(candidate.path("id").asText())) row = candidate;
@@ -135,6 +137,7 @@ class SpecUpStoneCpIntegrationTest {
       }
     } finally {
       environment.getPropertySources().remove(source);
+      specUp.rebindSwitchesForTest();
     }
   }
 

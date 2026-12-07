@@ -137,6 +137,7 @@ class SpecUpMarketReadsIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SWITCHES);
+    specUp.rebindSwitchesForTest();
     clearMarket();
   }
 
@@ -357,6 +358,7 @@ class SpecUpMarketReadsIntegrationTest {
     environment
         .getPropertySources()
         .addFirst(new MapPropertySource(SWITCHES, Map.of("combat-power.kill.spec-up", "true")));
+    specUp.rebindSwitchesForTest();
 
     var guide = new TreeMap<String, Integer>();
     assertThat(census(this::list, guide).candidates()).isEmpty();

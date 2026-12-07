@@ -78,6 +78,7 @@ class SpecUpSwitchesStartupTest {
         "spec-up.karma-cp.enabled",
         "spec-up.polish-path.enabled",
         "spec-up.support-order.enabled",
+        "spec-up.core-path.enabled",
         "combat-power.kill.spec-up",
         "combat-power.raw-shape-guard.enforce"
       })
@@ -108,6 +109,7 @@ class SpecUpSwitchesStartupTest {
             "spec-up.karma-cp.enabled=true",
             "spec-up.polish-path.enabled=true",
             "spec-up.support-order.enabled=true",
+            "spec-up.core-path.enabled=true",
             "spec-up.removed-kinds=POLISH,KARMA_LEVEL",
             "combat-power.kill.spec-up=true",
             "combat-power.raw-shape-guard.enforce=true")
@@ -123,6 +125,7 @@ class SpecUpSwitchesStartupTest {
               assertThat(sw.karmaCp()).isTrue();
               assertThat(sw.polishPath()).isTrue();
               assertThat(sw.supportOrder()).isTrue();
+              assertThat(sw.corePath()).isTrue();
               assertThat(sw.removed().kinds()).isEqualTo(Set.of("POLISH", "KARMA_LEVEL"));
               assertThat(sw.guard())
                   .isEqualTo(

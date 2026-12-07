@@ -26,6 +26,7 @@ class SpecUpSwitchesReadTest {
           "spec-up.karma-cp.enabled",
           "spec-up.polish-path.enabled",
           "spec-up.support-order.enabled",
+          "spec-up.core-path.enabled",
           "combat-power.kill.spec-up",
           "combat-power.raw-shape-guard.enforce");
 
@@ -45,6 +46,7 @@ class SpecUpSwitchesReadTest {
     assertThat(sw.karmaCp()).isFalse();
     assertThat(sw.polishPath()).isFalse();
     assertThat(sw.supportOrder()).isFalse();
+    assertThat(sw.corePath()).isFalse();
     assertThat(sw.removed()).isEqualTo(SpecUpRemovedKinds.NONE);
     assertThat(sw.guard())
         .isEqualTo(new CombatPowerGuard.Read(CombatPowerGuard.Surface.SPEC_UP, false, false));
@@ -78,9 +80,10 @@ class SpecUpSwitchesReadTest {
                 sw.karmaCp(),
                 sw.polishPath(),
                 sw.supportOrder(),
+                sw.corePath(),
                 sw.guard().killed(),
                 sw.guard().enforced()))
-        .containsExactly(false, true, true, true, true, true, true, true, true, true);
+        .containsExactly(false, true, true, true, true, true, true, true, true, true, true);
     assertThat(sw.removed().kinds()).isEqualTo(Set.of("POLISH", "KARMA_LEVEL"));
     assertThat(sw.removed().ignored()).containsExactly("모름");
   }
@@ -145,6 +148,7 @@ class SpecUpSwitchesReadTest {
       case "spec-up.karma-cp.enabled" -> sw.karmaCp();
       case "spec-up.polish-path.enabled" -> sw.polishPath();
       case "spec-up.support-order.enabled" -> sw.supportOrder();
+      case "spec-up.core-path.enabled" -> sw.corePath();
       case "combat-power.kill.spec-up" -> sw.guard().killed();
       case "combat-power.raw-shape-guard.enforce" -> sw.guard().enforced();
       default -> throw new AssertionError(key);

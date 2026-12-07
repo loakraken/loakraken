@@ -63,6 +63,7 @@ class SpecUpSwitchRecordIntegrationTest {
           Map.entry("spec-up.karma-cp.enabled", "true"),
           Map.entry("spec-up.polish-path.enabled", "true"),
           Map.entry("spec-up.support-order.enabled", "true"),
+          Map.entry("spec-up.core-path.enabled", "false"),
           Map.entry("spec-up.removed-kinds", ""),
           Map.entry("combat-power.kill.spec-up", "false"),
           Map.entry("combat-power.raw-shape-guard.enforce", "false"));

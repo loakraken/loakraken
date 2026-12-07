@@ -21,6 +21,8 @@ import java.util.Objects;
  * @param polishPath 추천 순서·목표 경로의 연마 단계(spec-up.polish-path.enabled, 기본 끔, 목록 연마 전투력 스위치와 따로).
  * @param supportOrder 추천 순서 sort=KRAKEN(spec-up.support-order.enabled, 기본 끔). 끄면 KRAKEN 요청은
  *     EFFICIENCY로 되돌리고 그 이유를 준다.
+ * @param corePath 추천 순서·목표 경로의 아크 그리드 코어 교체 단계(spec-up.core-path.enabled, 기본 끔). 켜면 목록의 값 매긴 코어 줄(젬
+ *     교체 기대 비용)을 코어 칸마다 한 번까지 단계로 넣는다. 웹이 change 없는 단계를 처리한 뒤 켠다.
  * @param removed 없어지는 시스템의 단계 종류(spec-up.removed-kinds, 기본 빈 값).
  * @param guard 스펙업 화면의 끄기(combat-power.kill.spec-up)·막기(combat-power.raw-shape-guard.enforce) 스위치.
  */
@@ -33,6 +35,7 @@ record SpecUpSwitches(
     boolean karmaCp,
     boolean polishPath,
     boolean supportOrder,
+    boolean corePath,
     SpecUpRemovedKinds removed,
     CombatPowerGuard.Read guard) {
   SpecUpSwitches {

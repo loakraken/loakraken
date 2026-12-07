@@ -196,7 +196,9 @@ public class SpecUpDetailService {
         consistent = matches(candidate.cost(), gemTotal(market));
       }
       case "ENGRAVING_LEVEL" -> {
-        market = bookMarket(parts[1], candidate, bookLevels(loadout, parts[1], parts[2]));
+        market =
+            bookMarket(
+                parts[1], candidate.grade(), bookLevels(loadout, parts[1], parts[2]), reads::books);
         consistent = matches(candidate.cost(), bookTotal(market));
       }
       case "EQUIPMENT_REFINE" -> {
@@ -697,14 +699,34 @@ public class SpecUpDetailService {
   }
 
   List<Market> bookMarket(String engravingName, String grade, int levels) {
+    return bookMarket(engravingName, grade, levels, books::price, books::icon);
+  }
+
+  /** 줄 상세: 목록과 같은 이 요청의 각인서 시세 한 벌로 낸다(코드 리뷰 #1403 P3-2). 등급이 맞을 때만 읽는다. */
+  private List<Market> bookMarket(
+      String engravingName,
+      String grade,
+      int levels,
+      Supplier<RelicBookPriceService.Snapshot> snapshot) {
     if (!BOOK_GRADE.equals(grade)) return null;
-    var price = books.price(engravingName).orElse(null);
+    var scan = snapshot.get();
+    return bookMarket(engravingName, grade, levels, scan::price, scan::icon);
+  }
+
+  private static List<Market> bookMarket(
+      String engravingName,
+      String grade,
+      int levels,
+      java.util.function.Function<String, java.util.Optional<RelicBookPriceService.Price>> prices,
+      java.util.function.Function<String, java.util.Optional<String>> icons) {
+    if (!BOOK_GRADE.equals(grade)) return null;
+    var price = prices.apply(engravingName).orElse(null);
     if (price == null) return null;
     return List.of(
         new Market(
             "BUY",
             BOOK_GRADE + " " + engravingName + " 각인서",
-            books.icon(engravingName).orElse(null),
+            icons.apply(engravingName).orElse(null),
             BOOK_GRADE,
             price.unitPrice(),
             SpecUpCost.BOOKS_PER_LEVEL * levels,

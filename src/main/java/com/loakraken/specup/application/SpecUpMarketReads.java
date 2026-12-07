@@ -66,6 +66,20 @@ final class SpecUpMarketReads {
     return auctions.cachedGems();
   }
 
+  /**
+   * 이 요청에서 경매장 칸 저장소(보석 칸·연마 칸) 확인 읽기가 실패했는가. 연마 칸 미리 읽기와 캐시한 목록의 연마 칸 확인(MGET)은 실패했으면 건너뛰고 칸마다
+   * 지금처럼 읽는다. 그래서 저장소가 멈춰도 요청 하나의 경매장 칸 실패 명령은 develop보다 하나까지 더다(코드 리뷰·PM 총괄 #1405 P3). 같은 요청의 새 한
+   * 벌도 이 표시를 물려받는다.
+   */
+  synchronized boolean auctionFailed() {
+    return gemsUncached;
+  }
+
+  /** 경매장 칸 저장소 확인 읽기(연마 칸 MGET)가 실패했다. 이 요청의 보석 칸 읽기도 지금 길로 간다(값은 같음). */
+  synchronized void auctionFailedNow() {
+    gemsUncached = true;
+  }
+
   /** 재련 재료 시세({@link RefiningMaterialPriceService#cached}와 같은 값). */
   synchronized Optional<RefiningMaterialPriceService.Prices> materials() {
     if (refine != null) return refine;
@@ -81,6 +95,14 @@ final class SpecUpMarketReads {
   synchronized RelicBookPriceService.Snapshot books() {
     if (bookPrices == null || bookPrices.failed()) bookPrices = books.snapshot();
     return bookPrices;
+  }
+
+  /**
+   * 아크 그리드 젬 시세 읽기가 이 요청에서 한 번이라도 실패했는가. 실패하면 빈 시세가 되어 코어 줄 비용이 미확정으로 나오므로 그 목록을 캐시하지 않는다(코드 리뷰
+   * #1403 P3-1). 다음 요청이 새로 읽는다. 보석 칸·재련 재료·각인서는 실패하면 그 줄 비용이 PENDING이 되고, PENDING 목록은 이미 캐시하지 않는다.
+   */
+  synchronized boolean failed() {
+    return gemPricesUncached;
   }
 
   /** 아크 그리드 젬 1개 시세(코어 줄 비용·지문). 코어 줄 비용이 없으면 빈 목록(읽지 않음). */

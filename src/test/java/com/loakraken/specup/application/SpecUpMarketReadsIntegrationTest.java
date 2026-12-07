@@ -178,15 +178,16 @@ class SpecUpMarketReadsIntegrationTest {
         snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, true, true, Set.of());
   }
 
-  /** 줄 상세에 쓸 줄: 보석 레벨(보석 시세)과 재련(재료 시세) 하나씩. */
+  /** 줄 상세에 쓸 줄: 보석 레벨(보석 시세), 재련(재료 시세), 유물 각인서 각인(각인서 시세) 하나씩. */
   private List<String> detailIds(SpecUpService.Guide guide) {
     var ids = new ArrayList<String>();
-    for (var kind : List.of("GEM_LEVEL", "EQUIPMENT_REFINE"))
+    for (var kind : List.of("GEM_LEVEL", "EQUIPMENT_REFINE", "ENGRAVING_LEVEL"))
       guide.candidates().stream()
           .filter(candidate -> candidate.kind().equals(kind))
+          .filter(candidate -> !kind.equals("ENGRAVING_LEVEL") || "유물".equals(candidate.grade()))
           .findFirst()
           .ifPresent(candidate -> ids.add(candidate.id()));
-    assertThat(ids).hasSize(2);
+    assertThat(ids).hasSize(3);
     return ids;
   }
 
@@ -206,6 +207,7 @@ class SpecUpMarketReadsIntegrationTest {
     var ids = detailIds(rows());
     var gemDetail = census(() -> details.detail(NAME, ids.get(0)));
     var refineDetail = census(() -> details.detail(NAME, ids.get(1)));
+    var bookDetail = census(() -> details.detail(NAME, ids.get(2)));
 
     // 저장소 읽기 한 번 = 왕복 하나(아크 그리드 젬은 젬 순위 스냅숏이 없으면 보드 캐시까지 둘). 목록 새로 만듦은 만들기 전 지문(만들기가 같이 씀)과
     // 만든 뒤 지문(새로 읽음)으로 저장소마다 두 번, 각인서 아이콘은 만들기 안에서 한 번.
@@ -241,7 +243,111 @@ class SpecUpMarketReadsIntegrationTest {
                   "MGET market:v1:auction-cell", 1);
           soft.assertThat(gemDetail).as("줄 상세(보석)").isEqualTo(row);
           soft.assertThat(refineDetail).as("줄 상세(재련)").isEqualTo(row);
+          // 각인서 내역도 목록과 같은 각인서 한 벌을 쓴다(코드 리뷰 #1403 P3-2).
+          soft.assertThat(bookDetail).as("줄 상세(각인서)").isEqualTo(row);
         });
+  }
+
+  @Test
+  void 연마_칸은_목록_새로_만듦과_목록_캐시에서_MGET_한_번씩이다() throws Exception {
+    seedMarket();
+    var polished = polishSnapshot();
+    java.util.function.Supplier<SpecUpService.Guide> own =
+        () -> specUp.guide(polished, SpecUpService.Sort.EFFICIENCY, 5, null, false, Set.of());
+    double hits = outcome("cache_hit");
+    var fresh = new TreeMap<String, Integer>();
+    var built = census(own, fresh);
+    var hit = new TreeMap<String, Integer>();
+    assertThat(census(own, hit)).isEqualTo(built);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    // 연마 줄이 시세 칸을 읽었다(거래 줄이 있어 비용을 정하려 함).
+    assertThat(
+            specUp
+                .guide(polished, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, true, true, Set.of())
+                .candidates()
+                .stream()
+                .filter(candidate -> candidate.kind().equals("POLISH")))
+        .isNotEmpty();
+
+    // 연마 칸은 줄마다 GET이 아니라 만들 때 MGET 한 번, 캐시에서 꺼낼 때 읽은 칸 확인 MGET 한 번(보석 칸 MGET은 지문마다 하나).
+    org.assertj.core.api.SoftAssertions.assertSoftly(
+        soft -> {
+          soft.assertThat(fresh).as("새로 만듦").doesNotContainKey("GET market:v1:auction-cell");
+          soft.assertThat(fresh).as("새로 만듦").containsEntry("MGET market:v1:auction-cell", 3);
+          soft.assertThat(hit).as("캐시").doesNotContainKey("GET market:v1:auction-cell");
+          soft.assertThat(hit).as("캐시").containsEntry("MGET market:v1:auction-cell", 2);
+        });
+  }
+
+  /** l01 원문 캐릭터에 장신구마다 거래 줄을 합성으로 넣은 것(원문은 거래 줄이 잘려 연마 시세를 읽지 않는다). */
+  private CharacterResult polishSnapshot() throws Exception {
+    var mapper = new tools.jackson.databind.json.JsonMapper();
+    var raw =
+        mapper
+            .readTree(
+                new org.springframework.core.io.ClassPathResource("kraken-score/l01.json")
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+            .path("raw");
+    for (var equipment : raw.path("ArmoryEquipment")) {
+      if (!List.of("목걸이", "귀걸이", "반지").contains(equipment.path("Type").asText())) continue;
+      var elements = new ArrayList<tools.jackson.databind.JsonNode>();
+      mapper.readTree(equipment.path("Tooltip").asText()).forEach(elements::add);
+      var out = mapper.createObjectNode();
+      int n = 0;
+      for (var element : elements) {
+        out.set(String.format("Element_%03d", n++), element);
+        if ("ItemTitle".equals(element.path("type").asText())) {
+          var trade = mapper.createObjectNode();
+          trade.put("type", "SingleTextBox");
+          trade.put("value", "<FONT SIZE='12'>거래 제한 아이템 레벨 1680</FONT>");
+          out.set(String.format("Element_%03d", n++), trade);
+        }
+      }
+      ((tools.jackson.databind.node.ObjectNode) equipment)
+          .put("Tooltip", mapper.writeValueAsString(out));
+    }
+    var profile =
+        new com.loakraken.character.domain.CharacterProfile(
+            NAME,
+            "시세읽기서버",
+            "블레이드",
+            70,
+            new BigDecimal("1770.00"),
+            new BigDecimal("4070.75"),
+            null,
+            null,
+            null,
+            null,
+            List.of());
+    var details =
+        com.loakraken.CharacterTestFixture.details(
+            profile,
+            com.loakraken.character.infrastructure.ArmoryRawFixtures.loadout(raw),
+            List.of());
+    return new CharacterResult(
+        details, AT, null, com.loakraken.character.domain.KrakenScoreInputMapper.from(raw));
+  }
+
+  @Test
+  void 만드는_동안_코어_시세_읽기가_한_번_실패하면_그_목록은_캐시하지_않는다() {
+    seedMarket();
+    double notCached = outcome("not_cached");
+    double hits = outcome("cache_hit");
+    // 이 요청의 첫 아크 그리드 젬 시세 읽기만 실패한다(그 뒤는 저장소 그대로, 저장소는 비어 있음).
+    doThrow(new QueryTimeoutException("시험: 저장소 시간 초과"))
+        .doCallRealMethod()
+        .when(marketCache)
+        .findArkGridGemSnapshot();
+    // 목록 캐시는 프로세스 안에 있어 다른 시험과 겹치지 않는 정렬·쿨 보석 조합을 쓴다.
+    java.util.function.Supplier<SpecUpService.Guide> own =
+        () -> specUp.guide(snapshot, SpecUpService.Sort.DELTA, 5, false, false, Set.of());
+    var first = own.get();
+    assertThat(outcome("not_cached") - notCached).as("두지 않음").isEqualTo(1);
+    // 다음 요청은 새로 만든다(캐시에서 꺼내지 않음). 답은 같다.
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("cache_hit") - hits).isZero();
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
   }
 
   @Test
@@ -346,7 +452,7 @@ class SpecUpMarketReadsIntegrationTest {
         failed(() -> specUp.guide(snapshot, SpecUpService.Sort.DELTA, 5, false, false, Set.of()));
     var gemRow = failed(() -> details.detail(NAME, ids.get(0)));
     var refineRow = failed(() -> details.detail(NAME, ids.get(1)));
-    // 코어 시세만 멈춤: 줄이 PENDING이 아니라 만든 뒤 지문까지 읽는다(같은 요청의 둘째 한 벌).
+    // 코어 시세만 멈춤: 줄이 PENDING이 아니지만 코어 시세 읽기가 실패한 요청은 캐시하지 않으므로 만든 뒤 지문을 읽지 않는다(코드 리뷰 #1403 P3-1).
     org.mockito.Mockito.reset(marketCache, auctionStore);
     doReturn(snapshot).when(simulator).snapshot(NAME);
     seedMarket();
@@ -376,7 +482,7 @@ class SpecUpMarketReadsIntegrationTest {
           soft.assertThat(refineRow)
               .as("모두 멈춤: 줄 상세(재련)")
               .isEqualTo(Map.of("books", 1, "gems", 22, "materials", 3));
-          soft.assertThat(listCore).as("코어만 멈춤: 목록").isEqualTo(Map.of("core", 3));
+          soft.assertThat(listCore).as("코어만 멈춤: 목록").isEqualTo(Map.of("core", 2));
         });
   }
 
@@ -394,6 +500,85 @@ class SpecUpMarketReadsIntegrationTest {
   }
 
   /** 보석 20칸, 재련 재료, 각인서 시세를 채운다(그래야 목록이 PENDING 없이 캐시된다). 아크 그리드 젬 시세는 비워 둔다. */
+  /** 보석 칸 키(seedMarket이 채움). 이 밖의 경매장 칸 키는 연마 칸이다. */
+  private final Set<String> gemKeys = ConcurrentHashMap.newKeySet();
+
+  /** 연마 칸만 멈춘다: 연마 칸 키를 읽으면 시험 스레드에서 세고 저장소 오류 값(빈 값)을 준다. 보석 칸은 그대로 읽는다. */
+  private void stallPolish() {
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              List<String> keys = invocation.getArgument(0);
+              if (keys.stream().allMatch(gemKeys::contains)) return invocation.callRealMethod();
+              if (Thread.currentThread() == CENSUS.thread)
+                failedCalls.merge("polish", 1, Integer::sum);
+              return Optional.empty();
+            })
+        .when(auctionStore)
+        .findCellsUnlessError(anyList());
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              String key = invocation.getArgument(0);
+              if (gemKeys.contains(key)) return invocation.callRealMethod();
+              if (Thread.currentThread() == CENSUS.thread)
+                failedCalls.merge("polish", 1, Integer::sum);
+              return Optional.empty();
+            })
+        .when(auctionStore)
+        .findCell(anyString());
+  }
+
+  @Test
+  void 연마_칸이_멈춰도_요청_하나의_연마_칸_실패_명령은_develop보다_하나까지다() throws Exception {
+    seedMarket();
+    var polished = polishSnapshot();
+    // 목록 캐시: 멈추기 전에 만들어 둔다(KRAKEN 3개, 이 시험만 쓰는 조합).
+    specUp.guide(polished, SpecUpService.Sort.KRAKEN, 3, null, false, Set.of());
+    stallPolish();
+    double hits = outcome("cache_hit");
+    var hit =
+        failed(() -> specUp.guide(polished, SpecUpService.Sort.KRAKEN, 3, null, false, Set.of()));
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    // 목록 새로 만듦.
+    var list =
+        failed(() -> specUp.guide(polished, SpecUpService.Sort.DELTA, 7, null, false, Set.of()));
+    // 줄 상세가 내역이 어긋나 다시 만드는 요청: 같은 요청의 한 벌로 만들고, 새 한 벌로 다시 만든다.
+    var retry =
+        failed(
+            () -> {
+              var reads = specUp.marketReads();
+              specUp.guide(
+                  polished,
+                  SpecUpService.Sort.DELTA,
+                  Integer.MAX_VALUE,
+                  false,
+                  true,
+                  Set.of(),
+                  reads);
+              specUp.guide(
+                  polished,
+                  SpecUpService.Sort.DELTA,
+                  Integer.MAX_VALUE,
+                  false,
+                  true,
+                  Set.of(),
+                  reads.fresh());
+            });
+
+    // develop(3844ac3c)에서 같은 요청을 잰 연마 칸 실패 명령 수(줄 상세 다시 만들기는 만들기 두 번).
+    var developHit = Map.of("polish", 19);
+    var developList = Map.of("polish", 19);
+    var developRetry = Map.of("polish", 38);
+    org.assertj.core.api.SoftAssertions.assertSoftly(
+        soft -> {
+          atMostOneMore(soft, "연마만 멈춤: 목록 캐시", hit, developHit);
+          atMostOneMore(soft, "연마만 멈춤: 목록 새로 만듦", list, developList);
+          atMostOneMore(soft, "연마만 멈춤: 줄 상세 다시 만들기", retry, developRetry);
+          soft.assertThat(hit).as("연마만 멈춤: 목록 캐시").isEqualTo(Map.of("polish", 20));
+          soft.assertThat(list).as("연마만 멈춤: 목록 새로 만듦").isEqualTo(Map.of("polish", 20));
+          soft.assertThat(retry).as("연마만 멈춤: 줄 상세 다시 만들기").isEqualTo(Map.of("polish", 39));
+        });
+  }
+
   private void seedMarket() {
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--) {
@@ -407,6 +592,7 @@ class SpecUpMarketReadsIntegrationTest {
                     List.of(),
                     1)
                 .key();
+        gemKeys.add(key);
         auctionStore.saveCell(key, new AuctionPort.AuctionCell(10_000L * level * level, 5, AT));
       }
     marketCache.saveRefiningMaterials(

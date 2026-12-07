@@ -54,8 +54,16 @@ class CharacterSnapshotMemo {
   CharacterSnapshotMemo(
       @Value("${character.snapshot-memo.enabled:true}") String enabled,
       com.loakraken.common.lostark.LostArkProperties properties,
-      Clock clock) {
+      Clock clock,
+      io.micrometer.core.instrument.MeterRegistry registry) {
     this(on(enabled), properties.summaryTtl(), clock);
+    // 스위치 상태와 든 벌 수(메모리). 꺼지면 snapshot_memo 카운터가 없으므로 꺼짐과 요청 없음을 enabled로 가른다.
+    io.micrometer.core.instrument.Gauge.builder(
+            "loakraken.character.snapshot_memo.enabled", this, memo -> memo.enabled ? 1 : 0)
+        .register(registry);
+    io.micrometer.core.instrument.Gauge.builder(
+            "loakraken.character.snapshot_memo.entries", this, CharacterSnapshotMemo::size)
+        .register(registry);
   }
 
   CharacterSnapshotMemo(boolean enabled, Duration ttl, Clock clock) {

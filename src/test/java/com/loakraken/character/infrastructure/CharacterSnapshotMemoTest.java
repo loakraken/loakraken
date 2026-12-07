@@ -71,13 +71,34 @@ class CharacterSnapshotMemoTest {
   void 스위치_이름과_기본값() throws Exception {
     var constructor =
         CharacterSnapshotMemo.class.getDeclaredConstructor(
-            String.class, LostArkProperties.class, Clock.class);
+            String.class,
+            LostArkProperties.class,
+            Clock.class,
+            io.micrometer.core.instrument.MeterRegistry.class);
     var value = constructor.getParameters()[0].getAnnotation(Value.class);
     assertThat(value.value()).isEqualTo("${character.snapshot-memo.enabled:true}");
     for (var on : new String[] {null, "", "true", "on", "TRUE", "yes", "1"})
       assertThat(CharacterSnapshotMemo.on(on)).as(on).isTrue();
     for (var off : new String[] {"false", "off", "FALSE", " Off "})
       assertThat(CharacterSnapshotMemo.on(off)).as(off).isFalse();
+  }
+
+  /** 스위치 상태와 든 벌 수를 게이지로 낸다: 꺼지면 메모 카운터가 없으니 꺼짐과 요청 없음을 이것으로 가른다. */
+  @Test
+  void 스위치_상태와_든_벌_수를_게이지로_낸다() {
+    var on = new CharacterSnapshotMemo("true", properties, Clock.systemUTC(), registry);
+    on.parse("a", "raw-a", String.class, raw -> raw);
+    on.parse("b", "raw-b", String.class, raw -> raw);
+    assertThat(registry.get("loakraken.character.snapshot_memo.enabled").gauge().value())
+        .isEqualTo(1);
+    assertThat(registry.get("loakraken.character.snapshot_memo.entries").gauge().value())
+        .isEqualTo(2);
+    var offRegistry = new SimpleMeterRegistry();
+    new CharacterSnapshotMemo("false", properties, Clock.systemUTC(), offRegistry);
+    assertThat(offRegistry.get("loakraken.character.snapshot_memo.enabled").gauge().value())
+        .isZero();
+    assertThat(offRegistry.get("loakraken.character.snapshot_memo.entries").gauge().value())
+        .isZero();
   }
 
   /** 꺼지면 오늘과 똑같다: 매번 새로 풀고, 아무것도 들지 않고, 메모 지표도 남기지 않는다. 캐시 지표는 그대로다. */

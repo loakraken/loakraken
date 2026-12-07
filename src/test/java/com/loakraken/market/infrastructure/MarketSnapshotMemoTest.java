@@ -13,6 +13,7 @@ import java.time.*;
 import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ class MarketSnapshotMemoTest {
   private final Instant now = Instant.parse("2026-10-04T00:00:00Z");
   private final MutableClock clock = new MutableClock(now);
   private final MarketSnapshotMemo memo = new MarketSnapshotMemo();
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
   private final ValkeyMarketCache cache =
       new ValkeyMarketCache(
           redis,
@@ -42,7 +44,7 @@ class MarketSnapshotMemoTest {
               Duration.ofMinutes(10),
               Duration.ofMinutes(3),
               Duration.ofMinutes(5)),
-          new MarketMetrics(new SimpleMeterRegistry()),
+          new MarketMetrics(registry),
           clock,
           memo);
 
@@ -92,6 +94,57 @@ class MarketSnapshotMemoTest {
     verify(mapper, times(1)).readValue(raw1, RelicBookScan.class);
     verify(mapper, times(1)).readValue(raw2, RelicBookScan.class);
     assertThat(memo.size()).isEqualTo(1);
+    // 운영에서 메모 효과를 보는 지표(코드 리뷰 #1393 P3-2): 새로 푼 2번, 다시 쓴 1번.
+    assertThat(memoCount("relic_books", "parsed")).isEqualTo(2);
+    assertThat(memoCount("relic_books", "reused")).isEqualTo(1);
+  }
+
+  @Test
+  void 만료로_비면_들고_있던_값도_버린다() {
+    when(values.get(anyString())).thenReturn(relic(now), (String) null);
+    assertThat(cache.findRelicBooks()).isPresent();
+    assertThat(memo.size()).isEqualTo(1);
+    assertThat(cache.findRelicBooks()).isEmpty();
+    assertThat(memo.size()).isZero();
+  }
+
+  @Test
+  void 메모_지표는_스냅숏_종류와_결과_두_꼬리표만_쓴다() {
+    when(values.get("market:v1:relic-books")).thenReturn(relic(now));
+    when(values.get("market:v1:refining-materials"))
+        .thenReturn(plain.writeValueAsString(new RefiningMaterialScan(now, items())));
+    when(values.get(ValkeyMarketCache.ARK_GRID_GEM_SNAPSHOT_KEY))
+        .thenReturn(
+            plain.writeValueAsString(
+                new MarketBoardScan(
+                    MarketTab.ARK_GRID, MarketTab.ARK_GRID.defaultTier(), now, 2, items())));
+    for (int n = 0; n < 2; n++) {
+      cache.findRelicBooks();
+      cache.findRefiningMaterials();
+      cache.findArkGridGemSnapshot();
+    }
+    var meters = registry.find("loakraken.market.snapshot_memo").counters();
+    assertThat(meters)
+        .extracting(m -> m.getId().getTag("kind") + "/" + m.getId().getTag("outcome"))
+        .containsExactlyInAnyOrder(
+            "relic_books/parsed",
+            "relic_books/reused",
+            "refining_materials/parsed",
+            "refining_materials/reused",
+            "board_scan/parsed",
+            "board_scan/reused");
+    assertThat(meters)
+        .allSatisfy(m -> assertThat(m.getId().getTags()).hasSize(2))
+        .allSatisfy(m -> assertThat(m.count()).isEqualTo(1));
+  }
+
+  private double memoCount(String kind, String outcome) {
+    var counter =
+        registry
+            .find("loakraken.market.snapshot_memo")
+            .tags("kind", kind, "outcome", outcome)
+            .counter();
+    return counter == null ? 0 : counter.count();
   }
 
   @Test
@@ -148,7 +201,7 @@ class MarketSnapshotMemoTest {
                   return checked;
                 }));
       int total = 0;
-      for (var future : futures) total += future.get();
+      for (var future : futures) total += future.get(60, TimeUnit.SECONDS);
       assertThat(total).isEqualTo(4000);
     } finally {
       pool.shutdownNow();

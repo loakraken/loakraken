@@ -24,6 +24,21 @@ public class MarketMetrics {
   }
 
   /**
+   * 공유 시세 스냅숏 메모(S4): reused(같은 글이라 푼 값을 다시 씀)·parsed(새로 풂). kind는 board_scan(젬 교체 순위용 아크 그리드
+   * 스캔)·relic_books·refining_materials 셋뿐이다. parsed가 예열 주기보다 자주 늘면 Valkey 글이 읽을 때마다 바뀌는 것이다.
+   */
+  public void snapshotMemo(Kind kind, boolean parsed) {
+    registry
+        .counter(
+            "loakraken.market.snapshot_memo",
+            "kind",
+            kind.name().toLowerCase(Locale.ROOT),
+            "outcome",
+            parsed ? "parsed" : "reused")
+        .increment();
+  }
+
+  /**
    * 악세 경매 검색기(N13) 사건: quota_reject(기능 몫), gate_reject(공유 게이트), incomplete(뒤 필터 complete=false).
    */
   public void auctionSearch(String event) {

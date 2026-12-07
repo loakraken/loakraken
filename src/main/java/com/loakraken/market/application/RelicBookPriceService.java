@@ -51,21 +51,64 @@ public class RelicBookPriceService {
    * 없음). price·icon·observedAt은 이 서비스의 같은 이름 메서드와 같은 값을 낸다.
    */
   public Snapshot snapshot() {
-    return new Snapshot(cache);
+    return new Snapshot(cache, lastIndex);
+  }
+
+  /** 마지막으로 만든 이름 색인(스캔 객체가 같으면 다시 씀). 시세 스냅숏 기억이 같은 글에 같은 스캔 객체를 주므로 예열 한 번에 한 번 만든다. */
+  private final java.util.concurrent.atomic.AtomicReference<Index> lastIndex =
+      new java.util.concurrent.atomic.AtomicReference<>();
+
+  /**
+   * 스캔 하나의 이름 색인(PM 총괄 12-07 (c)). 열쇠는 공백을 뺀 품목 이름이다. 스캔 차례대로 넣고 먼저 넣은 것을 두므로, 예전에 스캔을 차례로 훑어 처음 맞는
+   * 품목을 고르던 것과 같은 품목이 나온다. 시세 칸은 등급이 없거나 유물이고 최저가가 있는 품목, 아이콘 칸은 등급이 없거나 유물이고 아이콘이 비지 않은 품목이다.
+   */
+  record Index(
+      RelicBookScan scan,
+      java.util.Map<String, MarketPrice> priced,
+      java.util.Map<String, String> icons) {
+    static Index of(RelicBookScan scan) {
+      var priced = new java.util.HashMap<String, MarketPrice>();
+      var icons = new java.util.HashMap<String, String>();
+      for (var item : scan.items()) {
+        if (item == null || !(item.grade() == null || GRADE.equals(item.grade()))) continue;
+        var key = compact(item.name());
+        if (item.currentMinPrice() != null) priced.putIfAbsent(key, item);
+        if (item.icon() != null && !item.icon().isBlank()) icons.putIfAbsent(key, item.icon());
+      }
+      return new Index(scan, priced, icons);
+    }
   }
 
   /** 요청 하나의 각인서 시세 스캔과 마지막으로 본 아이콘(처음 쓸 때 한 번 읽음). */
   public static class Snapshot {
     private final MarketCache cache;
+    private final java.util.concurrent.atomic.AtomicReference<Index> shared;
     private boolean scanRead;
     private boolean scanFailed;
     private Optional<RelicBookScan> scan;
+    private Index index;
     private boolean iconsRead;
     private boolean iconsFailed;
     private java.util.Map<String, String> icons;
 
     protected Snapshot(MarketCache cache) {
+      this(cache, new java.util.concurrent.atomic.AtomicReference<>());
+    }
+
+    private Snapshot(MarketCache cache, java.util.concurrent.atomic.AtomicReference<Index> shared) {
       this.cache = cache;
+      this.shared = shared;
+    }
+
+    /** 읽은 스캔의 이름 색인. 같은 스캔 객체면 서비스가 들고 있는 것을 다시 쓴다. */
+    private synchronized Index index(RelicBookScan value) {
+      if (index != null && index.scan() == value) return index;
+      var held = shared.get();
+      if (held == null || held.scan() != value) {
+        held = Index.of(value);
+        shared.set(held);
+      }
+      return index = held;
     }
 
     /** 시세 스캔이나 아이콘을 읽다 실패했는가(요청 하나의 시세 읽기는 실패한 스냅숏을 다음 읽기에 넘기지 않는다, PM 총괄 12-07 S9a). */
@@ -111,11 +154,7 @@ public class RelicBookPriceService {
       var target = compact(GRADE + " " + engravingName + " 각인서");
       return read.flatMap(
           value ->
-              value.items().stream()
-                  .filter(item -> target.equals(compact(item.name())))
-                  .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
-                  .filter(item -> item.currentMinPrice() != null)
-                  .findFirst()
+              Optional.ofNullable(index(value).priced().get(target))
                   .map(
                       item ->
                           new Price(
@@ -133,15 +172,7 @@ public class RelicBookPriceService {
       var read = scan();
       if (scanFailed) return Optional.empty();
       var target = compact(GRADE + " " + engravingName + " 각인서");
-      var fromScan =
-          read.flatMap(
-              value ->
-                  value.items().stream()
-                      .filter(item -> target.equals(compact(item.name())))
-                      .filter(item -> item.grade() == null || GRADE.equals(item.grade()))
-                      .map(MarketPrice::icon)
-                      .filter(icon -> icon != null && !icon.isBlank())
-                      .findFirst());
+      var fromScan = read.flatMap(value -> Optional.ofNullable(index(value).icons().get(target)));
       if (fromScan.isPresent()) return fromScan;
       // 시세 스캔이 없거나(예열 꺼짐·만료) 그 품목이 없으면 마지막으로 본 아이콘(만료 없음).
       return lastIcon(target);
@@ -183,7 +214,10 @@ public class RelicBookPriceService {
         MarketSearch.SortCondition.DESC);
   }
 
-  private static String compact(String value) {
-    return value == null ? "" : value.replaceAll("\\s+", "");
+  /** 공백(정규식 \s+)을 모두 뺀다. 식은 한 번만 만든다(예전 String.replaceAll과 같은 식·같은 결과). */
+  private static final java.util.regex.Pattern SPACES = java.util.regex.Pattern.compile("\\s+");
+
+  static String compact(String value) {
+    return value == null ? "" : SPACES.matcher(value).replaceAll("");
   }
 }

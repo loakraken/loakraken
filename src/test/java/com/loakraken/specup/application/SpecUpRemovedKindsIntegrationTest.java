@@ -7,6 +7,8 @@ import com.loakraken.TestcontainersConfiguration;
 import com.loakraken.character.application.CharacterDetailsPort;
 import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.application.WarmupCharacterPort;
+import com.loakraken.character.domain.CharacterDetails;
+import com.loakraken.character.domain.CharacterLoadout;
 import com.loakraken.market.application.MarketAuctionService;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +94,43 @@ class SpecUpRemovedKindsIntegrationTest {
         candidate.kind(), candidate.change() == null ? null : candidate.change().kind().name());
   }
 
+  /**
+   * 깨달음 포인트만 99로 낮춘 묶음 캐릭터. 아크 패시브 포인트 줄은 트리가 모두 최대면 빠지므로(PM 총괄 12-08), 스위치가 그 줄을 빼지 않는지는 줄이 남는
+   * 캐릭터로 본다.
+   */
+  private static CharacterResult enlightenmentBelowMax(CharacterResult sample) {
+    var details = sample.details();
+    var loadout = details.loadout();
+    var passive = loadout.arkPassive();
+    var points =
+        passive.points().stream()
+            .map(
+                point ->
+                    "깨달음".equals(point.name())
+                        ? new CharacterLoadout.PassivePoint(point.name(), 99, point.description())
+                        : point)
+            .toList();
+    var next =
+        new CharacterLoadout(
+            loadout.equipment(),
+            loadout.engravings(),
+            loadout.gems(),
+            loadout.cards(),
+            new CharacterLoadout.ArkPassive(
+                passive.title(), passive.enabled(), points, passive.effects()),
+            loadout.arkGrid(),
+            loadout.skills(),
+            loadout.avatars(),
+            loadout.collectibles());
+    return new CharacterResult(
+        new CharacterDetails(details.profile(), next, details.siblings(), details.coverage()),
+        sample.fetchedAt(),
+        sample.refreshAvailableAt(),
+        sample.krakenScoreInput(),
+        sample.arkGridReal(),
+        sample.shapeVerdict());
+  }
+
   private static Set<String> listKinds(SpecUpService.Guide guide) {
     var kinds = new TreeSet<String>();
     for (var candidate : guide.candidates()) kinds.add(removalKind(candidate));
@@ -108,7 +147,7 @@ class SpecUpRemovedKindsIntegrationTest {
   @Test
   void 빈_값이나_무시되는_값만_있으면_답과_캐시_키가_스위치_없을_때와_같다() {
     when(auctions.cachedGems()).thenReturn(List.of());
-    var snapshot = sample.sample();
+    var snapshot = enlightenmentBelowMax(sample.sample());
 
     removed(null);
     var baseline = answers(snapshot);
@@ -126,7 +165,7 @@ class SpecUpRemovedKindsIntegrationTest {
   @Test
   void 다섯_종류를_넣으면_목록과_추천_순서에서_빠지고_깨달음과_나머지는_남는다() {
     when(auctions.cachedGems()).thenReturn(List.of());
-    var snapshot = sample.sample();
+    var snapshot = enlightenmentBelowMax(sample.sample());
 
     removed(null);
     var fullList = specUp.guide(snapshot, SpecUpService.Sort.EFFICIENCY, 200, null, true);

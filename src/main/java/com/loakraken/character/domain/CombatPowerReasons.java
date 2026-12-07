@@ -16,6 +16,15 @@ public final class CombatPowerReasons {
   public static final Reason SCORE_ONLY =
       new Reason("SCORE_ONLY", "이 종류는 전투력을 계산하지 않고 크라켄 점수로 비교해요.");
 
+  /**
+   * 스펙업 목록의 아크 패시브 포인트 줄(PM 총괄 12-08 (b)): 포인트의 전투력은 시뮬레이터가 계산하지만(M13 이후 확인된 식), 포인트를 얻는 공식 비용이 없어
+   * 목록에는 Δ·효율을 넣지 않는다. 모든 트리가 최대면 줄 자체를 빼므로 최대보다 낮은 캐릭터에게만 나온다.
+   */
+  public static final Reason NO_COST_SOURCE =
+      new Reason(
+          "NO_COST_SOURCE",
+          "포인트를 얻는 비용을 공식 자료에서 찾을 수 없어 목록에는 전투력과 효율을 넣지 않았어요. 전투력 변화는 시뮬레이터에서 볼 수 있어요.");
+
   public static final Reason SUPPORTER_MODEL_PENDING =
       new Reason("SUPPORTER_MODEL_PENDING", "서포터 전투력 계산식은 아직 적용하지 않았어요.");
   public static final Reason ROLE_UNKNOWN =

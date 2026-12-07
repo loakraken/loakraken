@@ -3152,6 +3152,22 @@ public class CombatPowerSimulationService {
     return LEAP.equals(change.tree()) && change.karmaLevel() != null;
   }
 
+  /**
+   * 스펙업 목록에 아크 패시브 포인트 줄을 둘지(PM 총괄 12-08 (b)): 세 트리 가운데 하나라도 최대보다 낮거나 읽지 못하면 true. 깨달음은 전투력에 세는
+   * 상한(enlightenmentMaxPoints, 그 위 포인트는 전투력이 없다), 진화는 evolutionMaxPoints, 도약은 LEAP_MAX. 모두 최대면 더 얻어
+   * 전투력이 오를 포인트가 없어 줄을 뺀다. 계산 숫자는 바꾸지 않는다.
+   */
+  public boolean arkPassivePointRoom(CharacterLoadout loadout) {
+    return belowMax(loadout, ENLIGHTENMENT, arkPassiveCoefficients.enlightenmentMaxPoints())
+        || belowMax(loadout, EVOLUTION, arkPassiveCoefficients.evolutionMaxPoints())
+        || belowMax(loadout, LEAP, LEAP_MAX);
+  }
+
+  private boolean belowMax(CharacterLoadout loadout, String tree, int max) {
+    var point = passivePoint(loadout, tree);
+    return point == null || point.value() == null || point.value() < max;
+  }
+
   private CharacterLoadout.PassivePoint passivePoint(CharacterLoadout loadout, String tree) {
     if (loadout.arkPassive() == null || tree == null) return null;
     return loadout.arkPassive().points().stream()

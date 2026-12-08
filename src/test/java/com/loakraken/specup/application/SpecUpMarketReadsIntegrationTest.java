@@ -763,14 +763,14 @@ class SpecUpMarketReadsIntegrationTest {
   void 매물_없는_각인서_줄에_다른_미확정_줄이_섞인_목록은_캐시하지_않는다() {
     seedMarket();
     saveBooksWithoutOneRelic(AT.plusSeconds(210));
-    // 보석 칸을 지워 보석 줄도 미확정이 되게 한다(각인서 스캔은 읽힘).
+    // 보석 칸을 지워 보석 줄도 미확정이 되게 한다(각인서 스캔은 읽힘). 보석 줄은 작열(쿨) 보석을 넣을 때 나온다.
     var cells = redis.keys("market:v1:auction-cell*");
     assertThat(cells).as("보석 칸").isNotEmpty();
     redis.delete(cells);
     neverCached(
         () ->
             specUp.guide(
-                snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, false, true, Set.of()),
+                snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, true, false, Set.of()),
         first -> {
           assertThat(first.candidates())
               .as("매물 없는 각인서 줄")

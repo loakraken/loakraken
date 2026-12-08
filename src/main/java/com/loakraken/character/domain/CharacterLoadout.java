@@ -109,8 +109,8 @@ public record CharacterLoadout(
       Integer skillType) {
     /**
      * titleLines: 공식 Tooltip 제목 줄(스킬 종류·재사용 대기시간·분류, #299). infoLines: 현재 레벨 정보 줄(PvE·스킬 레벨·마나·부위
-     * 파괴·무력화·공격 타입·슈퍼아머 등 원문 순서). 이전 캐시면 빈 목록. skillType: 공식 SkillType 코드 그대로(관측: 0 일반, 1 각성기,
-     * 100·101 초각성 두 종류). 모르는 값도 그대로 두고, 이전 캐시면 null.
+     * 파괴·무력화·공격 타입·슈퍼아머 등 원문 순서). 이전 캐시면 빈 목록. skillType: 공식 SkillType 코드 그대로(관측: 0 일반, 100 각성기,
+     * 101 초각성기, 1은 이름을 확인하지 못함). 모르는 값도 그대로 두고, 이전 캐시면 null.
      */
     public Skill {
       tripods = tripods == null ? List.of() : List.copyOf(tripods);

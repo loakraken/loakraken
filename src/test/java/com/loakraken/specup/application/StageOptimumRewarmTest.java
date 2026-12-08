@@ -54,13 +54,28 @@ class StageOptimumRewarmTest {
       read("/refining/t4-vambrace-rules.json", VambraceRules.class);
   private static final Instant AT = Instant.parse("2026-12-09T01:00:00Z");
 
-  /** 공유 단계 캐시를 흉내 낸다: 직접 푼 수를 센다(운영 캐시처럼 푸는 동안 잠그지 않음). */
+  /** 공유 단계 캐시를 흉내 낸다: 직접 푼 수와 요청 조회·다시 채우기 조회 수를 따로 센다(운영 캐시처럼 푸는 동안 잠그지 않음). */
   static final class CountingCache implements OptimalStageCache {
     final Map<String, Optional<RefiningOptimal.Result>> entries = new ConcurrentHashMap<>();
     final AtomicInteger solves = new AtomicInteger();
+    final AtomicInteger requestLookups = new AtomicInteger();
+    final AtomicInteger warmLookups = new AtomicInteger();
 
     @Override
     public Optional<RefiningOptimal.Result> get(
+        String key, Supplier<RefiningOptimal.Result> compute) {
+      requestLookups.incrementAndGet();
+      return lookup(key, compute);
+    }
+
+    @Override
+    public Optional<RefiningOptimal.Result> warm(
+        String key, Supplier<RefiningOptimal.Result> compute) {
+      warmLookups.incrementAndGet();
+      return lookup(key, compute);
+    }
+
+    private Optional<RefiningOptimal.Result> lookup(
         String key, Supplier<RefiningOptimal.Result> compute) {
       var hit = entries.get(key);
       if (hit != null) return hit;
@@ -106,6 +121,25 @@ class StageOptimumRewarmTest {
     assertThat(count("failed")).isZero();
     assertThat(meters.get("loakraken.spec_up.stage_rewarm.run").timer().count()).isEqualTo(1);
     assertThat(background).isPositive();
+  }
+
+  @Test
+  void 다시_채우기의_캐시_조회는_요청_조회로_세지_않고_요청_조회는_다시_채우기로_세지_않는다() {
+    var cache = new CountingCache();
+    var specUp = specUp("on", cache);
+    var rewarm = rewarm(specUp, 1_000, Duration.ofMinutes(1));
+    store(1);
+    list(specUp);
+    assertThat(cache.requestLookups.get()).as("목록은 요청 조회").isPositive();
+    assertThat(cache.warmLookups.get()).as("목록은 다시 채우기 조회가 아님").isZero();
+    store(2);
+    int requests = cache.requestLookups.get();
+    rewarm.runOnce();
+    assertThat(cache.warmLookups.get())
+        .as("다시 채우기 조회 수 = 푼 수 + 캐시에 있던 수")
+        .isEqualTo((int) (count("solved") + count("cached")))
+        .isPositive();
+    assertThat(cache.requestLookups.get()).as("다시 채우기는 요청 조회를 늘리지 않음").isEqualTo(requests);
   }
 
   @Test

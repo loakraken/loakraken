@@ -1043,7 +1043,7 @@ public final class CritSpeedCalculation {
     var coreHits = new java.util.LinkedHashMap<CoreCondition, List<SkillTripod>>();
     for (var skill : loadout.skills()) {
       if (skill == null || skill.name() == null || skill.level() == null) continue;
-      // 각성기·초각성기(SkillType 1·100·101)는 늘 Lv.1이라 레벨로 거르지 않는다(계산 검증 11-30 G1).
+      // 각성기(SkillType 100)·초각성기(101)와 이름을 모르는 1은 늘 Lv.1이라 레벨로 거르지 않는다(G1).
       if (skill.level() < 2 && !alwaysLevelOne(skill)) continue;
       var counted = new ArrayList<SkillTripod>();
       var conditional = new ArrayList<SkillTripod>();
@@ -1197,7 +1197,7 @@ public final class CritSpeedCalculation {
     return List.copyOf(result);
   }
 
-  /** 공식 SkillType 중 늘 Lv.1인 각성기(1)·초각성기(100·101). */
+  /** 공식 SkillType 중 늘 Lv.1인 값: 각성기(100)·초각성기(101)와 이름을 확인하지 못한 1. */
   static boolean alwaysLevelOne(CharacterLoadout.Skill skill) {
     var type = skill.skillType();
     return type != null && (type == 1 || type == 100 || type == 101);

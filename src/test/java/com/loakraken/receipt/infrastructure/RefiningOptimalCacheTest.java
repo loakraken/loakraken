@@ -39,6 +39,40 @@ class RefiningOptimalCacheTest {
   }
 
   @Test
+  void 다시_채우기_조회는_같은_캐시에_두고_꺼내지만_요청의_적중과_계산으로_세지_않는다() {
+    var registry = new SimpleMeterRegistry();
+    var cache = new RefiningOptimalCache(registry);
+    var computed = new AtomicInteger();
+    var result = new RefiningOptimal.Result(100, false, false, List.of("기본"));
+    for (int i = 0; i < 2; i++)
+      assertThat(
+              cache.warm(
+                  "업화:무기:15",
+                  () -> {
+                    computed.incrementAndGet();
+                    return result;
+                  }))
+          .contains(result);
+    assertThat(computed.get()).as("미리 푼 것도 한 번만 계산").isEqualTo(1);
+    assertThat(
+            registry.get("loakraken.receipt.optimal.cache").tag("result", "hit").counter().count())
+        .isZero();
+    assertThat(
+            registry.get("loakraken.receipt.optimal.cache").tag("result", "miss").counter().count())
+        .isZero();
+    // 요청은 미리 푼 값을 꺼내고 적중으로 센다.
+    assertThat(cache.get("업화:무기:15", () -> null)).contains(result);
+    assertThat(computed.get()).isEqualTo(1);
+    assertThat(
+            registry.get("loakraken.receipt.optimal.cache").tag("result", "hit").counter().count())
+        .isEqualTo(1);
+    assertThat(
+            registry.get("loakraken.receipt.optimal.cache").tag("result", "miss").counter().count())
+        .isZero();
+    assertThat(cache.size()).isEqualTo(1);
+  }
+
+  @Test
   void 크기를_넘으면_오래_안_쓴_것부터_버린다() {
     var cache = new RefiningOptimalCache(new SimpleMeterRegistry());
     var result = new RefiningOptimal.Result(1, false, false, List.of());

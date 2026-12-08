@@ -480,7 +480,7 @@ public record CharacterLoadoutResponse(
           SkillCooldownResponse cooldown,
       @Schema(
               description =
-                  "공식 SkillType 코드 그대로(정수). 지금까지 본 값: 0 일반 스킬, 1 각성기, 100·101 초각성 두 종류. 다른 값이 와도 그대로 주므로 모르는 값은 일반 스킬처럼 다룹니다. 갱신 전 캐시(최대 5분)면 null",
+                  "공식 SkillType 코드 그대로(정수). 지금까지 본 값: 0 일반 스킬, 100 각성기, 101 초각성기, 1(이름은 확인하지 못함). 다른 값이 와도 그대로 주므로 모르는 값은 일반 스킬처럼 다룹니다. 갱신 전 캐시(최대 5분)면 null",
               example = "1")
           @NullableResponse
           Integer skillType) {

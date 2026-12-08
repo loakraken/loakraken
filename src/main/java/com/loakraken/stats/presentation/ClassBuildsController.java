@@ -377,7 +377,7 @@ public class ClassBuildsController {
       ClassBuildArkPassivePoints arkPassivePoints,
       ClassBuildGems gems,
       ClassBuildCardSection cardSets,
-      @Schema(description = "주력 전투 특성 top-1(6종, 합 100%)") ClassBuildTopStatSection topStats,
+      @Schema(description = "주력 전투 특성 top-1(combatStats 중 하나, 합 100%)") ClassBuildTopStatSection topStats,
       @Schema(description = "팔찌에 그 전투 특성 줄이 있는 캐릭터 수(여러 특성에 셈, 합이 100%를 넘음)")
           ClassBuildBraceletSection braceletStats,
       @Schema(description = "코어 이름·스킬 상세를 저장한 표본으로만 센 항목(그 표본 30명 미만이면 칸이 비어 있음)")

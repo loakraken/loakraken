@@ -605,7 +605,8 @@ public class SpecUpGoalService {
                           result.steps().size(),
                           elapsed / 1_000_000);
                     // 코어 젬 시세 읽기가 실패했으면 두지 않는다(목록과 같음, 다음 요청이 새로 읽는다).
-                    else if (coreReads == null || !coreReads.failed())
+                    // 각인서 스냅숏이 스캔이나 아이콘을 읽다 실패했어도 두지 않는다(목록과 같음, #1450).
+                    else if ((coreReads == null || !coreReads.failed()) && !bookPrices.failed())
                       store.savePath(key, result, CACHE_TTL);
                     return result;
                   } finally {
@@ -1245,10 +1246,10 @@ public class SpecUpGoalService {
                     .register(meters)
                     .record(Duration.ofNanos(System.nanoTime() - started));
                 // 시간 상한으로 멈춘 부분 결과는 캐시하지 않는다(PM-프론트 L31 ③).
-                // 코어 젬 시세 읽기가 실패한 결과도 두지 않는다(추천 순서와 같음).
+                // 코어 젬 시세 읽기나 각인서 스냅숏 읽기가 실패한 결과도 두지 않는다(추천 순서와 같음, #1450).
                 if (!TIME_LIMITED.equals(result.stopReasonCode())
-                    && (coreReads == null || !coreReads.failed()))
-                  store.save(key, result, CACHE_TTL);
+                    && (coreReads == null || !coreReads.failed())
+                    && !bookPrices.failed()) store.save(key, result, CACHE_TTL);
                 return result;
               } finally {
                 releaseSeat(holder);

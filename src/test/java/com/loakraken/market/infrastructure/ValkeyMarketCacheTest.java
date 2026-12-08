@@ -113,6 +113,20 @@ class ValkeyMarketCacheTest {
         .isNull();
   }
 
+  /** 각인서 아이콘 해시를 읽다 실패하면 빈 값이 아니라 시세 스캔 읽기처럼 예외를 내고, 각인서 묶음의 read_error로 센다(#1450). 없으면 빈 값. */
+  @Test
+  @SuppressWarnings("unchecked")
+  void 각인서_아이콘_읽기_장애는_빈_값이_아니라_장애다() {
+    var hashes = mock(org.springframework.data.redis.core.HashOperations.class);
+    when(redis.opsForHash()).thenReturn(hashes);
+    when(hashes.entries("market:v1:relic-book-icons")).thenReturn(java.util.Map.of());
+    assertThat(cache.findRelicBookIcons()).isEmpty();
+    when(hashes.entries("market:v1:relic-book-icons"))
+        .thenThrow(new DataAccessResourceFailureException("cache unavailable"));
+    assertUnavailable(cache::findRelicBookIcons);
+    assertThat(count("relic_books", "read_error")).isEqualTo(1);
+  }
+
   @Test
   void TTL로_저장하고_쓰기_장애를_변환한다() {
     var result = new MarketOptionsResult(now, MarketTestFixture.options());

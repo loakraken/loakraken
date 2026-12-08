@@ -91,6 +91,45 @@ class SimulationMapOrderTest {
     assertThat(forward.get("options")).isSortedAccordingTo((a, b) -> compare(a, b));
   }
 
+  /**
+   * 바뀌지 않은 맵은 다시 만들지 않는다(PM 총괄 12-08 컷 2, 계산 시간): 변경 하나는 맵 하나만 바꾸므로, 앞 상태가 키 순서로 고정한 맵을 그대로 받으면 같은
+   * 맵을 쓴다. 바깥에서 만든 정렬 맵(바뀔 수 있음)은 지금처럼 키 순서 사본을 만든다.
+   */
+  @Test
+  void 상태가_이미_고정한_맵은_다시_만들지_않고_바깥_정렬_맵은_사본을_만든다() throws Exception {
+    var state = nested("State");
+    var first = build(state, false);
+    var components = state.getRecordComponents();
+    var types = new Class<?>[components.length];
+    var kept = new Object[components.length];
+    var sorted = new Object[components.length];
+    int maps = 0;
+    for (int i = 0; i < components.length; i++) {
+      types[i] = components[i].getType();
+      var accessor = components[i].getAccessor();
+      accessor.setAccessible(true);
+      kept[i] = accessor.invoke(first);
+      sorted[i] = kept[i];
+      if (Map.class.equals(types[i])) {
+        sorted[i] = new java.util.TreeMap<>((Map<?, ?>) kept[i]);
+        maps++;
+      }
+    }
+    assertThat(maps).isEqualTo(9);
+    var constructor = state.getDeclaredConstructor(types);
+    constructor.setAccessible(true);
+    var again = constructor.newInstance(kept);
+    var copied = constructor.newInstance(sorted);
+    for (int i = 0; i < components.length; i++) {
+      if (!Map.class.equals(types[i])) continue;
+      var accessor = components[i].getAccessor();
+      var name = components[i].getName();
+      assertThat(accessor.invoke(again)).as(name).isSameAs(kept[i]);
+      assertThat(accessor.invoke(copied)).as(name).isNotSameAs(sorted[i]).isEqualTo(kept[i]);
+    }
+    assertThat(order(again)).isEqualTo(order(first));
+  }
+
   @SuppressWarnings({"unchecked", "rawtypes"})
   private static int compare(Object a, Object b) {
     return ((Comparable) a).compareTo(b);

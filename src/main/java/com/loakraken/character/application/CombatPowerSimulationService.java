@@ -697,17 +697,145 @@ public class CombatPowerSimulationService {
       CombatPowerGemModel.Model gem,
       CombatPowerRefineModel.Model refine,
       CombatPowerBraceletModel.Model bracelet,
-      GemRatios gemRatios) {
-    /** 보석 비 기억은 언제나 이 보석 모델의 것이다(다른 모델의 기억이 오면 새로 만든다). */
+      GemRatios gemRatios,
+      Ratios ratios) {
+    /** 보석 비 기억은 언제나 이 보석 모델의 것이다(다른 모델의 기억이 오면 새로 만든다). 전투력 비 기억도 이 세 모델의 것이다. */
     public Models {
       if (gemRatios == null || gemRatios.model() != gem) gemRatios = new GemRatios(gem);
+      if (ratios == null || !ratios.of(gem, refine, bracelet))
+        ratios = new Ratios(gem, refine, bracelet);
     }
 
     public Models(
         CombatPowerGemModel.Model gem,
         CombatPowerRefineModel.Model refine,
         CombatPowerBraceletModel.Model bracelet) {
-      this(gem, refine, bracelet, null);
+      this(gem, refine, bracelet, null, null);
+    }
+  }
+
+  /**
+   * 계산 모델 하나의 단계 기억(PM 총괄 12-08 컷 2, 계산 시간). 추천 순서·목표 경로는 후보마다 지금까지 고른 단계를 처음부터 다시 재므로, 같은 앞 단계를
+   * 후보마다 다시 계산했다. 한 단계의 결과(다음 상태, 스톤 이유, 전투력 비)는 앞 상태, 변경의 효과(Effect: 값으로 비교하는 기록), 이 계산 모델, 캐릭터
+   * 장비(지금 각인·무기 추가 피해)만 읽는다. 그래서 열쇠는 (앞 상태 번호, 효과)다: 앞 상태 번호는 빈 상태(0)에서 같은 단계들을 거쳐 온 상태마다 기억이 매긴
+   * 번호라, 같은 번호면 같은 상태다. 상태 전체를 해시하거나 비교하지 않는다(상태로 찾던 첫 방식은 그 비용으로 짧은 경로가 느려졌다). 처음 쓴 장비(loadout)와
+   * 다른 장비로 부르거나 장비가 없으면(null) 기억을 쓰지 않고 계산한다.
+   *
+   * <p>요청 하나 안에서만 쓴다(GemRatios와 같다). 한도(CAP)까지만 넣고, 그 뒤 단계는 번호 없이(-1) 계산한다. 번호 없는 상태에서 이어지는 단계도 기억을
+   * 쓰지 않는다(재는 중에 지우지 않음). 여러 스레드에서 써도 된다. 다만 여러 스레드가 동시에 넣으면 한도를 스레드 수만큼 넘을 수 있다(지금은 요청 하나를 한 스레드로
+   * 계산한다). 시험은 checked()로 만든 기억으로 꺼낼 때마다 다시 계산해 같은지 본다.
+   */
+  public static final class Ratios {
+    /** 요청 하나에서 기억하는 단계 수의 한도. */
+    public static final int CAP = 10_000;
+
+    /** 빈 상태의 번호. */
+    static final int ROOT = 0;
+
+    /** 한 단계의 결과. node는 다음 상태의 번호(기억하지 않았으면 -1), reason은 스톤 이유, ratio는 비(이유가 있거나 계산할 수 없으면 null). */
+    record Step(int node, Object state, String reason, BigDecimal ratio) {
+      Step numbered(int number) {
+        return new Step(number, state, reason, ratio);
+      }
+
+      boolean sameAs(Step other) {
+        return state.equals(other.state)
+            && java.util.Objects.equals(reason, other.reason)
+            && java.util.Objects.equals(ratio, other.ratio);
+      }
+    }
+
+    private record StepKey(int parent, Object effect) {}
+
+    private final int cap;
+    private final boolean check;
+    private final CombatPowerGemModel.Model gem;
+    private final CombatPowerRefineModel.Model refine;
+    private final CombatPowerBraceletModel.Model bracelet;
+    private final java.util.concurrent.ConcurrentHashMap<StepKey, Step> steps =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicReference<Object> owner =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicInteger nodes =
+        new java.util.concurrent.atomic.AtomicInteger(ROOT);
+    private final java.util.concurrent.atomic.AtomicInteger computed =
+        new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger hits =
+        new java.util.concurrent.atomic.AtomicInteger();
+
+    private Ratios(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet) {
+      this(gem, refine, bracelet, CAP, false);
+    }
+
+    Ratios(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet,
+        int cap,
+        boolean check) {
+      this.cap = cap;
+      this.check = check;
+      this.gem = gem;
+      this.refine = refine;
+      this.bracelet = bracelet;
+    }
+
+    /** 시험용: 기억에서 꺼낼 때마다 다시 계산해, 기억한 결과와 다르면 IllegalStateException. */
+    public static Ratios checked(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet) {
+      return new Ratios(gem, refine, bracelet, CAP, true);
+    }
+
+    private boolean of(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet) {
+      return this.gem == gem && this.refine == refine && this.bracelet == bracelet;
+    }
+
+    /** 앞 상태 parent에서 효과 effect를 적용한 단계(같은 장비·같은 앞 상태 번호·같은 효과면 처음 계산한 결과). */
+    Step step(
+        Object loadout, int parent, Object effect, java.util.function.Supplier<Step> compute) {
+      if (loadout == null
+          || parent < 0
+          || (!owner.compareAndSet(null, loadout) && owner.get() != loadout)) {
+        computed.incrementAndGet();
+        return compute.get().numbered(-1);
+      }
+      var key = new StepKey(parent, effect);
+      var held = steps.get(key);
+      if (held != null) {
+        hits.incrementAndGet();
+        if (check && !compute.get().sameAs(held))
+          throw new IllegalStateException("단계 기억이 다시 계산한 결과와 다르다: " + effect);
+        return held;
+      }
+      computed.incrementAndGet();
+      var made = compute.get();
+      if (steps.size() >= cap) return made.numbered(-1);
+      var numbered = made.numbered(nodes.incrementAndGet());
+      var raced = steps.putIfAbsent(key, numbered);
+      return raced != null ? raced : numbered;
+    }
+
+    /** 단계를 실제로 계산한 횟수. */
+    public int computed() {
+      return computed.get();
+    }
+
+    /** 기억에서 꺼낸 횟수. */
+    public int hits() {
+      return hits.get();
+    }
+
+    /** 기억한 단계 수. */
+    public int size() {
+      return steps.size();
     }
   }
 
@@ -779,6 +907,7 @@ public class CombatPowerSimulationService {
     return compute(
         result,
         models.gemRatios(),
+        models.ratios(),
         models.refine(),
         models.bracelet(),
         merged.values(),
@@ -919,6 +1048,7 @@ public class CombatPowerSimulationService {
   private Result compute(
       CharacterResult result,
       GemRatios gemRatios,
+      Ratios ratios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -936,6 +1066,7 @@ public class CombatPowerSimulationService {
           pass(
               result,
               gemRatios,
+              ratios,
               refineModel,
               braceletModel,
               merged,
@@ -982,6 +1113,7 @@ public class CombatPowerSimulationService {
   private Pass pass(
       CharacterResult result,
       GemRatios gemRatios,
+      Ratios ratios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -995,6 +1127,7 @@ public class CombatPowerSimulationService {
         new State(
             Map.of(), null, Map.of(), Map.of(), Map.of(), null, Map.of(), Map.of(), Map.of(), null,
             Map.of(), Map.of());
+    int node = Ratios.ROOT;
     var running = before;
     var contributions = new ArrayList<Contribution>();
     int unsupported = 0;
@@ -1018,12 +1151,32 @@ public class CombatPowerSimulationService {
       if (planned.effect() != null && reason == null) {
         if (before == null) reason = NO_OFFICIAL_BASIS;
         else {
-          var next = state.apply(planned.effect(), engravings);
-          reason = stoneBonusReason(loadout, engravings, next);
-          var ratio =
-              reason == null
-                  ? ratio(gemRatios, refineModel, braceletModel, engravings, weaponAddDamage, next)
-                  : null;
+          var from = state;
+          var step =
+              ratios.step(
+                  loadout,
+                  node,
+                  planned.effect(),
+                  () -> {
+                    var made = from.apply(planned.effect(), engravings);
+                    var why = stoneBonusReason(loadout, engravings, made);
+                    return new Ratios.Step(
+                        -1,
+                        made,
+                        why,
+                        why == null
+                            ? ratio(
+                                gemRatios,
+                                refineModel,
+                                braceletModel,
+                                engravings,
+                                weaponAddDamage,
+                                made)
+                            : null);
+                  });
+          var next = (State) step.state();
+          reason = step.reason();
+          var ratio = step.ratio();
           // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
           if (reason == null
               && ratio == null
@@ -1032,6 +1185,7 @@ public class CombatPowerSimulationService {
           if (reason == null && ratio == null) reason = LEVEL_UNCONFIRMED_BASIS;
           if (reason == null) {
             state = next;
+            node = step.node();
             var value = before.multiply(ratio, MATH).setScale(2, RoundingMode.HALF_UP);
             contributions.add(planned.ok(value.subtract(running), planned.basis()));
             running = value;
@@ -1141,9 +1295,21 @@ public class CombatPowerSimulationService {
   /** 각인 하나의 각인서·스톤 레벨. */
   private record EngravingLevels(int book, int stone) {}
 
-  /** 키 순서로 도는 읽기 전용 사본(null은 그대로). */
+  /** byKey가 만드는 맵의 클래스(키 순서 TreeMap을 감싼 읽기 전용 맵). */
+  private static final Class<?> BY_KEY =
+      java.util.Collections.unmodifiableSortedMap(new java.util.TreeMap<String, Object>())
+          .getClass();
+
+  /**
+   * 키 순서로 도는 읽기 전용 사본(null은 그대로). 이미 byKey로 만든 맵(앞 State에서 바뀌지 않은 맵)은 다시 만들지 않는다: 키 순서·내용이 같다(PM 총괄
+   * 12-08 컷 2, 계산 시간).
+   */
+  @SuppressWarnings("unchecked")
   private static <K extends Comparable<? super K>, V> Map<K, V> byKey(Map<K, V> map) {
-    return map == null ? null : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(map));
+    if (map == null) return null;
+    if (map.getClass() == BY_KEY && ((java.util.SortedMap<K, V>) map).comparator() == null)
+      return map;
+    return java.util.Collections.unmodifiableSortedMap(new java.util.TreeMap<>(map));
   }
 
   /** 지금까지 적용한 변경. 보석 칸 레벨, 무기 추가 피해 %(null이면 그대로), 각인별 레벨, 도약 포인트 합(null이면 그대로). */

@@ -50,6 +50,25 @@ class RegressionGuardTest {
     assertThat(calls).as("src/main의 rebindSwitchesForTest 호출").isEmpty();
   }
 
+  /** 단계 기억의 확인 방식(Ratios.checked)은 시험 전용이다(PM 총괄 12-08 컷 2): 운영 코드에는 선언 하나만 있고 부르는 곳이 없다. */
+  @Test
+  void 운영_코드는_단계_기억의_확인_방식을_쓰지_않는다() throws IOException {
+    var call = java.util.regex.Pattern.compile("(^|[^A-Za-z0-9_])checked\\(");
+    var calls = new ArrayList<String>();
+    try (Stream<Path> files = Files.walk(Path.of("src", "main"))) {
+      for (var file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+        var lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        for (int i = 0; i < lines.size(); i++) {
+          var line = lines.get(i).strip();
+          if (line.startsWith("*") || line.startsWith("/*") || line.startsWith("//")) continue;
+          if (call.matcher(line).find() && !line.startsWith("public static Ratios checked("))
+            calls.add(file + ":" + (i + 1));
+        }
+      }
+    }
+    assertThat(calls).as("src/main의 Ratios.checked 호출").isEmpty();
+  }
+
   private static List<String> hits(List<String> terms) throws IOException {
     var hits = new ArrayList<String>();
     try (Stream<Path> files = Files.walk(Path.of("src", "main"))) {

@@ -43,6 +43,17 @@ public final class ClassBuilds {
   /** 전투 특성 6종. 주력 특성이 같은 값이면 이 순서로 앞의 것을 고른다. */
   public static final List<String> COMBAT_STATS = List.of("치명", "특화", "신속", "제압", "인내", "숙련");
 
+  /**
+   * 2부(데이터 시기 2)부터의 전투 특성. 공지 13608로 제압·인내·숙련이 없어진다. 순서는 {@link #COMBAT_STATS}의 앞 셋과 같다(새 특성 기량은 응답
+   * 자리를 본 뒤 더한다).
+   */
+  public static final List<String> COMBAT_STATS_ERA2 = COMBAT_STATS.subList(0, 3);
+
+  /** 그 데이터 시기의 전투 특성. 시기 1은 6종(오늘과 같음), 2 이상은 3종. */
+  public static List<String> combatStats(int era) {
+    return era >= 2 ? COMBAT_STATS_ERA2 : COMBAT_STATS;
+  }
+
   /** 팔찌 효과 중 전투 특성 줄(예: "특화 +81"). "치명타 피해 +8.40%" 같은 줄은 맞지 않는다. */
   private static final Pattern BRACELET_STAT = Pattern.compile("^(치명|특화|신속|제압|인내|숙련) \\+\\d+$");
 
@@ -181,6 +192,16 @@ public final class ClassBuilds {
    */
   public static Result aggregate(
       List<Sample> allSamples, List<Sample> samples, int limit, BigDecimal braceletItemLevelMin) {
+    return aggregate(allSamples, samples, limit, braceletItemLevelMin, 1);
+  }
+
+  /** era: 데이터 시기. 주력 특성·팔찌 전투 특성은 그 시기의 특성({@link #combatStats})만 센다. */
+  public static Result aggregate(
+      List<Sample> allSamples,
+      List<Sample> samples,
+      int limit,
+      BigDecimal braceletItemLevelMin,
+      int era) {
     return new Result(
         perCharacter(allSamples, Sample::classEngraving, limit, Comparator.naturalOrder()),
         perCharacter(samples, ClassBuilds::combo, limit, ClassBuilds::compareNames),
@@ -197,8 +218,8 @@ public final class ClassBuilds {
         gems(samples, "DAMAGE", limit),
         gems(samples, "COOLDOWN", limit),
         perCharacter(samples, ClassBuilds::cardSet, limit, ClassBuilds::compareCards),
-        topStats(samples),
-        bracelets(samples, braceletItemLevelMin));
+        topStats(samples, era),
+        bracelets(samples, braceletItemLevelMin, era));
   }
 
   /** 코어 칸 순서(공식 아크 그리드 슬롯 순). */
@@ -345,12 +366,12 @@ public final class ClassBuilds {
     return section(counts, known, limit, tie);
   }
 
-  private static BraceletSection bracelets(List<Sample> samples, BigDecimal itemLevelMin) {
+  private static BraceletSection bracelets(List<Sample> samples, BigDecimal itemLevelMin, int era) {
     var eligible =
         samples.stream()
             .filter(s -> s.itemLevel() != null && s.itemLevel().compareTo(itemLevelMin) >= 0)
             .toList();
-    var section = multi(eligible, ClassBuilds::braceletStats, COMBAT_STATS.size());
+    var section = multi(eligible, s -> braceletStats(s, era), combatStats(era).size());
     long unread = eligible.stream().filter(s -> s.braceletLines() == null).count();
     return new BraceletSection(section.known(), unread, section.hidden(), section.cells());
   }
@@ -471,6 +492,11 @@ public final class ClassBuilds {
     }
 
     public boolean matches(Sample sample, BigDecimal braceletItemLevelMin) {
+      return matches(sample, braceletItemLevelMin, 1);
+    }
+
+    /** era: 데이터 시기. 없어진 특성(2부의 제압·인내·숙련)으로 고정하면 맞는 캐릭터가 없다. */
+    public boolean matches(Sample sample, BigDecimal braceletItemLevelMin, int era) {
       if (!engravings.isEmpty()) {
         var combo = combo(sample);
         if (combo == null || !combo.containsAll(engravings)) return false;
@@ -480,7 +506,7 @@ public final class ClassBuilds {
         if (cards == null || !cardSet.equals(cards.set())) return false;
       }
       if (topStat != null) {
-        var top = ClassBuilds.topStat(sample);
+        var top = ClassBuilds.topStat(sample, era);
         if (top == null || !topStat.equals(top.stat())) return false;
       }
       if (evolutionPoints != null && !evolutionPoints.equals(point(sample, Points::evolution)))
@@ -491,7 +517,7 @@ public final class ClassBuilds {
       if (!braceletStats.isEmpty()) {
         boolean eligible =
             sample.itemLevel() != null && sample.itemLevel().compareTo(braceletItemLevelMin) >= 0;
-        var stats = eligible ? ClassBuilds.braceletStats(sample) : null;
+        var stats = eligible ? ClassBuilds.braceletStats(sample, era) : null;
         if (stats == null || !stats.containsAll(braceletStats)) return false;
       }
       return true;
@@ -517,6 +543,11 @@ public final class ClassBuilds {
   }
 
   public static CharacterCells cellsOf(Sample sample, BigDecimal braceletItemLevelMin) {
+    return cellsOf(sample, braceletItemLevelMin, 1);
+  }
+
+  /** era: 데이터 시기(집계와 같은 특성만 본다). */
+  public static CharacterCells cellsOf(Sample sample, BigDecimal braceletItemLevelMin, int era) {
     boolean braceletEligible =
         sample.itemLevel() != null && sample.itemLevel().compareTo(braceletItemLevelMin) >= 0;
     var combo = combo(sample);
@@ -530,9 +561,9 @@ public final class ClassBuilds {
         gemLevels(sample, "DAMAGE"),
         gemLevels(sample, "COOLDOWN"),
         cardSet(sample),
-        topStat(sample),
+        topStat(sample, era),
         braceletEligible,
-        braceletEligible ? distinct(braceletStats(sample)) : null);
+        braceletEligible ? distinct(braceletStats(sample, era)) : null);
   }
 
   /** 집계(multi)는 한 캐릭터의 같은 값을 한 번만 센다. 칸도 같게 겹친 값을 뺀다(순서 유지). */
@@ -545,29 +576,37 @@ public final class ClassBuilds {
 
   /** 6종 중 값이 가장 큰 특성 하나. 같은 값이면 고정 순서의 앞 특성. 6종 중 하나라도 못 읽었으면 null. */
   static TopStat topStat(Sample sample) {
+    return topStat(sample, 1);
+  }
+
+  /**
+   * 그 시기의 특성({@link #combatStats}) 중 값이 가장 큰 하나. 2부에는 치명·특화·신속 셋만 보고 셋을 다 읽어야 한다(없어진 특성 값은 보지 않는다).
+   */
+  static TopStat topStat(Sample sample, int era) {
     if (sample.stats() == null) return null;
-    var values = sample.stats().values();
+    var names = combatStats(era);
+    var values = sample.stats().values().subList(0, names.size());
     if (values.contains(null)) return null;
     int best = 0;
     for (int i = 1; i < values.size(); i++) if (values.get(i) > values.get(best)) best = i;
     int max = values.get(best);
-    return new TopStat(
-        COMBAT_STATS.get(best), values.stream().filter(value -> value == max).count() > 1);
+    return new TopStat(names.get(best), values.stream().filter(value -> value == max).count() > 1);
   }
 
-  /** 6종 중 값이 가장 큰 특성 하나. 같은 값이면 고정 순서의 앞 특성이고 ties로 센다. 6종 중 하나라도 못 읽었으면 분모에서 뺀다. */
-  private static TopStatSection topStats(List<Sample> samples) {
+  /** 그 시기의 특성 중 값이 가장 큰 하나. 같은 값이면 고정 순서의 앞 특성이고 ties로 센다. 그 시기 특성 중 하나라도 못 읽었으면 분모에서 뺀다. */
+  private static TopStatSection topStats(List<Sample> samples, int era) {
     var counts = new HashMap<String, Long>();
     long known = 0;
     long ties = 0;
     for (var sample : samples) {
-      var top = topStat(sample);
+      var top = topStat(sample, era);
       if (top == null) continue;
       if (top.tie()) ties++;
       known++;
       counts.merge(top.stat(), 1L, Long::sum);
     }
-    var section = section(counts, known, COMBAT_STATS.size(), ClassBuilds::compareStatsThenNames);
+    var section =
+        section(counts, known, combatStats(era).size(), ClassBuilds::compareStatsThenNames);
     return new TopStatSection(known, ties, section.hidden(), section.cells());
   }
 
@@ -605,12 +644,18 @@ public final class ClassBuilds {
 
   /** 팔찌에 있는 전투 특성 이름. 팔찌를 못 읽었으면 null, 전투 특성 줄이 없으면 빈 목록. */
   static List<String> braceletStats(Sample sample) {
+    return braceletStats(sample, 1);
+  }
+
+  /** era: 데이터 시기. 그 시기 특성의 줄만 센다(2부에 남은 옛 특성 줄은 세지 않는다). */
+  static List<String> braceletStats(Sample sample, int era) {
     if (sample.braceletLines() == null) return null;
+    var names = combatStats(era);
     var stats = new ArrayList<String>();
     for (var line : sample.braceletLines()) {
       if (line == null) continue;
       var matcher = BRACELET_STAT.matcher(line.strip());
-      if (matcher.find()) stats.add(matcher.group(1));
+      if (matcher.find() && names.contains(matcher.group(1))) stats.add(matcher.group(1));
     }
     return stats;
   }
@@ -648,6 +693,11 @@ public final class ClassBuilds {
 
   /** 항목 정의. 응답에 그대로 내려 화면이 한 줄로 보인다. */
   public static Map<String, String> definitions() {
+    return definitions(1);
+  }
+
+  /** era: 데이터 시기. 2 이상이면 주력 특성 정의가 남은 세 특성으로 바뀐다. 나머지는 같다. */
+  public static Map<String, String> definitions(int era) {
     var definitions = new LinkedHashMap<String, String>();
     definitions.put(
         "sample",
@@ -660,7 +710,9 @@ public final class ClassBuilds {
     definitions.put("cardSets", "가장 큰 카드 세트의 이름·단계·각성 합계");
     definitions.put(
         "topStats",
-        "치명·특화·신속·제압·인내·숙련 중 값이 가장 큰 특성 하나. 같으면 이 순서의 앞 특성으로 세고 그런 캐릭터 수를 따로 셈. 6종을 다 읽은 캐릭터만");
+        era >= 2
+            ? "치명·특화·신속 중 값이 가장 큰 특성 하나. 같으면 이 순서의 앞 특성으로 세고 그런 캐릭터 수를 따로 셈. 3종을 다 읽은 캐릭터만"
+            : "치명·특화·신속·제압·인내·숙련 중 값이 가장 큰 특성 하나. 같으면 이 순서의 앞 특성으로 세고 그런 캐릭터 수를 따로 셈. 6종을 다 읽은 캐릭터만");
     definitions.put(
         "braceletStats",
         "팔찌에 그 전투 특성 줄이 있는 캐릭터 수 / 팔찌를 읽은 캐릭터 수(여러 특성에 셈, 합이 100% 넘음). 기준 아이템 레벨 이상만 셈. 팔찌를 못 읽은 캐릭터는 비율 계산에서 빠짐");

@@ -2,6 +2,7 @@ package com.loakraken.stats.presentation;
 
 import com.loakraken.common.api.ApiResponse;
 import com.loakraken.common.api.NullableResponse;
+import com.loakraken.common.api.OptionalResponse;
 import com.loakraken.common.api.ResponseContracts;
 import com.loakraken.stats.application.StatsQueryService;
 import com.loakraken.stats.domain.ClassBuilds;
@@ -257,7 +258,8 @@ public class ClassBuildsController {
                 classEngraving == null || classEngraving.isBlank() ? null : classEngraving.strip(),
                 limit == null ? ClassBuilds.DEFAULT_LIMIT : limit,
                 braceletItemLevelMin,
-                fix.toFix())));
+                fix.toFix()),
+            stats.combatStats()));
   }
 
   @GetMapping(
@@ -364,18 +366,26 @@ public class ClassBuildsController {
               allowableValues = {"COLLECTING", "READY"})
           String classEngravingStatus,
       @Schema(description = "항목 이름 → 정의 한 줄") Map<String, String> definitions,
+      @Schema(
+              description =
+                  "이 응답이 쓰는 전투 특성 이름(표시 순서). 주력 특성·팔찌 전투 특성 칸과 고정 조건(fixTopStat·fixBracelet)에 쓸 수 있는 값이고, 주력 특성 값이 같을 때 고르는 순서다. 지금은 치명·특화·신속·제압·인내·숙련 6개, 2부 데이터부터는 치명·특화·신속 3개")
+          @OptionalResponse
+          List<String> combatStats,
       @Schema(description = "직업 각인별 인원(직업 전체 표본)") ClassBuildNameSection classEngravings,
       @Schema(description = "각인 이름 집합이 같은 캐릭터 수") ClassBuildComboSection engravingCombos,
       @Schema(description = "각인별 채용 캐릭터 수(여러 각인에 셈)") ClassBuildNameSection engravings,
       ClassBuildArkPassivePoints arkPassivePoints,
       ClassBuildGems gems,
       ClassBuildCardSection cardSets,
-      @Schema(description = "주력 전투 특성 top-1(6종, 합 100%)") ClassBuildTopStatSection topStats,
+      @Schema(description = "주력 전투 특성 top-1(combatStats 중 하나, 합 100%)")
+          ClassBuildTopStatSection topStats,
       @Schema(description = "팔찌에 그 전투 특성 줄이 있는 캐릭터 수(여러 특성에 셈, 합이 100%를 넘음)")
           ClassBuildBraceletSection braceletStats,
       @Schema(description = "코어 이름·스킬 상세를 저장한 표본으로만 센 항목(그 표본 30명 미만이면 칸이 비어 있음)")
           ClassBuildDetails details) {
-    static ClassBuildsResponse from(StatsQueryService.ClassBuildsResult result) {
+    /** combatStats: 지금 데이터 시기의 전투 특성(캐시한 결과 밖에서 붙인다, 예전 캐시 값에도 빠지지 않게). */
+    static ClassBuildsResponse from(
+        StatsQueryService.ClassBuildsResult result, List<String> combatStats) {
       var builds = result.builds();
       var details = result.details();
       return new ClassBuildsResponse(
@@ -387,6 +397,7 @@ public class ClassBuildsController {
           result.braceletItemLevelMin(),
           result.classEngravingStatus().name(),
           result.definitions(),
+          List.copyOf(combatStats),
           names(builds.classEngravings()),
           new ClassBuildComboSection(
               builds.engravingCombos().known(),

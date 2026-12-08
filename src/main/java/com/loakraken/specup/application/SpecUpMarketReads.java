@@ -54,6 +54,18 @@ final class SpecUpMarketReads {
     this.core = core;
   }
 
+  /** 시세 스냅숏을 요청이 이미 받은 묶음 snapshots에서 읽는 한 벌(경로·목표, [B2]). 새 한 벌({@link #fresh})은 지금처럼 새 묶음을 쓴다. */
+  SpecUpMarketReads(
+      MarketAuctionService auctions,
+      RefiningMaterialPriceService materials,
+      RelicBookPriceService books,
+      CorePointPricing core,
+      com.loakraken.market.application.MarketSnapshotSource snapshots) {
+    this(auctions, materials, books, core);
+    this.snapshots = snapshots;
+    this.snapshotsTaken = true;
+  }
+
   /** 이 한 벌의 시세 스냅숏 묶음(처음 부를 때 받음, 받을 때는 읽지 않음). */
   private com.loakraken.market.application.MarketSnapshotSource snapshots() {
     if (!snapshotsTaken) {

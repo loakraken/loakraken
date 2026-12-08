@@ -237,6 +237,103 @@ class SpecUpGoalServiceTest {
   }
 
   /**
+   * 추천 순서·목표 경로는 요청마다 시세 스냅숏 묶음 하나를 받아 재련 재료와 각인서를 그 묶음에서 읽고, 코어 교체 단계(스위치 켜짐)의 젬 시세 읽기에도 같은 묶음을
+   * 준다([B2]). 키마다 따로 읽지 않는다.
+   */
+  @Test
+  void 추천_순서와_목표_경로는_요청마다_묶음_하나로_재료와_각인서를_읽고_코어_단계에_같은_묶음을_준다() {
+    var service = service(System::nanoTime);
+    switches = coreOn(true);
+    var batches = batchesPerRequest();
+    when(specUp.marketReads(any(com.loakraken.market.application.MarketSnapshotSource.class)))
+        .thenAnswer(
+            invocation -> new SpecUpMarketReads(null, null, null, null, invocation.getArgument(0)));
+    service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    service.goal("목표테스트", new BigDecimal("3010"));
+    assertThat(batches).hasSize(2);
+    for (var batch : batches) {
+      org.mockito.Mockito.verify(materials).cachedUnlessError(batch);
+      org.mockito.Mockito.verify(books).snapshot(batch);
+      org.mockito.Mockito.verify(specUp).marketReads(batch);
+    }
+    org.mockito.Mockito.verify(materials, org.mockito.Mockito.never()).cached();
+    org.mockito.Mockito.verify(books, org.mockito.Mockito.never()).snapshot();
+    org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never()).marketReads();
+  }
+
+  /** 코어 교체 단계 스위치가 꺼졌으면 묶음으로 재료·각인서만 읽고 코어 단계 읽기는 만들지 않는다(키·경로가 그대로, [B2]). */
+  @Test
+  void 코어_단계_스위치가_꺼졌으면_묶음으로_재료와_각인서만_읽는다() {
+    var service = service(System::nanoTime);
+    switches = coreOn(false);
+    var batches = batchesPerRequest();
+    service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    service.goal("목표테스트", new BigDecimal("3010"));
+    assertThat(batches).hasSize(2);
+    for (var batch : batches) {
+      org.mockito.Mockito.verify(materials).cachedUnlessError(batch);
+      org.mockito.Mockito.verify(books).snapshot(batch);
+    }
+    org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never())
+        .marketReads(any(com.loakraken.market.application.MarketSnapshotSource.class));
+    org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never()).marketReads();
+    org.mockito.Mockito.verify(materials, org.mockito.Mockito.never()).cached();
+  }
+
+  /**
+   * 묶음 안의 재련 재료 읽기가 실패하면(저장소 오류) 재료 시세는 빈 값이고, 재료를 키마다 다시 읽지 않는다(실패한 명령이 develop보다 늘지 않음, [B2]).
+   */
+  @Test
+  void 묶음의_재료_읽기가_실패하면_빈_값으로_계산하고_다시_읽지_않는다() {
+    var service = service(System::nanoTime);
+    var batches = batchesPerRequest();
+    when(materials.cachedUnlessError(
+            any(com.loakraken.market.application.MarketSnapshotSource.class)))
+        .thenReturn(Optional.empty());
+    var path = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    assertThat(path).isNotNull();
+    assertThat(batches).hasSize(1);
+    org.mockito.Mockito.verify(materials).cachedUnlessError(batches.get(0));
+    org.mockito.Mockito.verify(materials, org.mockito.Mockito.never()).cached();
+    org.mockito.Mockito.verify(materials, org.mockito.Mockito.never()).cachedUnlessError();
+  }
+
+  private SpecUpSwitches coreOn(boolean corePath) {
+    return new SpecUpSwitches(
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        corePath,
+        SpecUpRemovedKinds.NONE,
+        com.loakraken.character.application.CombatPowerGuard.Read.open(
+            com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP));
+  }
+
+  /** 재련 재료 서비스가 요청마다 새 묶음을 주게 하고(받은 묶음을 모음), 묶음 읽기는 빈 재료 시세·목의 각인서 값을 준다. */
+  private List<com.loakraken.market.application.MarketSnapshotSource> batchesPerRequest() {
+    var batches = new java.util.ArrayList<com.loakraken.market.application.MarketSnapshotSource>();
+    when(materials.snapshotBatch())
+        .thenAnswer(
+            invocation -> {
+              var batch = mock(com.loakraken.market.application.MarketSnapshotSource.class);
+              batches.add(batch);
+              return batch;
+            });
+    when(materials.cachedUnlessError(
+            any(com.loakraken.market.application.MarketSnapshotSource.class)))
+        .thenReturn(Optional.of(Optional.empty()));
+    when(books.snapshot(any(com.loakraken.market.application.MarketSnapshotSource.class)))
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.delegating(books));
+    return batches;
+  }
+
+  /**
    * 지금 시세로 만든 경로가 캐시에 있어도, 같은 칸이 이전 시세(마지막 관측 값, 관측 시각 그대로)가 되면 다시 계산해 stale=true로 준다(코드 리뷰 10-25
    * P1). 다시 지금 시세가 되면 그 키의 캐시를 다시 쓴다.
    */

@@ -97,6 +97,8 @@ character:
     enabled: ${CHARACTER_SNAPSHOTS_ENABLED:false}
   history:
     enabled: ${CHARACTER_HISTORY_ENABLED:true}
+  # 검색 쓰기(처리정지 확인·관측 이력)를 요청 스레드 밖 카드 작업자로 옮긴다. 정확히 on일 때만, 기본 off는 예전 그대로(되돌리기 스위치).
+  search-writes-async: ${CHARACTER_SEARCH_WRITES_ASYNC:off}
   views:
     enabled: ${CHARACTER_VIEWS_ENABLED:true}
   # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(S6). 기본 켬, false·off면 예전처럼 매번 푼다(되돌리기 스위치).

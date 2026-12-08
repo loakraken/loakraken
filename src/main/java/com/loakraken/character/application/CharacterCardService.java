@@ -9,13 +9,16 @@ import com.loakraken.character.domain.EquipmentSummary;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +37,10 @@ public class CharacterCardService {
   private static final Logger log = LoggerFactory.getLogger(CharacterCardService.class);
   private static final Pattern TIER4_GEM = Pattern.compile("(겁화|작열|광휘)의 보석");
   static final int QUEUE_CAPACITY = 1000;
+
+  /** 종료 때 남은 쓰기를 마칠 때까지 기다리는 시간. 넘으면 대기열에 남은 작업은 버리고 그 수를 센다. */
+  Duration shutdownWait = Duration.ofSeconds(5);
+
   private final CharacterCardPort cards;
   private final EquipmentSummaryPort summaries;
   private final CharacterHistoryPolicy policy;
@@ -86,34 +93,80 @@ public class CharacterCardService {
       List<String> shapeVerdict,
       Instant observedAt) {
     if (!policy.enabled()) return;
-    var base = observe(details, observedAt);
-    // 해석은 이미 한 도메인에서 뽑으므로 요청 스레드에서 해도 가볍다. 쓰기만 작업자에 넘긴다.
-    var summary = EquipmentSummary.from(details.profile(), details.loadout());
-    var collectibles = details.loadout().collectibles();
-    var polishLines = polishLines(details.loadout());
+    var task = cardTask(details, krakenScoreInput, shapeVerdict, observedAt);
+    try {
+      writer.execute(task);
+    } catch (RejectedExecutionException exception) {
+      metrics.cards(false);
+      metrics.writesDropped("queue_full", 1);
+    }
+  }
+
+  /**
+   * 검색 한 번의 쓰기를 작업자의 작업 하나로 한다(character.search-writes-async가 정확히 on일 때). 작업 안에서 처리정지 확인 → 관측 이력 →
+   * 카드 순서로 하므로, 카드 쓰기가 찾는 캐릭터 행은 늘 먼저 있다. 작업자는 하나라 같은 캐릭터의 관측은 들어온 순서대로 쓰이고 마지막 상태도 요청 스레드에서 쓸 때와
+   * 같다. 대기열이 차면 그 관측의 이력과 카드를 버리고 둘 다 실패로 센다. 지연 타이머는 대기열에 넣은 때부터 이력 쓰기가 끝난 때까지다.
+   */
+  public void recordSearch(
+      BooleanSupplier recordable,
+      Runnable history,
+      CharacterDetails details,
+      JsonNode krakenScoreInput,
+      List<String> shapeVerdict,
+      Instant observedAt) {
+    // 관측 이력과 카드는 같은 기능 스위치를 따른다(character.history.enabled). 꺼져 있으면 쓸 것이 없다.
+    if (!policy.enabled()) return;
+    var cardTask = cardTask(details, krakenScoreInput, shapeVerdict, observedAt);
+    long queuedAt = System.nanoTime();
     try {
       writer.execute(
           () -> {
-            // 팔찌·젬 효율 재계산은 검색 응답 시간을 늘리지 않도록 작업자에서 한다(#443 성능 조건).
-            // 관대하게 읽은 조회는 계산하지 않고 효율을 비운다(옛 값이 랭킹에 남지 않음, PM 총괄 12-01).
-            boolean degraded = CombatPowerGuard.degraded(shapeVerdict);
-            var efficiency =
-                degraded
-                    ? new CharacterCardPort.Efficiency(
-                        null, null, null, null, null, null, null, null)
-                    : efficiency(details, krakenScoreInput, observedAt);
-            var observation = base.withEfficiency(withVerdict(efficiency, shapeVerdict));
-            write(observation);
-            // 비운 칸이 통계에서 '없음'으로 읽히지 않게 요약·수집품·연마 줄은 쓰지 않고 예전 행을 둔다(리뷰 P3, PM 총괄 12-01).
-            // 통계가 잠시 낡는 것은 괜찮고 오염되는 것은 안 된다. 관대한 읽기 지표가 이 일을 알린다.
-            if (degraded) return;
-            writeSummary(observation, summary);
-            writeCollectibles(observation, collectibles);
-            if (polishLines != null) writePolishLines(observation, polishLines);
+            try {
+              if (!recordable.getAsBoolean()) return;
+              history.run();
+              metrics.searchWriteDelay(Duration.ofNanos(System.nanoTime() - queuedAt));
+            } catch (RuntimeException exception) {
+              // 요청 스레드에서는 이 예외가 카드 쓰기를 건너뛰었다. 같은 결과를 두고 수를 센다.
+              metrics.writesDropped("error", 1);
+              log.warn("event=search_write_failed type={}", exception.getClass().getSimpleName());
+              return;
+            }
+            cardTask.run();
           });
     } catch (RejectedExecutionException exception) {
+      metrics.history(false);
       metrics.cards(false);
+      metrics.writesDropped("queue_full", 1);
     }
+  }
+
+  /** 카드 쓰기 한 벌. 해석은 이미 한 도메인에서 뽑으므로 넣는 스레드에서 해도 가볍다. 쓰기만 작업자에서 한다. */
+  private Runnable cardTask(
+      CharacterDetails details,
+      JsonNode krakenScoreInput,
+      List<String> shapeVerdict,
+      Instant observedAt) {
+    var base = observe(details, observedAt);
+    var summary = EquipmentSummary.from(details.profile(), details.loadout());
+    var collectibles = details.loadout().collectibles();
+    var polishLines = polishLines(details.loadout());
+    return () -> {
+      // 팔찌·젬 효율 재계산은 검색 응답 시간을 늘리지 않도록 작업자에서 한다(#443 성능 조건).
+      // 관대하게 읽은 조회는 계산하지 않고 효율을 비운다(옛 값이 랭킹에 남지 않음, PM 총괄 12-01).
+      boolean degraded = CombatPowerGuard.degraded(shapeVerdict);
+      var efficiency =
+          degraded
+              ? new CharacterCardPort.Efficiency(null, null, null, null, null, null, null, null)
+              : efficiency(details, krakenScoreInput, observedAt);
+      var observation = base.withEfficiency(withVerdict(efficiency, shapeVerdict));
+      write(observation);
+      // 비운 칸이 통계에서 '없음'으로 읽히지 않게 요약·수집품·연마 줄은 쓰지 않고 예전 행을 둔다(리뷰 P3, PM 총괄 12-01).
+      // 통계가 잠시 낡는 것은 괜찮고 오염되는 것은 안 된다. 관대한 읽기 지표가 이 일을 알린다.
+      if (degraded) return;
+      writeSummary(observation, summary);
+      writeCollectibles(observation, collectibles);
+      if (polishLines != null) writePolishLines(observation, polishLines);
+    };
   }
 
   /**
@@ -331,10 +384,34 @@ public class CharacterCardService {
     }
   }
 
+  /**
+   * 종료: 대기열의 쓰기를 shutdownWait 안에 마친다. 넘으면 대기열에 남은 작업은 버리고 수를 센다(로그와
+   * writes.dropped{reason=shutdown}). 이미 쓰고 있는 작업은 끊지 않는다(쓰다 만 트랜잭션을 만들지 않음).
+   */
   @PreDestroy
   void shutdown() throws InterruptedException {
     writer.shutdown();
-    writer.awaitTermination(5, TimeUnit.SECONDS);
+    if (writer.awaitTermination(shutdownWait.toMillis(), TimeUnit.MILLISECONDS)) return;
+    var left = new ArrayList<Runnable>();
+    writer.getQueue().drainTo(left);
+    if (left.isEmpty()) return;
+    metrics.writesDropped("shutdown", left.size());
+    log.warn("event=character_writes_dropped_on_shutdown count={}", left.size());
+  }
+
+  /** 시험용: 지금까지 넣은 쓰기가 모두 끝날 때까지 기다린다(작업자가 하나라 뒤에 넣은 빈 작업이 끝나면 앞의 작업도 끝났다). */
+  void awaitWrites(Duration timeout) throws Exception {
+    long deadline = System.nanoTime() + timeout.toNanos();
+    while (true) {
+      try {
+        writer.submit(() -> {}).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        return;
+      } catch (RejectedExecutionException full) {
+        // 대기열이 아직 가득: 자리가 날 때까지 다시 넣는다.
+        if (System.nanoTime() - deadline >= 0) throw full;
+        Thread.sleep(5);
+      }
+    }
   }
 
   /** siblings는 공식 원정대 목록이다. 같은 서버 캐릭터만 원정대로 본다. */

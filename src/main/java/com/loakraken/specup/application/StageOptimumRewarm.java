@@ -25,6 +25,8 @@ import org.springframework.stereotype.Component;
  *       쪽은 일을 넘기기만 해 예열을 막지 않고, 요청도 이 일을 기다리지 않는다. 종료할 때 멈춘다.
  *   <li>한도: 실행마다 푼 수(max-solves)와 걸린 시간(max-time) 가운데 먼저 닿는 쪽에서 멈추고 남은 단계 수를 센다. 남은 단계는 요청이 지금처럼 직접
  *       푼다.
+ *   <li>기동 뒤 첫 실행: 아직 적힌 단계가 없어도 단계표 전체를 함께 푼다(적힌 단계 먼저, 그다음 나머지). 배포 뒤 첫 목록이 단계를 직접 풀지 않게. 같은 한도
+ *       안에서 돌고, 저장된 시세가 없어 못 풀었으면 다음 실행에서 다시 한다.
  *   <li>공식 호출 없음: 예열이 저장한 시세만 읽는다.
  *   <li>지표: loakraken.spec_up.stage_rewarm.keys(outcome = solved, cached, pending, failed, capped),
  *       loakraken.spec_up.stage_rewarm.run(실행 시간).
@@ -50,6 +52,9 @@ class StageOptimumRewarm {
   private final Counter capped;
   private final Timer run;
 
+  /** 기동 뒤 단계표 전체를 아직 풀지 않았다. 시세가 있는 실행을 한 번 하면 내린다. 실행 스레드 하나만 읽고 쓴다. */
+  private volatile boolean seedPending;
+
   @Autowired
   StageOptimumRewarm(
       SpecUpService specUp,
@@ -57,7 +62,7 @@ class StageOptimumRewarm {
       MeterRegistry meters,
       @Value("${spec-up.stage-rewarm.max-solves:85}") int maxSolves,
       @Value("${spec-up.stage-rewarm.max-time:4s}") Duration maxTime) {
-    this(specUp, materials, meters, maxSolves, maxTime, System::nanoTime);
+    this(specUp, materials, meters, maxSolves, maxTime, System::nanoTime, true);
   }
 
   StageOptimumRewarm(
@@ -66,7 +71,9 @@ class StageOptimumRewarm {
       MeterRegistry meters,
       int maxSolves,
       Duration maxTime,
-      LongSupplier nanos) {
+      LongSupplier nanos,
+      boolean bootSeed) {
+    this.seedPending = bootSeed;
     this.specUp = specUp;
     this.materials = materials;
     this.maxSolves = maxSolves;
@@ -134,6 +141,8 @@ class StageOptimumRewarm {
     long start = nanos.getAsLong();
     long deadline = start + maxTime.toNanos();
     var recent = specUp.drainRecentStages();
+    boolean seeding = seedPending;
+    if (seeding) recent = withTable(recent, specUp.allStages());
     int done = 0;
     int solves = 0;
     try {
@@ -142,6 +151,10 @@ class StageOptimumRewarm {
         pending.increment(recent.size());
         done = recent.size();
         return;
+      }
+      if (seeding) {
+        seedPending = false;
+        log.info("event=spec_up_stage_rewarm_seed stages={}", recent.size());
       }
       for (; done < recent.size(); done++) {
         if (solves >= maxSolves
@@ -166,5 +179,14 @@ class StageOptimumRewarm {
       if (done < recent.size()) capped.increment(recent.size() - done);
       run.record(nanos.getAsLong() - start, TimeUnit.NANOSECONDS);
     }
+  }
+
+  /** 적힌 단계(많이 쓴 순서) 뒤에 단계표의 나머지를 붙인다. 같은 단계는 한 번만. */
+  private static java.util.List<SpecUpService.StageRecipe> withTable(
+      java.util.List<SpecUpService.StageRecipe> recent,
+      java.util.List<SpecUpService.StageRecipe> table) {
+    var all = new java.util.LinkedHashSet<>(recent);
+    all.addAll(table);
+    return java.util.List.copyOf(all);
   }
 }

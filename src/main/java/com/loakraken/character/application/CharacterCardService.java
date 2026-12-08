@@ -40,6 +40,9 @@ public class CharacterCardService {
   /** 작업자 대기열 기본 크기(character.writes-queue-capacity가 없을 때). */
   static final int QUEUE_CAPACITY = 1000;
 
+  /** 대기열 크기 위쪽 한도. 대기열은 크기만큼 배열을 바로 잡고 작업마다 카드 한 벌을 들고 있어, 설정 실수로 메모리를 다 쓰지 않게 막는다. */
+  static final int MAX_QUEUE_CAPACITY = 100_000;
+
   /** 종료 때 남은 쓰기를 마칠 때까지 기다리는 시간. 넘으면 대기열에 남은 작업은 버리고 그 수를 센다. */
   Duration shutdownWait = Duration.ofSeconds(5);
 
@@ -75,8 +78,8 @@ public class CharacterCardService {
   }
 
   /**
-   * queueCapacity: 작업자 대기열 크기(character.writes-queue-capacity, 기본 1000). 1보다 작으면 기동하지 않는다. 대기열에 든
-   * 수는 loakraken.character.writes.queue로 본다.
+   * queueCapacity: 작업자 대기열 크기(character.writes-queue-capacity, 기본 1000). 1보다 작거나 100000보다 크면 기동하지
+   * 않는다. 대기열에 든 수는 loakraken.character.writes.queue로 본다.
    */
   @org.springframework.beans.factory.annotation.Autowired
   public CharacterCardService(
@@ -91,8 +94,9 @@ public class CharacterCardService {
       @org.springframework.beans.factory.annotation.Value(
               "${character.writes-queue-capacity:" + QUEUE_CAPACITY + "}")
           int queueCapacity) {
-    if (queueCapacity < 1)
-      throw new IllegalArgumentException("character.writes-queue-capacity는 1 이상이어야 합니다.");
+    if (queueCapacity < 1 || queueCapacity > MAX_QUEUE_CAPACITY)
+      throw new IllegalArgumentException(
+          "character.writes-queue-capacity는 1 이상 " + MAX_QUEUE_CAPACITY + " 이하여야 합니다.");
     this.writer =
         new ThreadPoolExecutor(
             1,

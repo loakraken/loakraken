@@ -202,7 +202,7 @@ class CharacterCardServiceSearchWritesTest {
   }
 
   @Test
-  void 대기열_크기는_설정을_따르고_1보다_작으면_만들지_않는다() throws Exception {
+  void 대기열_크기는_설정을_따르고_범위를_벗어나면_만들지_않는다() throws Exception {
     var small = service(2);
     try {
       var entered = new CountDownLatch(1);
@@ -218,6 +218,10 @@ class CharacterCardServiceSearchWritesTest {
     assertThatThrownBy(() -> service(0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("character.writes-queue-capacity");
+    assertThatThrownBy(() -> service(CharacterCardService.MAX_QUEUE_CAPACITY + 1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("character.writes-queue-capacity");
+    service(CharacterCardService.MAX_QUEUE_CAPACITY).shutdown();
   }
 
   private CharacterCardService service(int queueCapacity) {

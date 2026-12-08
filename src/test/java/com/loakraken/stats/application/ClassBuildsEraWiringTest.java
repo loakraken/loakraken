@@ -82,6 +82,7 @@ class ClassBuildsEraWiringTest {
         .extracting(ClassBuilds.Cell::key)
         .containsExactly("특화");
     assertThat(result.definitions()).isEqualTo(ClassBuilds.definitions(2));
+    assertThat(service(GameEra.of(2)).combatStats()).containsExactly("치명", "특화", "신속");
   }
 
   @Test
@@ -94,6 +95,7 @@ class ClassBuildsEraWiringTest {
         .extracting(ClassBuilds.Cell::key)
         .containsExactly("특화", "제압");
     assertThat(result.definitions()).isEqualTo(ClassBuilds.definitions());
+    assertThat(service(null).combatStats()).isEqualTo(ClassBuilds.COMBAT_STATS);
   }
 
   @Test

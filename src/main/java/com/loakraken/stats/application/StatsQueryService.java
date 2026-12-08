@@ -140,6 +140,11 @@ public class StatsQueryService {
     return classBuilds(conditions, classEngraving, limit, braceletMin, ClassBuilds.Fix.NONE);
   }
 
+  /** 지금 데이터 시기의 전투 특성(표시 순서). 빌드 통계 응답의 combatStats(캐시한 결과와 따로 읽는다). */
+  public List<String> combatStats() {
+    return ClassBuilds.combatStats(gameEra.current());
+  }
+
   /** 팔찌 기준: 요청 값(없으면 1680)과 itemLevelMin 중 큰 값. */
   private static BigDecimal braceletMin(StatsConditions conditions, BigDecimal braceletMin) {
     var bracelet =

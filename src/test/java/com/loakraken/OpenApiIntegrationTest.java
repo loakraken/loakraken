@@ -1192,6 +1192,13 @@ class OpenApiIntegrationTest {
             "braceletStats");
     assertThat(schemas.at("/ClassBuildsResponse/properties/classEngraving/anyOf/1/type").asText())
         .isEqualTo("null");
+    // 2부 대비(PM 총괄 12-08): 새 필드라 배포 순서 동안 선택(required 아님), 문자열 목록.
+    assertThat(schemas.at("/ClassBuildsResponse/required").toString())
+        .doesNotContain("combatStats");
+    assertThat(schemas.at("/ClassBuildsResponse/properties/combatStats/type").asText())
+        .isEqualTo("array");
+    assertThat(schemas.at("/ClassBuildsResponse/properties/combatStats/items/type").asText())
+        .isEqualTo("string");
     assertThat(schemas.at("/ClassBuildNameSection/required").toString()).contains("known", "cells");
     assertThat(schemas.at("/ClassBuildNameCell/required").toString())
         .contains("name", "count", "share");

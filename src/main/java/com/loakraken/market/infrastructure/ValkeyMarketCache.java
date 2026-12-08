@@ -190,13 +190,80 @@ class ValkeyMarketCache implements MarketCache {
 
   @Override
   public Optional<MarketBoardScan> findArkGridGemSnapshot() {
+    return arkGridGemSnapshot(null);
+  }
+
+  private Optional<MarketBoardScan> arkGridGemSnapshot(Raw prefetched) {
     return readSnapshot(
         ARK_GRID_GEM_SNAPSHOT_KEY,
         MarketBoardScan.class,
         Kind.BOARD_SCAN,
         scan ->
-            scan.tab() == MarketTab.ARK_GRID
-                && fresh(scan.observedAt(), ARK_GRID_GEM_SNAPSHOT_TTL));
+            scan.tab() == MarketTab.ARK_GRID && fresh(scan.observedAt(), ARK_GRID_GEM_SNAPSHOT_TTL),
+        prefetched);
+  }
+
+  /** 요청 하나가 쓰는 시세 스냅숏 세 키(#1418). 이 차례로 MGET한다. */
+  static final List<String> SNAPSHOT_KEYS =
+      List.of(REFINING_MATERIALS_KEY, RELIC_BOOKS_KEY, ARK_GRID_GEM_SNAPSHOT_KEY);
+
+  @Override
+  public MarketSnapshotSource snapshotBatch() {
+    return new SnapshotBatch();
+  }
+
+  /** 묶음 읽기로 받은 키 하나의 글. 키가 없으면 json이 null이다. */
+  private record Raw(String json) {}
+
+  /**
+   * 요청 하나의 시세 스냅숏 묶음(#1418). 만들 때는 읽지 않고, 세 키 가운데 하나를 처음 찾을 때 MGET 한 번으로 셋을 받는다. 키마다 받은 글은 한 번만
+   * 쓰고(같은 키를 다시 찾으면 지금처럼 GET), 글을 다루는 길(푼 값 기억, 지표, 손상·만료 지우기)은 GET으로 받은 글과 같다. MGET이 실패하거나 받은 수가
+   * 다르면 아무것도 두지 않고 키마다 지금처럼 GET한다(그 실패는 키마다의 GET이 read_error로 센다). MGET이 빈 값으로 준 키는 없는 키로 읽는다 (GET을
+   * 더 하지 않음). MGET은 글이 아닌 다른 종류 값도 빈 값으로 주지만(GET이면 오류), 세 키는 이 클래스가 SET으로만 쓰므로 그런 값은 생기지 않는다. 생기더라도
+   * 없는 키로 읽혀 스냅숏 없음과 같은 답이다.
+   */
+  private final class SnapshotBatch implements MarketSnapshotSource {
+    private boolean read;
+    private boolean failed;
+    private Map<String, Raw> raws;
+
+    private synchronized Raw take(String key) {
+      if (!read) {
+        read = true;
+        try {
+          var values = redis.opsForValue().multiGet(SNAPSHOT_KEYS);
+          if (values != null && values.size() == SNAPSHOT_KEYS.size()) {
+            raws = new java.util.HashMap<>();
+            for (int i = 0; i < SNAPSHOT_KEYS.size(); i++)
+              raws.put(SNAPSHOT_KEYS.get(i), new Raw(values.get(i)));
+          }
+        } catch (DataAccessException exception) {
+          // 키마다 지금처럼 GET한다.
+          failed = true;
+        }
+      }
+      return raws == null ? null : raws.remove(key);
+    }
+
+    @Override
+    public synchronized boolean failed() {
+      return failed;
+    }
+
+    @Override
+    public Optional<RefiningMaterialScan> findRefiningMaterials() {
+      return refiningMaterials(take(REFINING_MATERIALS_KEY));
+    }
+
+    @Override
+    public Optional<RelicBookScan> findRelicBooks() {
+      return relicBooks(take(RELIC_BOOKS_KEY));
+    }
+
+    @Override
+    public Optional<MarketBoardScan> findArkGridGemSnapshot() {
+      return arkGridGemSnapshot(take(ARK_GRID_GEM_SNAPSHOT_KEY));
+    }
   }
 
   /**
@@ -344,8 +411,13 @@ class ValkeyMarketCache implements MarketCache {
 
   @Override
   public Optional<RelicBookScan> findRelicBooks() {
+    return relicBooks(null);
+  }
+
+  private Optional<RelicBookScan> relicBooks(Raw prefetched) {
     // 만료는 키 TTL(예열 주기 × 3)로 정한다.
-    return readSnapshot(RELIC_BOOKS_KEY, RelicBookScan.class, Kind.RELIC_BOOKS, scan -> true);
+    return readSnapshot(
+        RELIC_BOOKS_KEY, RelicBookScan.class, Kind.RELIC_BOOKS, scan -> true, prefetched);
   }
 
   @Override
@@ -385,12 +457,17 @@ class ValkeyMarketCache implements MarketCache {
 
   @Override
   public Optional<com.loakraken.market.application.RefiningMaterialScan> findRefiningMaterials() {
+    return refiningMaterials(null);
+  }
+
+  private Optional<RefiningMaterialScan> refiningMaterials(Raw prefetched) {
     // 만료는 키 TTL(예열 주기 × 3)로 정한다.
     return readSnapshot(
         REFINING_MATERIALS_KEY,
-        com.loakraken.market.application.RefiningMaterialScan.class,
+        RefiningMaterialScan.class,
         Kind.REFINING_MATERIALS,
-        scan -> true);
+        scan -> true,
+        prefetched);
   }
 
   @Override
@@ -430,18 +507,22 @@ class ValkeyMarketCache implements MarketCache {
   }
 
   private <T> Optional<T> read(String key, Class<T> type, Kind kind, Predicate<T> valid) {
-    return read(key, type, kind, valid, false);
+    return read(key, type, kind, valid, false, null);
   }
 
-  /** 예열 때만 바뀌는 공유 스냅숏: 같은 글이면 푼 값을 다시 쓴다({@link MarketSnapshotMemo}). */
-  private <T> Optional<T> readSnapshot(String key, Class<T> type, Kind kind, Predicate<T> valid) {
-    return read(key, type, kind, valid, true);
+  /**
+   * 예열 때만 바뀌는 공유 스냅숏: 같은 글이면 푼 값을 다시 쓴다({@link MarketSnapshotMemo}). prefetched는 묶음 읽기로 이미 받은
+   * 글이고(#1418), null이면 지금처럼 GET한다.
+   */
+  private <T> Optional<T> readSnapshot(
+      String key, Class<T> type, Kind kind, Predicate<T> valid, Raw prefetched) {
+    return read(key, type, kind, valid, true, prefetched);
   }
 
   private <T> Optional<T> read(
-      String key, Class<T> type, Kind kind, Predicate<T> valid, boolean snapshot) {
+      String key, Class<T> type, Kind kind, Predicate<T> valid, boolean snapshot, Raw prefetched) {
     try {
-      var json = redis.opsForValue().get(key);
+      var json = prefetched != null ? prefetched.json() : redis.opsForValue().get(key);
       if (json == null) {
         // 만료로 비면 들고 있던 값도 버린다(코드 리뷰 #1393 P3-1).
         if (snapshot) snapshots.drop(key);

@@ -39,10 +39,16 @@ public class ArkGridGemPriceService implements ArkGridGemPriceSource {
   /** cachedPrices와 같고, 캐시를 읽지 못했으면 빈 값(cachedPrices는 그때 빈 목록). */
   @Override
   public Optional<List<Price>> cachedPricesUnlessError() {
+    return cachedPricesUnlessError(cache);
+  }
+
+  /** 젬 교체 순위 스캔을 source(요청 하나의 스냅숏 묶음, #1418)에서 읽는다. 없으면 보드 캐시는 지금처럼 캐시에서 읽는다. */
+  @Override
+  public Optional<List<Price>> cachedPricesUnlessError(MarketSnapshotSource source) {
     if (cache == null) return Optional.of(List.of());
     Optional<MarketBoardScan> scan;
     try {
-      scan = cache.findArkGridGemSnapshot();
+      scan = source.findArkGridGemSnapshot();
       if (scan.isEmpty())
         scan = cache.findBoardScan(MarketTab.ARK_GRID, MarketTab.ARK_GRID.defaultTier());
     } catch (RuntimeException exception) {

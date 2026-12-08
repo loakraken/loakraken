@@ -17,4 +17,13 @@ public interface ArkGridGemPriceSource {
   default Optional<List<ArkGridGemPriceService.Price>> cachedPricesUnlessError() {
     return Optional.of(cachedPrices());
   }
+
+  /**
+   * cachedPricesUnlessError와 같고, 젬 교체 순위 스캔을 source(요청 하나의 스냅숏 묶음, #1418)에서 읽는다. 기본은 source를 쓰지
+   * 않는다.
+   */
+  default Optional<List<ArkGridGemPriceService.Price>> cachedPricesUnlessError(
+      MarketSnapshotSource source) {
+    return cachedPricesUnlessError();
+  }
 }

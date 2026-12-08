@@ -100,6 +100,14 @@ public interface CorePointPricing {
     return Optional.of(List.of());
   }
 
+  /**
+   * gemPricesUnlessError와 같고, 젬 교체 순위 스캔을 source(요청 하나의 스냅숏 묶음, #1418)에서 읽는다. 기본은 source를 쓰지 않는다.
+   */
+  default Optional<List<ArkGridGemPriceService.Price>> gemPricesUnlessError(
+      com.loakraken.market.application.MarketSnapshotSource source) {
+    return gemPricesUnlessError();
+  }
+
   /** 지금처럼 읽는 젬 시세(읽지 못하면 빈 목록). 기본은 빈 목록. */
   default List<ArkGridGemPriceService.Price> gemPrices() {
     return List.of();

@@ -14,7 +14,9 @@ import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.application.WarmupCharacterPort;
 import com.loakraken.common.api.BusinessException;
 import com.loakraken.market.application.AuctionPort;
+import com.loakraken.market.application.MarketBoardScan;
 import com.loakraken.market.application.MarketCache;
+import com.loakraken.market.application.MarketSnapshotSource;
 import com.loakraken.market.application.RefiningMaterialScan;
 import com.loakraken.market.application.RelicBookScan;
 import com.loakraken.market.domain.AuctionCatalog;
@@ -211,17 +213,16 @@ class SpecUpMarketReadsIntegrationTest {
     var bookDetail = census(() -> details.detail(NAME, ids.get(2)));
 
     // 저장소 읽기 한 번 = 왕복 하나(아크 그리드 젬은 젬 순위 스냅숏이 없으면 보드 캐시까지 둘). 목록 새로 만듦은 만들기 전 지문(만들기가 같이 씀)과
-    // 만든 뒤 지문(새로 읽음)으로 저장소마다 두 번, 각인서 아이콘은 만들기 안에서 한 번.
+    // 만든 뒤 지문(새로 읽음)으로 저장소마다 두 번, 각인서 아이콘은 만들기 안에서 한 번. 시세 스냅숏 세 키는 한 벌에 MGET 한 번이다(#1418, 첫 키가
+    // 재련 재료라 그 이름으로 센다). 젬 순위 스냅숏은 비어 있어 MGET이 빈 값을 주고, 없는 키로 읽어 보드 캐시를 GET한다.
     org.assertj.core.api.SoftAssertions.assertSoftly(
         soft -> {
           soft.assertThat(fresh)
               .as("목록 새로 만듦")
               .isEqualTo(
                   Map.of(
-                      "GET market:v1:ark-grid-gem-snapshot", 2,
                       "GET market:v1:board-scan", 2,
-                      "GET market:v1:refining-materials", 2,
-                      "GET market:v1:relic-books", 2,
+                      "MGET market:v1:refining-materials", 2,
                       "HGETALL market:v1:relic-book-icons", 1,
                       "MGET market:v1:auction-cell", 2));
           // 캐시에서 꺼낸 목록은 만들기 전 지문 한 번(각인서는 관측 시각만 봐 아이콘은 읽지 않음).
@@ -229,17 +230,14 @@ class SpecUpMarketReadsIntegrationTest {
               .as("목록 캐시")
               .isEqualTo(
                   Map.of(
-                      "GET market:v1:ark-grid-gem-snapshot", 1,
                       "GET market:v1:board-scan", 1,
-                      "GET market:v1:refining-materials", 1,
-                      "GET market:v1:relic-books", 1,
+                      "MGET market:v1:refining-materials", 1,
                       "MGET market:v1:auction-cell", 1));
           // 줄 상세는 지문이 없고, 목록과 내역이 같은 읽기를 쓴다. 이 캐릭터의 코어는 젬 교체 비용까지 가지 않아 젬 시세를 읽지 않는다(코어마다
           // 한 번이 아니라 요청에 한 번인 것은 SpecUpMarketReadsTest가 본다).
           var row =
               Map.of(
-                  "GET market:v1:refining-materials", 1,
-                  "GET market:v1:relic-books", 1,
+                  "MGET market:v1:refining-materials", 1,
                   "HGETALL market:v1:relic-book-icons", 1,
                   "MGET market:v1:auction-cell", 1);
           soft.assertThat(gemDetail).as("줄 상세(보석)").isEqualTo(row);
@@ -339,6 +337,7 @@ class SpecUpMarketReadsIntegrationTest {
         .doCallRealMethod()
         .when(marketCache)
         .findArkGridGemSnapshot();
+    routeBatch(Set.of("core"));
     // 목록 캐시는 프로세스 안에 있어 다른 시험과 겹치지 않는 정렬·쿨 보석 조합을 쓴다.
     java.util.function.Supplier<SpecUpService.Guide> own =
         () -> specUp.guide(snapshot, SpecUpService.Sort.DELTA, 5, false, false, Set.of());
@@ -387,6 +386,7 @@ class SpecUpMarketReadsIntegrationTest {
     doThrow(down).when(marketCache).findRefiningMaterials();
     doThrow(down).when(marketCache).findRelicBooks();
     doThrow(down).when(marketCache).findRelicBookIcons();
+    routeBatch(Set.of("core", "materials", "books"));
     doReturn(Optional.empty()).when(auctionStore).findCellsUnlessError(anyList());
     doReturn(Optional.empty()).when(auctionStore).findLastCellUnlessError(anyString());
     doReturn(Optional.empty()).when(auctionStore).findLastCellsUnlessError(anyList());
@@ -407,8 +407,9 @@ class SpecUpMarketReadsIntegrationTest {
     };
   }
 
-  /** stores의 저장소를 멈춘다: 읽을 때마다 시간 초과(보석 칸은 저장소 오류 값). */
+  /** stores의 저장소를 멈춘다: 읽을 때마다 시간 초과(보석 칸은 저장소 오류 값). 시세 스냅숏 묶음의 찾기도 같다. */
   private void stall(Set<String> stores) {
+    routeBatch(stores);
     if (stores.contains("core")) {
       org.mockito.Mockito.doAnswer(stalled("core", null))
           .when(marketCache)
@@ -441,6 +442,42 @@ class SpecUpMarketReadsIntegrationTest {
           .when(auctionStore)
           .findCell(anyString());
     }
+  }
+
+  /**
+   * 요청 하나의 시세 스냅숏 묶음(#1418)에서 stores(core·materials·books)의 찾기는 marketCache의 같은 찾기로 보낸다: 이 시험이 멈추거나
+   * 실패시킨 찾기가 묶음 길에도 그대로 걸린다. 나머지 찾기는 실제 묶음(MGET)에서 읽는다. 묶음의 MGET 실패와 그 뒤 키마다의 GET은
+   * ValkeyMarketCacheSnapshotBatchTest가 본다.
+   */
+  private void routeBatch(Set<String> stores) {
+    org.mockito.Mockito.doAnswer(
+            invocation -> {
+              var real = (MarketSnapshotSource) invocation.callRealMethod();
+              return new MarketSnapshotSource() {
+                @Override
+                public Optional<RefiningMaterialScan> findRefiningMaterials() {
+                  return stores.contains("materials")
+                      ? marketCache.findRefiningMaterials()
+                      : real.findRefiningMaterials();
+                }
+
+                @Override
+                public Optional<RelicBookScan> findRelicBooks() {
+                  return stores.contains("books")
+                      ? marketCache.findRelicBooks()
+                      : real.findRelicBooks();
+                }
+
+                @Override
+                public Optional<MarketBoardScan> findArkGridGemSnapshot() {
+                  return stores.contains("core")
+                      ? marketCache.findArkGridGemSnapshot()
+                      : real.findArkGridGemSnapshot();
+                }
+              };
+            })
+        .when(marketCache)
+        .snapshotBatch();
   }
 
   private Map<String, Integer> failed(Runnable work) {
@@ -753,6 +790,8 @@ class SpecUpMarketReadsIntegrationTest {
     // 스캔 자리에 다른 종류 값을 두어, 저장소 어댑터의 스캔 읽기(GET)가 실제 저장소 오류로 실패하게 한다.
     redis.delete("market:v1:relic-books");
     redis.opsForHash().put("market:v1:relic-books", "시험", "다른 종류 값");
+    // 요청의 스냅숏 묶음(#1418)은 MGET이라 다른 종류 값을 없는 키로 읽는다. 이 시험은 스캔 읽기 오류를 보므로 각인서 찾기는 키마다의 GET으로 보낸다.
+    routeBatch(Set.of("books"));
     neverCached(
         () ->
             specUp.guide(
@@ -761,6 +800,33 @@ class SpecUpMarketReadsIntegrationTest {
             assertThat(first.candidates())
                 .as("시세를 받지 못한 각인서 줄")
                 .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending));
+  }
+
+  /**
+   * 각인서 스캔 자리에 다른 종류 값이 있으면 요청의 스냅숏 묶음(#1418, 실제 MGET)은 그 키를 스냅숏 없음(MISS)으로 읽는다. 키마다의 GET이면
+   * read_error다. 세 키는 저장소 어댑터가 SET으로만 써서 이 값은 손으로 넣어야 생긴다(코드 리뷰 #1462). 다른 키와 묶음 실패 표시는 그대로다.
+   */
+  @Test
+  void 각인서_스캔_자리에_다른_종류_값이_있으면_요청의_묶음은_스냅숏_없음_MISS로_읽는다() {
+    seedMarket();
+    redis.delete("market:v1:relic-books");
+    redis.opsForHash().put("market:v1:relic-books", "시험", "다른 종류 값");
+    double miss = cacheCount("relic_books", "miss");
+    double readError = cacheCount("relic_books", "read_error");
+
+    var batch = marketCache.snapshotBatch();
+
+    assertThat(batch.findRelicBooks()).isEmpty();
+    assertThat(batch.findRefiningMaterials()).isPresent();
+    assertThat(batch.failed()).isFalse();
+    assertThat(cacheCount("relic_books", "miss") - miss).isEqualTo(1);
+    assertThat(cacheCount("relic_books", "read_error") - readError).isZero();
+  }
+
+  private double cacheCount(String kind, String outcome) {
+    return meters
+        .counter("loakraken.market.cache.operations", "kind", kind, "outcome", outcome)
+        .count();
   }
 
   /**

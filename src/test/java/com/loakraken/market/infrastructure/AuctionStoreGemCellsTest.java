@@ -218,6 +218,8 @@ class AuctionStoreGemCellsTest {
     assertThat(gems)
         .hasSize(20)
         .allMatch(cell -> cell.status() == MarketAuctionService.Status.PENDING);
+    // 칸 읽기(MGET)가 이미 실패했으면 마지막 값 한 번에 읽기(스크립트)를 건너뛴다: 실패 명령 수가 칸마다 읽던 때와 같다.
+    verify(redis, never()).execute(any(RedisScript.class), anyList());
   }
 
   @Test

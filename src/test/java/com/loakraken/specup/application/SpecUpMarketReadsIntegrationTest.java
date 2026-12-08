@@ -615,16 +615,148 @@ class SpecUpMarketReadsIntegrationTest {
                 material(12, "위대한 운명의 돌파석", 1, "40"),
                 material(13, "상급 아비도스 융화 재료", 1, "520"))),
         Duration.ofMinutes(5));
-    var books = new ArrayList<MarketPrice>();
-    long id = 100;
+    saveBooks(AT, bookNames(false));
+  }
+
+  /** 각인 줄(유물 줄만이면 relicOnly)의 유물 각인서 이름, 줄 순서대로 한 번씩. 목록을 한 번 만든다(rows). */
+  private List<String> bookNames(boolean relicOnly) {
+    var names = new ArrayList<String>();
     for (var candidate : rows().candidates()) {
       if (!candidate.id().startsWith("ENGRAVING_LEVEL:")) continue;
+      if (relicOnly && !"유물".equals(candidate.grade())) continue;
       var name = "유물 " + candidate.id().split(":")[1] + " 각인서";
-      if (books.stream().anyMatch(book -> book.name().equals(name))) continue;
+      if (!names.contains(name)) names.add(name);
+    }
+    return names;
+  }
+
+  /** 유물 각인서 시세 스캔(관측 시각 at): 이름마다 1권 12000골드. 목록을 만들지 않는다. */
+  private void saveBooks(Instant at, List<String> names) {
+    var books = new ArrayList<MarketPrice>();
+    long id = 100;
+    for (var name : names)
       books.add(
           new MarketPrice(id++, name, "유물", null, 1, null, null, null, new BigDecimal("12000")));
-    }
-    marketCache.saveRelicBooks(new RelicBookScan(AT, 1, books), Duration.ofMinutes(5));
+    marketCache.saveRelicBooks(new RelicBookScan(at, 1, books), Duration.ofMinutes(5));
+  }
+
+  private static boolean bookPending(SpecUpService.Candidate candidate) {
+    return com.loakraken.specup.domain.SpecUpCost.BOOK_PRICE_PENDING.equals(candidate.cost());
+  }
+
+  @Test
+  void 각인서_스캔에_매물이_없는_각인서_줄만_미확정인_목록은_캐시하고_다음_스캔에서_새로_만든다() {
+    seedMarket();
+    var all = bookNames(false);
+    var relic = bookNames(true);
+    assertThat(relic).as("유물 각인 줄").isNotEmpty();
+    var withoutOne = new ArrayList<>(all);
+    withoutOne.remove(relic.get(0));
+    // 관측 시각이 다른 스캔 둘: 앞 스캔에는 유물 각인서 하나의 매물이 없고, 뒤 스캔에는 있다.
+    saveBooks(AT.plusSeconds(30), withoutOne);
+    double computed = outcome("computed");
+    double notCached = outcome("not_cached");
+    double hits = outcome("cache_hit");
+    // 목록 캐시는 프로세스 안에 있어 다른 시험과 겹치지 않는 정렬·쿨 보석 조합을 쓴다.
+    Supplier<SpecUpService.Guide> own =
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.KRAKEN, Integer.MAX_VALUE, false, false, Set.of());
+    var first = own.get();
+    var pendingIds =
+        first.candidates().stream()
+            .filter(SpecUpMarketReadsIntegrationTest::bookPending)
+            .map(SpecUpService.Candidate::id)
+            .toList();
+    assertThat(pendingIds).as("매물 없는 각인서 줄").isNotEmpty();
+    assertThat(first.candidates())
+        .as("다른 미확정 줄 없음")
+        .allMatch(c -> c.cost() == null || !"PENDING".equals(c.cost().status()) || bookPending(c));
+    assertThat(outcome("computed") - computed).as("새로 만듦").isEqualTo(1);
+    assertThat(outcome("not_cached") - notCached).as("캐시에 둠").isZero();
+
+    // 같은 스캔이면 다음 요청은 캐시에서 꺼낸다. 답은 같다.
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("cache_hit") - hits).as("캐시에서 꺼냄").isEqualTo(1);
+    assertThat(outcome("computed") - computed).isEqualTo(1);
+
+    // 다음 스캔(관측 시각이 바뀜)에 매물이 생기면 새 키라 새로 만들고, 그 줄에 값이 붙는다.
+    saveBooks(AT.plusSeconds(90), all);
+    var next = own.get();
+    assertThat(outcome("computed") - computed).as("다음 스캔에서 새로 만듦").isEqualTo(2);
+    assertThat(outcome("cache_hit") - hits).isEqualTo(1);
+    assertThat(next.candidates())
+        .filteredOn(c -> pendingIds.contains(c.id()))
+        .as("매물이 생긴 각인서 줄")
+        .isNotEmpty()
+        .allSatisfy(
+            c -> {
+              assertThat(c.cost().status()).isNotEqualTo("PENDING");
+              // 1레벨 = 5권 × 12000골드. 여러 레벨이면 그 배수.
+              assertThat(c.cost().amount()).isPositive();
+              assertThat(c.cost().amount() % (5 * 12_000L)).isZero();
+            });
+  }
+
+  @Test
+  void 각인서_스캔이_아예_없으면_각인서_줄이_미확정인_목록은_지금처럼_캐시하지_않는다() {
+    seedMarket();
+    redis.delete("market:v1:relic-books");
+    double notCached = outcome("not_cached");
+    double hits = outcome("cache_hit");
+    Supplier<SpecUpService.Guide> own =
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.KRAKEN, Integer.MAX_VALUE, true, false, Set.of());
+    var first = own.get();
+    assertThat(first.candidates())
+        .as("시세를 아직 받지 못한 각인서 줄")
+        .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending);
+    assertThat(outcome("not_cached") - notCached).as("두지 않음").isEqualTo(1);
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("not_cached") - notCached).isEqualTo(2);
+    assertThat(outcome("cache_hit") - hits).isZero();
+  }
+
+  /** 유물 각인서 하나의 매물을 뺀 스캔(관측 시각 at)을 둔다. */
+  private void saveBooksWithoutOneRelic(Instant at) {
+    var all = bookNames(false);
+    var relic = bookNames(true);
+    assertThat(relic).as("유물 각인 줄").isNotEmpty();
+    var withoutOne = new ArrayList<>(all);
+    withoutOne.remove(relic.get(0));
+    saveBooks(at, withoutOne);
+  }
+
+  /** 두 번 요청해 두 번 모두 새로 만들고 캐시에 두지 않음을 본다. shape는 첫 답의 모양(시험 준비가 맞는지)을 먼저 본다. */
+  private void neverCached(
+      Supplier<SpecUpService.Guide> own, java.util.function.Consumer<SpecUpService.Guide> shape) {
+    double computed = outcome("computed");
+    double notCached = outcome("not_cached");
+    double hits = outcome("cache_hit");
+    var first = own.get();
+    shape.accept(first);
+    assertThat(outcome("not_cached") - notCached).as("두지 않음").isEqualTo(1);
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("computed") - computed).as("두 번 모두 새로 만듦").isEqualTo(2);
+    assertThat(outcome("not_cached") - notCached).isEqualTo(2);
+    assertThat(outcome("cache_hit") - hits).isZero();
+  }
+
+  @Test
+  void 각인서_시세_스캔을_읽다_실패하면_각인서_줄이_미확정인_목록은_캐시하지_않는다() {
+    seedMarket();
+    // 스캔 자리에 다른 종류 값을 두어, 저장소 어댑터의 스캔 읽기(GET)가 실제 저장소 오류로 실패하게 한다.
+    redis.delete("market:v1:relic-books");
+    redis.opsForHash().put("market:v1:relic-books", "시험", "다른 종류 값");
+    neverCached(
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.EFFICIENCY, Integer.MAX_VALUE, false, false, Set.of()),
+        first ->
+            assertThat(first.candidates())
+                .as("시세를 받지 못한 각인서 줄")
+                .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending));
   }
 
   private static MarketPrice material(long id, String name, int bundle, String currentMin) {

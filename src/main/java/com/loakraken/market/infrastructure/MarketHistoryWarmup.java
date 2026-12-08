@@ -71,6 +71,26 @@ class MarketHistoryWarmup {
   private final java.util.Map<Integer, Instant> lifeMaterialDueAt = new java.util.HashMap<>();
   private final org.springframework.context.ApplicationEventPublisher events;
 
+  /**
+   * 2부 개편(공식 공지 13608)에서 새 성장 재료나 교환 토큰으로 바뀌는 T4 재련 재료: 기본 목록 19개 전부(아비도스 융화 재료, 파괴석·수호석, 돌파석, 운명의
+   * 파편 주머니, 숨결, 야금술·재봉술 책). 데이터 시기 2부터는 이 품목의 이력을 받지 않는다(거래소에서 사라져 공식 호출만 쓴다). 새 재료 이름은 2부 응답을 본 뒤에
+   * 더한다.
+   */
+  static final java.util.Set<Long> CONVERTED_IN_ERA2 =
+      java.util.Set.of(
+          6861012L, 6861013L, 66102006L, 66102007L, 66102106L, 66102107L, 66110225L, 66110226L,
+          66130141L, 66130142L, 66130143L, 66111131L, 66111132L, 66112543L, 66112551L, 66112553L,
+          66112546L, 66112552L, 66112554L);
+
+  private com.loakraken.common.gamedata.GameEra gameEra =
+      com.loakraken.common.gamedata.GameEra.FIRST;
+
+  /** 데이터 시기(선택 주입, 없으면 시기 1). */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gameEra(com.loakraken.common.gamedata.GameEra gameEra) {
+    this.gameEra = gameEra;
+  }
+
   MarketHistoryWarmup(
       MarketQueryService markets,
       MarketBoardService boards,
@@ -156,7 +176,12 @@ class MarketHistoryWarmup {
     if (lostArk.apiKey().isBlank()) return;
     // 임대는 주기보다 길게 잡아 다음 주기까지 유지한다.
     if (!lease.hold(LEASE, properties.interval().plusMinutes(1))) return;
+    boolean skipConverted = gameEra.current() >= 2;
     for (long itemId : properties.itemIds()) {
+      if (skipConverted && CONVERTED_IN_ERA2.contains(itemId)) {
+        record(Outcome.SKIPPED_ERA);
+        continue;
+      }
       if (!allowCall()) {
         record(Outcome.CAPPED);
         return;
@@ -511,6 +536,8 @@ class MarketHistoryWarmup {
     NOT_FOUND,
     FAILED,
     DEFERRED,
-    CAPPED
+    CAPPED,
+    /** 데이터 시기 2부터 바뀌어 없어진 재료라 부르지 않음(지표 outcome=skipped_era). */
+    SKIPPED_ERA
   }
 }

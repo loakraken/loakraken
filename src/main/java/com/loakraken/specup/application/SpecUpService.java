@@ -1058,7 +1058,10 @@ public class SpecUpService {
               // 확인이다(PM 총괄 12-07).
               // 이 요청의 코어 시세 읽기가 실패했으면(코어 비용이 미확정으로 나왔을 수 있음) 두지 않는다. 만든 뒤 지문도 읽지 않는다(코드 리뷰 #1403
               // P3-1·P2).
-              if (!pricePending(built)
+              // 단, 각인서 시세 스캔을 읽었고(관측 시각 있음, 실패 아님) 그 스캔에 매물이 없어 PENDING인 각인서 줄은 시세를 기다리는 줄이 아니라
+              // 이 스캔의 답이다. 다시 만들어도 다음 스캔 전까지 같은 줄이 나오고(각인서는 요청 중 채우기가 없음), 다음 스캔은 관측 시각이 키에
+              // 있어 새 키가 된다. 그래서 이 줄만 있는 목록은 둔다(#1385).
+              if (!pricePending(built, booksScanned(bookPrices))
                   && !reads.failed()
                   && before.equals(
                       guideSignatureAfter(
@@ -1070,11 +1073,23 @@ public class SpecUpService {
     return full.withLimit(limit);
   }
 
-  /** 비용이 PENDING(시세를 아직 받지 못함)인 줄이 하나라도 있는가. */
-  static boolean pricePending(Guide guide) {
-    for (var candidate : guide.candidates())
-      if (candidate.cost() != null && "PENDING".equals(candidate.cost().status())) return true;
+  /**
+   * 비용이 PENDING(시세를 아직 받지 못함)인 줄이 하나라도 있는가. booksScanned면 각인서 시세 스캔에 매물이 없어 생긴 각인서 PENDING 줄({@link
+   * SpecUpCost#BOOK_PRICE_PENDING})은 세지 않는다(#1385). 다른 PENDING(보석·재련 재료·연마·코어)은 그대로 센다.
+   */
+  static boolean pricePending(Guide guide, boolean booksScanned) {
+    for (var candidate : guide.candidates()) {
+      var cost = candidate.cost();
+      if (cost == null || !"PENDING".equals(cost.status())) continue;
+      if (booksScanned && SpecUpCost.BOOK_PRICE_PENDING.equals(cost)) continue;
+      return true;
+    }
     return false;
+  }
+
+  /** 이 요청의 각인서 시세 스냅숏이 실제 스캔을 읽었는가(관측 시각 있음, 스캔·아이콘 읽기 실패 없음, 공식 호출 없음). */
+  static boolean booksScanned(RelicBookPriceService.Snapshot books) {
+    return books != null && !books.failed() && books.observedAt().isPresent();
   }
 
   /** 캐시한 목록이 읽었던 연마 칸이 지금도 같은가(캐시만 봄, 채우지 않음, 공식 호출 없음). */

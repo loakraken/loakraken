@@ -826,6 +826,27 @@ class OpenApiIntegrationTest {
         .contains("days", "rangeTotal", "total", "from", "to");
   }
 
+  /** 2부 대비 재련 막기: 웹 계약 사본에 얼려 둔 422 항목과 생성된 명세가 글자까지 같아야 한다. */
+  @Test
+  void 재련_네_작업의_422는_얼려_둔_계약_항목과_같다() throws Exception {
+    var mapper = JsonMapper.builder().build();
+    var document = mapper.readTree(request("/v3/api-docs").body());
+    var frozen =
+        mapper.readTree(
+            "{\"description\":\"GAME_UPDATE_UNSUPPORTED: 게임 업데이트로 재련 규칙이 바뀌어 계산하지 않음(2부 대비 스위치가 켜졌을 때만, 기본"
+                + " 꺼짐). 숫자를 내지 않는다\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":"
+                + "\"#/components/schemas/ErrorResponse\"}}}}");
+    for (var path :
+        List.of(
+            "/api/v1/refining/plans",
+            "/api/v1/refining/plans/total",
+            "/api/v1/refining/advanced-plans",
+            "/api/v1/refining/special-stone-values"))
+      assertThat(document.path("paths").path(path).path("post").path("responses").path("422"))
+          .as(path)
+          .isEqualTo(frozen);
+  }
+
   @Test
   void 아크_그리드_상세는_코어_옵션과_의지력_null_계약을_명시한다() throws Exception {
     var document = JsonMapper.builder().build().readTree(request("/v3/api-docs").body());

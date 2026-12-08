@@ -310,9 +310,12 @@ class ArmoryDegradedRawIntegrationTest {
             com.loakraken.character.domain.RawShapeGuard.QUALITY,
             com.loakraken.character.domain.RawShapeGuard.POLISH)
         .doesNotContain("H6", "H7");
-    for (var path : List.of("/braceletEfficiency", "/arkGridEfficiency", "/krakenScore")) {
+    // 리뷰 P3(#1444): 있어야 할 칸이 빠지면 건너뛰지 말고 실패한다. 이 원문은 아크 그리드를 뺐으므로 아크 그리드 효율 칸은 없는 것이 맞다.
+    var grid = card.at("/arkGridEfficiency");
+    assertThat(grid.isMissingNode() || grid.isNull()).as("/arkGridEfficiency 없음").isTrue();
+    for (var path : List.of("/braceletEfficiency", "/krakenScore")) {
       var section = card.at(path);
-      if (section.isMissingNode() || section.isNull()) continue;
+      assertThat(section.isMissingNode() || section.isNull()).as(path + " 있음").isFalse();
       assertThat(section.path("status").asString()).as(path).isEqualTo("UNSUPPORTED");
       assertThat(section.path("reasonCode").asString()).as(path).isEqualTo(CODE);
     }

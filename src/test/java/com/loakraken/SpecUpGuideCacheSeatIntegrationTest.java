@@ -467,6 +467,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
     seedMarket();
     double computed = outcome("computed");
 
+    relicBooksThroughCache();
     clearInvocations(marketCache);
     var guide = guide("EFFICIENCY", 50);
 
@@ -475,6 +476,8 @@ class SpecUpGuideCacheSeatIntegrationTest {
     assertThat(ids(guide).stream().filter(id -> id.startsWith("ENGRAVING_LEVEL:")).count())
         .isGreaterThan(1);
     verify(marketCache, times(2)).findRelicBooks();
+    // 두 번 모두 요청의 묶음에서 읽었다(만들기 전 지문 한 벌, 만든 뒤 지문 한 벌).
+    verify(marketCache, times(2)).snapshotBatch();
     verify(marketCache, atMost(1)).findRelicBookIcons();
   }
 
@@ -518,6 +521,7 @@ class SpecUpGuideCacheSeatIntegrationTest {
                     : invocation.callRealMethod())
         .when(marketCache)
         .findRelicBooks();
+    relicBooksThroughCache();
     double computed = outcome("computed");
     double hits = outcome("cache_hit");
     var built = guide("EFFICIENCY", 50);
@@ -563,13 +567,52 @@ class SpecUpGuideCacheSeatIntegrationTest {
    */
   private void materialsPerCall() {
     var checked = new AtomicInteger();
-    doAnswer(
-            invocation ->
-                checked.incrementAndGet() == 1
-                    ? java.util.Optional.empty()
-                    : invocation.callRealMethod())
+    org.mockito.stubbing.Answer<Object> firstFails =
+        invocation ->
+            checked.incrementAndGet() == 1
+                ? java.util.Optional.empty()
+                : invocation.callRealMethod();
+    doAnswer(firstFails).when(materials).cachedUnlessError();
+    // 요청의 시세 읽기는 묶음(#1418)에서 확인 읽기를 한다. 같은 수를 센다.
+    doAnswer(firstFails)
         .when(materials)
-        .cachedUnlessError();
+        .cachedUnlessError(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.market.application.MarketSnapshotSource.class));
+  }
+
+  /**
+   * 요청 하나의 시세 스냅숏 묶음(#1418)의 각인서 스캔 찾기를 marketCache.findRelicBooks로 보낸다: 이 시험이 세거나 바꾸는 각인서 읽기가 묶음
+   * 길에서도 그 찾기다. 나머지 찾기는 실제 묶음에서 읽는다.
+   */
+  private void relicBooksThroughCache() {
+    doAnswer(
+            invocation -> {
+              var real =
+                  (com.loakraken.market.application.MarketSnapshotSource)
+                      invocation.callRealMethod();
+              return new com.loakraken.market.application.MarketSnapshotSource() {
+                @Override
+                public java.util.Optional<com.loakraken.market.application.RefiningMaterialScan>
+                    findRefiningMaterials() {
+                  return real.findRefiningMaterials();
+                }
+
+                @Override
+                public java.util.Optional<com.loakraken.market.application.RelicBookScan>
+                    findRelicBooks() {
+                  return marketCache.findRelicBooks();
+                }
+
+                @Override
+                public java.util.Optional<com.loakraken.market.application.MarketBoardScan>
+                    findArkGridGemSnapshot() {
+                  return real.findArkGridGemSnapshot();
+                }
+              };
+            })
+        .when(marketCache)
+        .snapshotBatch();
   }
 
   /** 목록을 만드는 안(재료 읽기 2번째 = 만들기 안)에서 자리를 쥔 채 멈춘다. 1번째는 만들기 전 지문이다. */

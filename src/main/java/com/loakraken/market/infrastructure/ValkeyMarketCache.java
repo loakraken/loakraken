@@ -218,7 +218,9 @@ class ValkeyMarketCache implements MarketCache {
   /**
    * 요청 하나의 시세 스냅숏 묶음(#1418). 만들 때는 읽지 않고, 세 키 가운데 하나를 처음 찾을 때 MGET 한 번으로 셋을 받는다. 키마다 받은 글은 한 번만
    * 쓰고(같은 키를 다시 찾으면 지금처럼 GET), 글을 다루는 길(푼 값 기억, 지표, 손상·만료 지우기)은 GET으로 받은 글과 같다. MGET이 실패하거나 받은 수가
-   * 다르면 아무것도 두지 않고 키마다 지금처럼 GET한다(그 실패는 키마다의 GET이 read_error로 센다).
+   * 다르면 아무것도 두지 않고 키마다 지금처럼 GET한다(그 실패는 키마다의 GET이 read_error로 센다). MGET이 빈 값으로 준 키는 없는 키로 읽는다 (GET을
+   * 더 하지 않음). MGET은 글이 아닌 다른 종류 값도 빈 값으로 주지만(GET이면 오류), 세 키는 이 클래스가 SET으로만 쓰므로 그런 값은 생기지 않는다. 생기더라도
+   * 없는 키로 읽혀 스냅숏 없음과 같은 답이다.
    */
   private final class SnapshotBatch implements MarketSnapshotSource {
     private boolean read;

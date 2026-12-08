@@ -39,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 요청 하나의 시세 스냅숏 묶음(#1418): 세 키를 처음 찾을 때 MGET 한 번으로 받고, 키마다 값·지표·지우기는 GET으로 하나씩 읽을 때와 같다. MGET이
- * 실패하거나 받은 수가 다르면 키마다 지금처럼 GET한다.
+ * 실패하거나 받은 수가 다르면 키마다 지금처럼 GET한다. MGET이 빈 값으로 준 키는 없는 키로 읽는다(GET을 더 하지 않음).
  */
 class ValkeyMarketCacheSnapshotBatchTest {
   private static final Instant NOW = Instant.parse("2026-10-04T00:00:00Z");
@@ -183,6 +183,25 @@ class ValkeyMarketCacheSnapshotBatchTest {
     assertThat(batch.findRefiningMaterials()).isEmpty();
     verify(store.values, times(1)).multiGet(ValkeyMarketCache.SNAPSHOT_KEYS);
     verify(store.values, times(1)).get(REFINING);
+  }
+
+  @Test
+  void 다른_종류_값은_MGET이_빈_값으로_주어_없는_키로_읽고_GET을_더_하지_않는다() {
+    // 세 키는 저장소 어댑터가 SET으로만 쓴다. 다른 종류 값은 손으로 넣어야 생기고, 그때 묶음은 스냅숏 없음으로 읽는다(GET이면 오류).
+    var missing = new Store();
+    when(missing.values.get(REFINING)).thenReturn(raw(REFINING, State.VALID));
+    when(missing.values.get(GEM)).thenReturn(raw(GEM, State.VALID));
+    var batch = new Store();
+    when(batch.values.multiGet(ValkeyMarketCache.SNAPSHOT_KEYS))
+        .thenReturn(Arrays.asList(raw(REFINING, State.VALID), null, raw(GEM, State.VALID)));
+
+    var actual = Read.of(batch.cache.snapshotBatch());
+
+    assertThat(actual.relic()).isEmpty();
+    assertThat(actual).as("각인서 키가 없을 때와 같음").isEqualTo(Read.of(missing.cache));
+    assertThat(batch.meters()).isEqualTo(missing.meters());
+    verify(batch.values, times(1)).multiGet(ValkeyMarketCache.SNAPSHOT_KEYS);
+    verify(batch.values, never()).get(anyString());
   }
 
   @Test

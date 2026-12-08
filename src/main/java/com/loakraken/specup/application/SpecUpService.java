@@ -953,6 +953,13 @@ public class SpecUpService {
     return new SpecUpMarketReads(auctions, materials, books, corePointPricing);
   }
 
+  /**
+   * {@link #marketReads()}와 같고, 시세 스냅숏은 요청이 이미 받은 묶음 batch에서 읽는다(경로·목표가 재료·각인서와 같은 묶음을 씀, [B2]).
+   */
+  SpecUpMarketReads marketReads(com.loakraken.market.application.MarketSnapshotSource batch) {
+    return new SpecUpMarketReads(auctions, materials, books, corePointPricing, batch);
+  }
+
   /** reads: 이 요청의 시세 읽기(줄 상세는 내역을 만들 때도 같은 것을 쓴다). */
   Guide guide(
       CharacterResult snapshot,

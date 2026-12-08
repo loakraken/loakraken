@@ -228,6 +228,28 @@ class SpecUpMarketReadsTest {
   }
 
   @Test
+  void 요청이_받은_묶음으로_만든_한_벌은_묶음을_새로_받지_않고_그_묶음에서_읽는다() {
+    // 경로·목표는 재료·각인서를 읽은 묶음을 코어 교체 단계 읽기에 그대로 준다([B2]).
+    var batch = mock(MarketSnapshotSource.class);
+    when(core.gemPricesUnlessError(batch)).thenReturn(Optional.of(gemPrices(900)));
+    var given = new SpecUpMarketReads(auctions, materials, books, core, batch);
+
+    assertThat(given.gemPrices()).isEqualTo(gemPrices(900));
+    verify(materials, never()).snapshotBatch();
+    verify(core, never()).gemPricesUnlessError();
+
+    // 새 한 벌은 지금처럼 새 묶음을 받고, 받은 묶음 읽기가 실패했으면 묶음 없이 키마다 읽는다.
+    var next = mock(MarketSnapshotSource.class);
+    when(materials.snapshotBatch()).thenReturn(next);
+    when(materials.cachedUnlessError(next)).thenReturn(Optional.of(prices(1)));
+    assertThat(given.fresh().materials()).isEqualTo(prices(1));
+    when(batch.failed()).thenReturn(true);
+    when(materials.cachedUnlessError()).thenReturn(Optional.of(prices(2)));
+    assertThat(given.fresh().materials()).isEqualTo(prices(2));
+    verify(materials, times(1)).snapshotBatch();
+  }
+
+  @Test
   void 젬_교체_코어_비용은_묶음을_젬_시세_출처에_넘긴다() {
     var source = mock(ArkGridGemPriceSource.class);
     var batch = mock(MarketSnapshotSource.class);

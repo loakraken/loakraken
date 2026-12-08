@@ -513,12 +513,13 @@ public class SpecUpGoalService {
             ? null
             : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
     var gems = gemPrices();
-    var refinePrices = SpecUpService.withFree(materials.cached(), free);
+    var prices = pathPrices(sw);
+    var refinePrices = SpecUpService.withFree(prices.refine(), free);
     // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
-    var bookPrices = books.snapshot();
+    var bookPrices = prices.books();
     var polish = specUp.polishSteps(snapshot, sw);
     // 코어 교체 단계(spec-up.core-path.enabled): 켜졌을 때만 젬 시세를 읽고 키에 지문을 붙인다(꺼지면 키·경로가 그대로).
-    var coreReads = sw.corePath() ? specUp.marketReads() : null;
+    var coreReads = prices.coreReads();
     var key =
         String.join(
                 ":",
@@ -1171,11 +1172,12 @@ public class SpecUpGoalService {
     if (before != null && goal.compareTo(before.multiply(BigDecimal.TWO)) > 0)
       throw new BusinessException(SpecUpErrorCode.SPEC_UP_GOAL_OUT_OF_RANGE);
     var gems = gemPrices();
-    var refinePrices = SpecUpService.withFree(materials.cached(), free);
+    var prices = pathPrices(sw);
+    var refinePrices = SpecUpService.withFree(prices.refine(), free);
     // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
-    var bookPrices = books.snapshot();
+    var bookPrices = prices.books();
     var polish = specUp.polishSteps(snapshot, sw);
-    var coreReads = sw.corePath() ? specUp.marketReads() : null;
+    var coreReads = prices.coreReads();
     var key =
         String.join(
                 ":",
@@ -2081,6 +2083,28 @@ public class SpecUpGoalService {
   private String coreSignature(SpecUpMarketReads coreReads) {
     return coreReads == null ? "" : ":cp2" + specUp.coreSwapSignature(coreReads);
   }
+
+  /**
+   * 경로·목표 요청 하나가 읽는 시세 스냅숏: 재련 재료, 각인서, 코어 교체 단계의 젬 시세(스위치가 켜졌을 때만). 세 키를 요청 하나의 묶음({@link
+   * RefiningMaterialPriceService#snapshotBatch})으로 처음 쓸 때 저장소 왕복 한 번에 읽고, 코어 교체 단계 읽기도 같은 묶음을
+   * 쓴다([B2], #1418 뒤). 값·읽는 차례·지표·실패는 키마다 읽을 때와 같다. 묶음을 주지 않으면(캐시 없음·시험 객체) 지금처럼 키마다 읽는다.
+   */
+  private PathPrices pathPrices(SpecUpSwitches sw) {
+    var batch = materials.snapshotBatch();
+    if (batch == null)
+      return new PathPrices(
+          materials.cached(), books.snapshot(), sw.corePath() ? specUp.marketReads() : null);
+    return new PathPrices(
+        materials.cachedUnlessError(batch).orElse(Optional.empty()),
+        books.snapshot(batch),
+        sw.corePath() ? specUp.marketReads(batch) : null);
+  }
+
+  /** coreReads: 코어 교체 단계 스위치가 꺼졌으면 null. */
+  private record PathPrices(
+      Optional<RefiningMaterialPriceService.Prices> refine,
+      RelicBookPriceService.Snapshot books,
+      SpecUpMarketReads coreReads) {}
 
   /** 경로에 넣을 코어 교체 단계 후보. 스위치가 꺼졌으면(reads 없음) 빈 목록. */
   private List<SpecUpService.CoreSwapStep> coreSteps(

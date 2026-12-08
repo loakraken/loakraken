@@ -89,6 +89,7 @@ class SpecUpPathSharedModelsIntegrationTest {
 
   /**
    * 각인서 시세는 요청 하나에서 한 번 읽는다(PM 총괄 12-06 (a)): 결과 캐시 키와 후보 비용·아이콘이 같은 시세 스캔을 보고, 단계마다 캐시를 다시 읽지 않는다.
+   * 시세 스캔은 요청의 스냅숏 묶음(재료·각인서와 함께 저장소 왕복 한 번) 하나로 읽고, 키마다 따로 읽지 않는다([B2]).
    */
   @Test
   void 추천_순서_한_번은_각인서_시세와_아이콘을_한_번만_읽는다() throws Exception {
@@ -100,7 +101,8 @@ class SpecUpPathSharedModelsIntegrationTest {
 
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     assertThat(mapper.readTree(response.body()).at("/data/steps").size()).isGreaterThan(1);
-    Mockito.verify(marketCache, Mockito.times(1)).findRelicBooks();
+    Mockito.verify(marketCache, Mockito.times(1)).snapshotBatch();
+    Mockito.verify(marketCache, Mockito.never()).findRelicBooks();
     Mockito.verify(marketCache, Mockito.atMost(1)).findRelicBookIcons();
   }
 

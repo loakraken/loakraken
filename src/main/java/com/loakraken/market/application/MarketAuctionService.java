@@ -189,27 +189,22 @@ public class MarketAuctionService {
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
         keys.add(gemQuery(kind, level, 1).key());
-    Map<String, AuctionCell> cells;
-    if (checked) {
-      var read = auctions.findCellsUnlessError(keys);
-      if (read.isEmpty()) return Optional.empty();
-      cells = read.get();
-    } else cells = auctions.findCells(keys);
+    // 칸 읽기(MGET)가 실패하면 checked는 빈 값, 아니면 빈 표(findCells와 같음).
+    var read = auctions.findCellsUnlessError(keys);
+    if (checked && read.isEmpty()) return Optional.empty();
+    Map<String, AuctionCell> cells = read.orElseGet(LinkedHashMap::new);
+    // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25). 빈 칸들의 마지막 값은
+    // 왕복 한 번으로 읽는다(빈 칸마다 HGET이면 요청 하나에 왕복 14번 안팎, 속도 조사 12-08). 값은 칸마다 읽던 것과 같다.
+    var empty = keys.stream().filter(key -> !cells.containsKey(key)).toList();
+    var lasts = lastCells(empty, checked, read.isEmpty());
+    if (lasts.isEmpty()) return Optional.empty();
     var result = new ArrayList<GemCell>();
     int index = 0;
     for (var kind : AuctionCatalog.GEM_KINDS)
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--) {
         var key = keys.get(index++);
         var cell = cells.get(key);
-        // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25).
-        AuctionCell last = null;
-        if (cell == null) {
-          if (checked) {
-            var read = auctions.findLastCellUnlessError(key);
-            if (read.isEmpty()) return Optional.empty();
-            last = read.get().orElse(null);
-          } else last = auctions.findLastCell(key).orElse(null);
-        }
+        AuctionCell last = cell == null ? lasts.get().get(key) : null;
         result.add(
             new GemCell(
                 kind,
@@ -221,6 +216,24 @@ public class MarketAuctionService {
                 last != null));
       }
     return Optional.of(result);
+  }
+
+  /**
+   * 빈 칸들의 마지막 관측 값(키 → 칸, 값이 있는 칸만). 한 번에 읽기가 실패하면 checked는 빈 값(칸마다 읽다 처음 실패에서 멈추던 것과 같음), 아니면 칸마다
+   * 읽는다(실패한 칸만 빔 — 지금 길 그대로). 같은 표의 칸 읽기가 이미 실패했으면(cellsFailed, checked가 아닐 때만) 한 번에 읽기를 건너뛰고 바로
+   * 칸마다 읽는다: 저장소가 멈췄을 때 실패 명령이 지금보다 늘지 않게(요청 하나의 저장소마다 실패 명령 상한, #1403·#1405).
+   */
+  private Optional<Map<String, AuctionCell>> lastCells(
+      List<String> keys, boolean checked, boolean cellsFailed) {
+    if (keys.isEmpty()) return Optional.of(Map.of());
+    var read =
+        cellsFailed
+            ? Optional.<Map<String, AuctionCell>>empty()
+            : auctions.findLastCellsUnlessError(keys);
+    if (read.isPresent() || checked) return read;
+    var lasts = new LinkedHashMap<String, AuctionCell>();
+    for (var key : keys) auctions.findLastCell(key).ifPresent(cell -> lasts.put(key, cell));
+    return Optional.of(lasts);
   }
 
   /**

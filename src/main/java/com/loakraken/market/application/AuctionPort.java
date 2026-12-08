@@ -48,6 +48,20 @@ public interface AuctionPort {
     return Optional.of(findLastCell(key));
   }
 
+  /**
+   * 마지막 관측 값 여러 개를 한 번에 읽는다(값이 있는 키만, 키 → 칸). 값은 키마다 {@link #findLastCellUnlessError}의 안과 같고, 저장소를
+   * 쓰지 못했으면 빈 값이다. 기본은 키마다 읽고 처음 실패에서 멈춘다. 저장소는 왕복 한 번으로 읽는다(보석 표의 빈 칸마다 HGET이던 것, 속도 조사 12-08).
+   */
+  default Optional<Map<String, AuctionCell>> findLastCellsUnlessError(List<String> keys) {
+    var lasts = new java.util.LinkedHashMap<String, AuctionCell>();
+    for (var key : keys) {
+      var read = findLastCellUnlessError(key);
+      if (read.isEmpty()) return Optional.empty();
+      read.get().ifPresent(cell -> lasts.put(key, cell));
+    }
+    return Optional.of(lasts);
+  }
+
   /** 시세 표 칸의 마지막 관측 값을 남긴다(만료 없음 — 키는 보석 20칸 + 장신구 예열 24칸, 고정 44개로 늘지 않음). */
   default void saveLastCell(String key, AuctionCell cell) {}
 

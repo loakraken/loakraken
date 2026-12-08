@@ -120,6 +120,50 @@ class AuctionStore implements AuctionPort {
   }
 
   /**
+   * 마지막 값 여러 개의 v를 명령 하나로 읽는다(왕복 한 번). 값이 없는 키는 빈 글로 돌려준다(Lua 표는 nil에서 끊기므로). 키 하나라도 해시가 아니면 스크립트
+   * 전체가 오류다.
+   */
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static final DefaultRedisScript<List<String>> LAST_CELLS_GET =
+      new DefaultRedisScript<>(
+          """
+          local out = {}
+          for i, key in ipairs(KEYS) do
+            out[i] = redis.call('HGET', key, 'v') or ''
+          end
+          return out
+          """,
+          (Class) List.class);
+
+  /**
+   * 키마다 findLastCellUnlessError와 같다: 값이 없거나 읽지 못한 글은 빠지고, 저장소를 못 쓰면(키 하나가 해시가 아닌 것 포함) 빈 값. 단일 노드
+   * Valkey라 키가 어느 슬롯이든 된다(findCellsUnlessError의 MGET과 같음).
+   */
+  @Override
+  public Optional<Map<String, AuctionCell>> findLastCellsUnlessError(List<String> keys) {
+    var lasts = new java.util.LinkedHashMap<String, AuctionCell>();
+    if (keys.isEmpty()) return Optional.of(lasts);
+    List<String> values;
+    try {
+      values = redis.execute(LAST_CELLS_GET, keys.stream().map(key -> LAST_PREFIX + key).toList());
+    } catch (DataAccessException | IllegalArgumentException exception) {
+      return Optional.empty();
+    }
+    if (values == null || values.size() != keys.size()) return Optional.empty();
+    for (int i = 0; i < keys.size(); i++) {
+      var json = values.get(i);
+      if (json == null || json.isEmpty()) continue;
+      try {
+        var cell = mapper.readValue(json, AuctionCell.class);
+        if (cell != null) lasts.put(keys.get(i), cell);
+      } catch (JacksonException | IllegalArgumentException exception) {
+        // 읽지 못한 글만 빠진다(findLastCell과 같음).
+      }
+    }
+    return Optional.of(lasts);
+  }
+
+  /**
    * 저장된 값보다 새것이거나 같은 시각일 때만 바꾼다(ARGV[1] = 관측 epoch ms). 늦게 끝난 옛 관측이 새 값을 덮으면 3분 칸이 비었을 때 옛 시세가
    * 보였다(코드 리뷰 10-25).
    */

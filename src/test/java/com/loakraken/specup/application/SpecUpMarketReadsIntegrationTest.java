@@ -380,13 +380,13 @@ class SpecUpMarketReadsIntegrationTest {
     var ids = detailIds(emptyRows);
     var emptyDetails = ids.stream().map(id -> details.detail(NAME, id)).toList();
 
-    // 시세 저장소 읽기가 모두 실패한다(저장소 오류). 아이콘은 지금도 실패에서 빈 값.
+    // 시세 저장소 읽기가 모두 실패한다(저장소 오류). 아이콘 읽기 실패도 이제 예외다: 각인서 스냅샷이 실패로 세고 아이콘은 빈 값이라 답은 같다(#1450).
     var down = new QueryTimeoutException("시험: 저장소 시간 초과");
     doThrow(down).when(marketCache).findArkGridGemSnapshot();
     doThrow(down).when(marketCache).findBoardScan(any(), any());
     doThrow(down).when(marketCache).findRefiningMaterials();
     doThrow(down).when(marketCache).findRelicBooks();
-    doReturn(Map.of()).when(marketCache).findRelicBookIcons();
+    doThrow(down).when(marketCache).findRelicBookIcons();
     doReturn(Optional.empty()).when(auctionStore).findCellsUnlessError(anyList());
     doReturn(Optional.empty()).when(auctionStore).findLastCellUnlessError(anyString());
 
@@ -757,6 +757,53 @@ class SpecUpMarketReadsIntegrationTest {
             assertThat(first.candidates())
                 .as("시세를 받지 못한 각인서 줄")
                 .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending));
+  }
+
+  /** 아이콘 해시 자리에 다른 종류 값을 두어, 저장소 어댑터의 아이콘 읽기(HGETALL)가 실제 저장소 오류로 실패하게 한다. */
+  private void breakIcons() {
+    redis.delete("market:v1:relic-book-icons");
+    redis.opsForValue().set("market:v1:relic-book-icons", "시험: 다른 종류 값");
+  }
+
+  @Test
+  void 각인서_아이콘을_읽다_실패하면_매물_없는_각인서_줄만_미확정인_목록도_캐시하지_않는다() {
+    seedMarket();
+    // 스캔은 읽힌다(관측 시각 있음). 아이콘 읽기만 실패한다. 이 실패가 없으면 #1385대로 캐시에 두는 목록이다.
+    saveBooksWithoutOneRelic(AT.plusSeconds(150));
+    breakIcons();
+    neverCached(
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.EFFICIENCY, Integer.MAX_VALUE, true, false, Set.of()),
+        first -> {
+          assertThat(first.candidates())
+              .as("매물 없는 각인서 줄")
+              .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending);
+          assertThat(first.candidates())
+              .as("다른 미확정 줄 없음")
+              .allMatch(
+                  c -> c.cost() == null || !"PENDING".equals(c.cost().status()) || bookPending(c));
+        });
+  }
+
+  @Test
+  void 각인서_아이콘을_읽다_실패하면_미확정_줄이_없는_목록도_캐시하지_않는다() {
+    seedMarket();
+    // 모든 각인서에 매물이 있는 스캔. 시험 스캔의 품목에는 아이콘이 없어 각인 줄은 아이콘 해시를 읽는다.
+    saveBooks(AT.plusSeconds(270), bookNames(false));
+    breakIcons();
+    neverCached(
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.KRAKEN, Integer.MAX_VALUE, true, false, Set.of()),
+        first -> {
+          assertThat(first.candidates())
+              .as("아이콘을 읽는 각인 줄")
+              .anyMatch(c -> c.id().startsWith("ENGRAVING_LEVEL:"));
+          assertThat(first.candidates())
+              .as("미확정 줄 없음")
+              .noneMatch(c -> c.cost() != null && "PENDING".equals(c.cost().status()));
+        });
   }
 
   private static MarketPrice material(long id, String name, int bundle, String currentMin) {

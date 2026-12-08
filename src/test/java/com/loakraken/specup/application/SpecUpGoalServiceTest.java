@@ -176,6 +176,34 @@ class SpecUpGoalServiceTest {
   }
 
   /**
+   * 요청의 각인서 스냅샷이 시세 스캔이나 아이콘을 읽다 실패했으면 추천 순서·목표 경로를 캐시하지 않는다. 다음 요청이 새로 읽는다(목록과 같음, #1450). 읽기가 다시
+   * 되면 같은 요청을 캐시에 둔다.
+   */
+  @Test
+  void 각인서_스냅샷_읽기가_실패하면_추천_순서와_목표_경로를_캐시하지_않는다() {
+    var service = service(System::nanoTime);
+    when(books.snapshot())
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.failing(books));
+    service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    assertThat(store.paths).as("추천 순서").isEmpty();
+    assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
+        .isEqualTo(2);
+    assertThat(meters.counter("loakraken.spec_up.path", "outcome", "cache_hit").count()).isZero();
+    service.goal("목표테스트", new BigDecimal("3010"));
+    assertThat(store.saved).as("목표 경로").isEmpty();
+
+    when(books.snapshot())
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.delegating(books));
+    service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    service.goal("목표테스트", new BigDecimal("3010"));
+    assertThat(store.paths).hasSize(1);
+    assertThat(store.saved).hasSize(1);
+  }
+
+  /**
    * 지금 시세로 만든 경로가 캐시에 있어도, 같은 칸이 이전 시세(마지막 관측 값, 관측 시각 그대로)가 되면 다시 계산해 stale=true로 준다(코드 리뷰 10-25
    * P1). 다시 지금 시세가 되면 그 키의 캐시를 다시 쓴다.
    */

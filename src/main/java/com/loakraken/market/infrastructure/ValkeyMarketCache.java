@@ -353,7 +353,10 @@ class ValkeyMarketCache implements MarketCache {
     write(RELIC_BOOKS_KEY, scan, ttl, Kind.RELIC_BOOKS);
   }
 
-  /** 만료 없는 해시(volatile-lru에서 지워지지 않음). 읽지 못하면 빈 값. */
+  /**
+   * 만료 없는 해시(volatile-lru에서 지워지지 않음). 없으면 빈 값. 읽다 실패하면 시세 스캔 읽기와 같이 예외를 낸다: 빈 값으로 넘기면 각인서 스냅숏이 실패를
+   * 모르고, 아이콘 없이 만든 스펙업 목록이 캐시에 남는다(코드 리뷰 #1449 P3). 읽는 곳(각인서 스냅숏)은 예외를 실패로 세고 아이콘은 빈 값으로 둔다.
+   */
   @Override
   public java.util.Map<String, String> findRelicBookIcons() {
     try {
@@ -364,7 +367,9 @@ class ValkeyMarketCache implements MarketCache {
           .forEach((name, icon) -> result.put(name.toString(), icon.toString()));
       return result;
     } catch (DataAccessException exception) {
-      return java.util.Map.of();
+      // 아이콘 읽기 실패도 각인서 묶음(relic_books)의 read_error로 센다(새 꼬리표 값을 만들지 않음).
+      metrics.cache(Kind.RELIC_BOOKS, Outcome.READ_ERROR);
+      throw unavailable();
     }
   }
 

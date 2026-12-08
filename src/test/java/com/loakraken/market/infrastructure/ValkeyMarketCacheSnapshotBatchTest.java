@@ -167,6 +167,7 @@ class ValkeyMarketCacheSnapshotBatchTest {
     verify(store.values, times(1)).multiGet(ValkeyMarketCache.SNAPSHOT_KEYS);
     verify(store.values, never()).get(anyString());
     assertThat(ValkeyMarketCache.SNAPSHOT_KEYS).containsExactly(REFINING, RELIC, GEM);
+    assertThat(batch.failed()).as("읽기 성공은 실패가 아님").isFalse();
   }
 
   @Test
@@ -213,11 +214,15 @@ class ValkeyMarketCacheSnapshotBatchTest {
     when(store.values.get(RELIC)).thenReturn(raw(RELIC, State.VALID));
     when(store.values.get(GEM)).thenReturn(raw(GEM, State.VALID));
 
-    var actual = Read.of(store.cache.snapshotBatch());
+    var source = store.cache.snapshotBatch();
+    assertThat(source.failed()).as("읽기 전").isFalse();
+    var actual = Read.of(source);
 
     assertThat(actual.refining()).isPresent();
     assertThat(actual.relic()).isPresent();
     assertThat(actual.gem()).isPresent();
+    // 다음 한 벌이 묶음을 다시 만들지 않게 실패를 알린다(코드 리뷰 #1462 P3).
+    assertThat(source.failed()).isTrue();
     verify(store.values, times(1)).multiGet(ValkeyMarketCache.SNAPSHOT_KEYS);
     verify(store.values, times(1)).get(REFINING);
     verify(store.values, times(1)).get(RELIC);
@@ -233,8 +238,10 @@ class ValkeyMarketCacheSnapshotBatchTest {
     when(store.values.get(RELIC)).thenReturn(null);
     when(store.values.get(GEM)).thenReturn(raw(GEM, State.VALID));
 
-    var actual = Read.of(store.cache.snapshotBatch());
+    var source = store.cache.snapshotBatch();
+    var actual = Read.of(source);
 
+    assertThat(source.failed()).as("받은 수가 다른 것은 저장소 오류가 아님").isFalse();
     assertThat(actual.refining()).isPresent();
     assertThat(actual.relic()).isEmpty();
     assertThat(actual.gem()).isPresent();
@@ -260,5 +267,7 @@ class ValkeyMarketCacheSnapshotBatchTest {
     assertThat(batch.meters()).isEqualTo(one.meters());
     // 실패한 MGET은 한 번뿐이다(그 뒤 키마다 지금처럼 GET).
     verify(batch.values, times(1)).multiGet(ValkeyMarketCache.SNAPSHOT_KEYS);
+    assertThat(source.failed()).isTrue();
+    assertThat(one.cache.failed()).as("하나씩 읽는 곳").isFalse();
   }
 }

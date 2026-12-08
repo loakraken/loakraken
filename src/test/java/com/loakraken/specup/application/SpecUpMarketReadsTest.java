@@ -208,6 +208,26 @@ class SpecUpMarketReadsTest {
   }
 
   @Test
+  void 묶음_읽기가_실패한_한_벌의_새_한_벌은_묶음을_다시_만들지_않고_키마다_읽는다() {
+    // 저장소가 멈추면 MGET 하나가 시간 초과까지 간다. 같은 요청의 새 한 벌은 그것을 다시 치르지 않는다(코드 리뷰 #1462 P3, PM 총괄 (c)).
+    var batch = mock(MarketSnapshotSource.class);
+    when(batch.failed()).thenReturn(true);
+    when(materials.snapshotBatch()).thenReturn(batch);
+    when(materials.cachedUnlessError(batch)).thenReturn(Optional.of(prices(0)));
+    assertThat(reads.materials()).isEqualTo(prices(0));
+
+    var snapshot = mock(RelicBookPriceService.Snapshot.class);
+    when(books.snapshot()).thenReturn(snapshot);
+    when(materials.cachedUnlessError()).thenReturn(Optional.of(prices(1)));
+    var next = reads.fresh();
+    assertThat(next.books()).isSameAs(snapshot);
+    assertThat(next.materials()).isEqualTo(prices(1));
+    assertThat(next.fresh().materials()).as("그다음 한 벌도").isEqualTo(prices(1));
+    verify(materials, times(1)).snapshotBatch();
+    verify(books, never()).snapshot(batch);
+  }
+
+  @Test
   void 젬_교체_코어_비용은_묶음을_젬_시세_출처에_넘긴다() {
     var source = mock(ArkGridGemPriceSource.class);
     var batch = mock(MarketSnapshotSource.class);

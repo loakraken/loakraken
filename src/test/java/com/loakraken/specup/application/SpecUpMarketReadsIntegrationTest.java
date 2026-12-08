@@ -803,6 +803,33 @@ class SpecUpMarketReadsIntegrationTest {
   }
 
   /**
+   * 각인서 스캔 자리에 다른 종류 값이 있으면 요청의 스냅숏 묶음(#1418, 실제 MGET)은 그 키를 스냅숏 없음(MISS)으로 읽는다. 키마다의 GET이면
+   * read_error다. 세 키는 저장소 어댑터가 SET으로만 써서 이 값은 손으로 넣어야 생긴다(코드 리뷰 #1462). 다른 키와 묶음 실패 표시는 그대로다.
+   */
+  @Test
+  void 각인서_스캔_자리에_다른_종류_값이_있으면_요청의_묶음은_스냅숏_없음_MISS로_읽는다() {
+    seedMarket();
+    redis.delete("market:v1:relic-books");
+    redis.opsForHash().put("market:v1:relic-books", "시험", "다른 종류 값");
+    double miss = cacheCount("relic_books", "miss");
+    double readError = cacheCount("relic_books", "read_error");
+
+    var batch = marketCache.snapshotBatch();
+
+    assertThat(batch.findRelicBooks()).isEmpty();
+    assertThat(batch.findRefiningMaterials()).isPresent();
+    assertThat(batch.failed()).isFalse();
+    assertThat(cacheCount("relic_books", "miss") - miss).isEqualTo(1);
+    assertThat(cacheCount("relic_books", "read_error") - readError).isZero();
+  }
+
+  private double cacheCount(String kind, String outcome) {
+    return meters
+        .counter("loakraken.market.cache.operations", "kind", kind, "outcome", outcome)
+        .count();
+  }
+
+  /**
    * 저장소가 멀쩡하면(스캔·아이콘 읽기 모두 성공) 미확정 줄이 없는 목록은 지금처럼 캐시에 두고 두 번째 요청은 캐시에서 꺼낸다(#1450). 실패 조건이 멀쩡한 요청까지
    * 막지 않는지 본다.
    */

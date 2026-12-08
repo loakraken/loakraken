@@ -224,6 +224,7 @@ class ValkeyMarketCache implements MarketCache {
    */
   private final class SnapshotBatch implements MarketSnapshotSource {
     private boolean read;
+    private boolean failed;
     private Map<String, Raw> raws;
 
     private synchronized Raw take(String key) {
@@ -238,9 +239,15 @@ class ValkeyMarketCache implements MarketCache {
           }
         } catch (DataAccessException exception) {
           // 키마다 지금처럼 GET한다.
+          failed = true;
         }
       }
       return raws == null ? null : raws.remove(key);
+    }
+
+    @Override
+    public synchronized boolean failed() {
+      return failed;
     }
 
     @Override

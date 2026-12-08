@@ -16,7 +16,8 @@ import java.util.Optional;
  *   <li>읽다 실패하면(저장소 오류·시간 초과) 그 저장소는 아무것도 두지 않고, 그 요청의 그 저장소 읽기는 지금처럼 부를 때마다 따로 읽는다.
  *   <li>만든 뒤 지문(guideSignature 4인자)은 이것을 쓰지 않고 새로 읽는다.
  *   <li>시세 스냅숏 세 개(재련 재료, 각인서 시세, 젬 교체 순위 스캔)는 그 가운데 하나를 처음 쓸 때 저장소 왕복 한 번에 함께 읽는다(#1418). 키마다
- *       값·지표·실패는 하나씩 읽을 때와 같고, 묶음 읽기가 실패하면 키마다 지금처럼 읽는다. 새 한 벌은 새 묶음을 쓴다.
+ *       값·지표·실패는 하나씩 읽을 때와 같고, 묶음 읽기가 실패하면 키마다 지금처럼 읽는다. 새 한 벌은 새 묶음을 쓴다(앞 한 벌의 묶음 읽기가 실패했으면 묶음 없이
+ *       키마다 읽는다).
  * </ul>
  */
 final class SpecUpMarketReads {
@@ -29,6 +30,9 @@ final class SpecUpMarketReads {
   private com.loakraken.market.application.MarketSnapshotSource snapshots;
 
   private boolean snapshotsTaken;
+
+  /** 이 요청의 앞 한 벌에서 묶음 읽기(MGET)가 실패했다. 이 한 벌은 묶음을 만들지 않고 키마다 읽는다. */
+  private boolean batchFailed;
 
   private List<MarketAuctionService.GemCell> gems;
   private boolean gemsUncached;
@@ -54,7 +58,7 @@ final class SpecUpMarketReads {
   private com.loakraken.market.application.MarketSnapshotSource snapshots() {
     if (!snapshotsTaken) {
       snapshotsTaken = true;
-      snapshots = materials == null ? null : materials.snapshotBatch();
+      snapshots = materials == null || batchFailed ? null : materials.snapshotBatch();
     }
     return snapshots;
   }
@@ -68,6 +72,7 @@ final class SpecUpMarketReads {
     next.gemsUncached = gemsUncached;
     next.refineUncached = refineUncached;
     next.gemPricesUncached = gemPricesUncached;
+    next.batchFailed = batchFailed || (snapshots != null && snapshots.failed());
     return next;
   }
 

@@ -3,6 +3,7 @@ package com.loakraken.market.infrastructure;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -37,6 +38,7 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -62,6 +64,10 @@ class AuctionStoreGemCellsTest {
 
   private final Map<String, String> lasts = new HashMap<>();
   private boolean down;
+
+  /** 마지막 값 한 번에 읽기(스크립트)만 실패한다(칸마다 HGET은 된다). */
+  private boolean batchDown;
+
   private final AuctionStore store = new AuctionStore(redis, mapper, mock(JdbcClient.class), clock);
 
   @BeforeEach
@@ -89,6 +95,70 @@ class AuctionStoreGemCellsTest {
               if (down) throw new RedisConnectionFailureException("down");
               return lasts.get(invocation.<String>getArgument(0));
             });
+    // 마지막 값 한 번에 읽기: 스크립트가 키마다 HGET v, 없으면 빈 글.
+    when(redis.execute(any(RedisScript.class), anyList()))
+        .thenAnswer(
+            invocation -> {
+              if (down || batchDown) throw new RedisConnectionFailureException("down");
+              var result = new ArrayList<String>();
+              for (var key : invocation.<List<String>>getArgument(1))
+                result.add(lasts.getOrDefault(key, ""));
+              return result;
+            });
+  }
+
+  /**
+   * 속도 조사 12-08: 3분 칸이 빈 칸들의 마지막 값은 빈 칸마다 HGET이 아니라 명령 하나(왕복 한 번)로 읽는다. 표 하나에 저장소 명령은 MGET 하나와 스크립트
+   * 하나다. 값은 칸마다 읽던 것과 같다.
+   */
+  @Test
+  void 빈_칸들의_마지막_값은_왕복_한_번에_읽는다() throws Exception {
+    mixed();
+
+    var gems = service(store, AuctionSwitch.ON).cachedGemsUnlessError().orElseThrow();
+
+    assertThat(gems.stream().filter(MarketAuctionService.GemCell::stale)).hasSize(7);
+    verify(values, times(1)).multiGet(anyCollection());
+    verify(redis, times(1)).execute(any(RedisScript.class), anyList());
+    verify(hashes, never()).get(any(), any());
+    assertThat(gems).isEqualTo(service(perKey(), AuctionSwitch.ON).cachedGems());
+  }
+
+  /** 모든 칸이 있으면 마지막 값은 읽지 않는다(지금과 같음). */
+  @Test
+  void 빈_칸이_없으면_마지막_값을_읽지_않는다() throws Exception {
+    for (var key : gemKeys()) putCell(key, 1_000L);
+
+    service(store, AuctionSwitch.ON).cachedGemsUnlessError().orElseThrow();
+
+    verify(redis, never()).execute(any(RedisScript.class), anyList());
+    verifyNoInteractions(hashes);
+  }
+
+  /**
+   * 한 번에 읽기가 실패하면: 요청 하나의 시세 읽기(cachedGemsUnlessError)는 빈 값이고(칸마다 읽다 실패하던 것과 같음), cachedGems는 칸마다
+   * HGET으로 읽어 칸마다 읽던 것과 같은 표다.
+   */
+  @Test
+  void 한_번에_읽기가_실패하면_칸마다_읽기로_돌아간다() throws Exception {
+    mixed();
+    batchDown = true;
+
+    assertThat(service(store, AuctionSwitch.ON).cachedGemsUnlessError()).isEmpty();
+    var gems = service(store, AuctionSwitch.ON).cachedGems();
+
+    assertThat(gems.stream().filter(MarketAuctionService.GemCell::stale)).hasSize(7);
+    verify(hashes, times(13)).get(anyString(), eq("v"));
+    assertThat(gems).isEqualTo(service(perKey(), AuctionSwitch.ON).cachedGems());
+  }
+
+  /** 7칸은 3분 칸, 7칸은 마지막 값만, 6칸은 아무것도 없음(PENDING). 빈 칸은 13칸. */
+  private void mixed() throws Exception {
+    var keys = gemKeys();
+    for (int i = 0; i < keys.size(); i++) {
+      if (i % 3 == 0) putCell(keys.get(i), 10_000L + i);
+      else if (i % 3 == 1) putLast(keys.get(i), 20_000L + i);
+    }
   }
 
   @Test

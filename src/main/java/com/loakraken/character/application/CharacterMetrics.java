@@ -82,12 +82,20 @@ public class CharacterMetrics {
 
   /**
    * 버린 캐릭터 쓰기 수(loakraken.character.writes.dropped{reason}). reason은 queue_full(대기열 가득)·shutdown(종료
-   * 때 대기열에 남음)·error(검색 쓰기 작업의 예상 못 한 예외)뿐이다.
+   * 때 대기열에 남음, 종료가 시작된 뒤 들어와 거절됨)·error(검색 쓰기 작업의 예상 못 한 예외)뿐이다.
    */
   public void writesDropped(String reason, int count) {
     registry
         .counter("loakraken.character.writes.dropped", "reason", droppedReason(reason))
         .increment(count);
+  }
+
+  /** 카드 작업자 대기열에 든 쓰기 수(loakraken.character.writes.queue, 게이지). 태그 없음. */
+  public void writesQueue(java.util.Collection<?> queue) {
+    io.micrometer.core.instrument.Gauge.builder(
+            "loakraken.character.writes.queue", queue, java.util.Collection::size)
+        .strongReference(true)
+        .register(registry);
   }
 
   static final java.util.Set<String> DROPPED_REASONS =

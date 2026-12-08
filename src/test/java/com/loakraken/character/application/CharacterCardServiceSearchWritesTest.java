@@ -1,6 +1,7 @@
 package com.loakraken.character.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -171,6 +172,69 @@ class CharacterCardServiceSearchWritesTest {
     assertThat(dropped("shutdown")).isEqualTo(3);
     release.countDown();
     assertThat(ran).hasValue(0);
+  }
+
+  @Test
+  void 종료가_시작된_뒤_들어온_쓰기는_대기열_가득이_아니라_종료로_센다() throws Exception {
+    service.shutdown();
+    var history = new AtomicInteger();
+    service.recordSearch(() -> true, history::incrementAndGet, details, null, null, FIRST);
+    service.record(details, null, SECOND);
+    assertThat(history).hasValue(0);
+    verify(port, never()).record(any());
+    assertThat(dropped("shutdown")).isEqualTo(2);
+    assertThat(dropped("queue_full")).isZero();
+    assertThat(writes("history", "failure")).isEqualTo(1);
+    assertThat(writes("cards", "failure")).isEqualTo(2);
+  }
+
+  @Test
+  void 대기열에_든_쓰기_수를_게이지로_보인다() throws Exception {
+    var entered = new CountDownLatch(1);
+    service.recordSearch(() -> block(entered), () -> {}, details, null, null, FIRST);
+    assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+    for (int i = 0; i < 3; i++)
+      service.recordSearch(() -> false, () -> {}, details, null, null, SECOND);
+    assertThat(queued()).isEqualTo(3);
+    release.countDown();
+    service.awaitWrites(Duration.ofSeconds(5));
+    assertThat(queued()).isZero();
+  }
+
+  @Test
+  void 대기열_크기는_설정을_따르고_1보다_작으면_만들지_않는다() throws Exception {
+    var small = service(2);
+    try {
+      var entered = new CountDownLatch(1);
+      small.recordSearch(() -> block(entered), () -> {}, details, null, null, FIRST);
+      assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+      for (int i = 0; i < 3; i++)
+        small.recordSearch(() -> false, () -> {}, details, null, null, SECOND);
+      assertThat(dropped("queue_full")).isEqualTo(1);
+    } finally {
+      release.countDown();
+      small.shutdown();
+    }
+    assertThatThrownBy(() -> service(0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("character.writes-queue-capacity");
+  }
+
+  private CharacterCardService service(int queueCapacity) {
+    return new CharacterCardService(
+        port,
+        mock(EquipmentSummaryPort.class),
+        policy,
+        new CharacterMetrics(registry),
+        mock(CombatPowerSimulationService.class),
+        mock(ArkGridEfficiencyService.class),
+        mock(BraceletRealService.class),
+        mock(ArkGridRealService.class),
+        queueCapacity);
+  }
+
+  private double queued() {
+    return registry.get("loakraken.character.writes.queue").gauge().value();
   }
 
   private boolean block(CountDownLatch entered) {

@@ -241,6 +241,100 @@ class CharacterQueryServiceTest {
     assertThat(registry.find("loakraken.character.searches").counter()).isNull();
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"off", "true", "On", ""})
+  void 검색_쓰기_스위치가_정확히_on이_아니면_요청_스레드에서_처리정지_확인_이력_카드_순서로_예전처럼_쓴다(String value) {
+    var port = mock(CharacterDetailsPort.class);
+    var summaries = mock(CharacterPublicSummaryPort.class);
+    when(port.fetchArmory("모험가")).thenReturn(fetched);
+    var service =
+        new CharacterQueryService(
+            port,
+            new MemoryCache(),
+            clock,
+            snapshots,
+            metrics,
+            history,
+            cards,
+            new CharacterStopList(summaries),
+            null,
+            StopListLookups.allow(),
+            value);
+    service.search(new SearchCharacterCommand("모험가", false));
+    var order = inOrder(summaries, history, cards);
+    order.verify(summaries).excluded("모험가", "루페온");
+    order.verify(history).record(profile, clock.instant());
+    order
+        .verify(cards)
+        .record(
+            org.mockito.ArgumentMatchers.eq(details),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq(clock.instant()));
+    verify(cards, never())
+        .recordSearch(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
+  void 검색_쓰기_스위치가_on이면_응답_전에_처리정지_확인도_이력도_하지_않고_작업자에_한_작업으로_넘긴다() {
+    var port = mock(CharacterDetailsPort.class);
+    var summaries = mock(CharacterPublicSummaryPort.class);
+    when(port.fetchArmory("모험가")).thenReturn(fetched);
+    var service =
+        new CharacterQueryService(
+            port,
+            new MemoryCache(),
+            clock,
+            snapshots,
+            metrics,
+            history,
+            cards,
+            new CharacterStopList(summaries),
+            null,
+            StopListLookups.allow(),
+            "on");
+    var result = service.search(new SearchCharacterCommand("모험가", false));
+    assertThat(result.details()).isEqualTo(details);
+    verifyNoInteractions(summaries, history);
+    verify(cards, never())
+        .record(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+    var recordable = org.mockito.ArgumentCaptor.forClass(java.util.function.BooleanSupplier.class);
+    var write = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+    verify(cards, times(1))
+        .recordSearch(
+            recordable.capture(),
+            write.capture(),
+            org.mockito.ArgumentMatchers.eq(details),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq(clock.instant()));
+    // 넘긴 작업이 같은 캐릭터로 처리정지를 확인하고 같은 관측 시각으로 이력을 쓴다.
+    assertThat(recordable.getValue().getAsBoolean()).isTrue();
+    verify(summaries).excluded("모험가", "루페온");
+    write.getValue().run();
+    verify(history).record(profile, clock.instant());
+    // 캐시 적중은 쓰기를 다시 넘기지 않는다.
+    service.search(new SearchCharacterCommand("모험가", false));
+    verify(cards, times(1))
+        .recordSearch(
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+  }
+
   private static final class MemoryCache implements CharacterCache {
     final ConcurrentHashMap<String, CharacterResult> summaries = new ConcurrentHashMap<>();
     final ConcurrentHashMap<String, CharacterResult> armories = new ConcurrentHashMap<>();

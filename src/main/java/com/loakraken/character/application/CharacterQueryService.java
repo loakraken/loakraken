@@ -19,6 +19,10 @@ public class CharacterQueryService {
   private final CharacterStopList stopList;
   private final ArkGridRealService arkGridReal;
   private final StopListLookups lookups;
+
+  /** 검색 쓰기를 작업자로 옮기는 스위치(character.search-writes-async, 정확히 on일 때만). 끄면 요청 스레드에서 예전 그대로 쓴다. */
+  private final boolean searchWritesAsync;
+
   private final SingleFlight<CharacterResult> searches = new SingleFlight<>();
   private final SingleFlight<CharacterSiblingsResult> siblingQueries = new SingleFlight<>();
 
@@ -58,7 +62,6 @@ public class CharacterQueryService {
         StopListLookups.allow());
   }
 
-  @org.springframework.beans.factory.annotation.Autowired
   public CharacterQueryService(
       CharacterDetailsPort detailsPort,
       CharacterCache cache,
@@ -70,6 +73,38 @@ public class CharacterQueryService {
       CharacterStopList stopList,
       ArkGridRealService arkGridReal,
       StopListLookups lookups) {
+    this(
+        detailsPort,
+        cache,
+        clock,
+        snapshots,
+        metrics,
+        history,
+        cards,
+        stopList,
+        arkGridReal,
+        lookups,
+        "off");
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public CharacterQueryService(
+      CharacterDetailsPort detailsPort,
+      CharacterCache cache,
+      Clock clock,
+      CharacterSnapshotCommandService snapshots,
+      CharacterMetrics metrics,
+      CharacterHistoryService history,
+      CharacterCardService cards,
+      CharacterStopList stopList,
+      ArkGridRealService arkGridReal,
+      StopListLookups lookups,
+      @org.springframework.beans.factory.annotation.Value("${character.search-writes-async:off}")
+          String searchWritesAsync) {
+    this.searchWritesAsync = "on".equals(searchWritesAsync);
+    // 배포 뒤 스위치가 들어갔는지 기동 로그 한 줄로 본다.
+    org.slf4j.LoggerFactory.getLogger(CharacterQueryService.class)
+        .info("event=character_search_writes async={}", this.searchWritesAsync);
     this.lookups = lookups;
     this.arkGridReal = arkGridReal;
     this.detailsPort = detailsPort;
@@ -228,6 +263,18 @@ public class CharacterQueryService {
                       if (!shared()) return result;
                       cache.saveArmory(name, result);
                       var profile = fetched.details().profile();
+                      if (searchWritesAsync) {
+                        // 처리정지 확인·관측 이력·카드를 작업자의 작업 하나로 넘긴다(응답은 기다리지 않음). 순서는 요청 스레드에서와 같다.
+                        cards.recordSearch(
+                            () ->
+                                stopList.recordable(profile.characterName(), profile.serverName()),
+                            () -> history.record(profile, now),
+                            fetched.details(),
+                            fetched.krakenScoreInput(),
+                            fetched.shapeVerdict(),
+                            now);
+                        return result;
+                      }
                       if (stopList.recordable(profile.characterName(), profile.serverName())) {
                         history.record(profile, now);
                         cards.record(

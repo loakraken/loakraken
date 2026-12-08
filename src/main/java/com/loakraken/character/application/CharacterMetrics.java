@@ -80,6 +80,34 @@ public class CharacterMetrics {
         .increment();
   }
 
+  /**
+   * 버린 캐릭터 쓰기 수(loakraken.character.writes.dropped{reason}). reason은 queue_full(대기열 가득)·shutdown(종료
+   * 때 대기열에 남음)·error(검색 쓰기 작업의 예상 못 한 예외)뿐이다.
+   */
+  public void writesDropped(String reason, int count) {
+    registry
+        .counter("loakraken.character.writes.dropped", "reason", droppedReason(reason))
+        .increment(count);
+  }
+
+  static final java.util.Set<String> DROPPED_REASONS =
+      java.util.Set.of("queue_full", "shutdown", "error");
+
+  static String droppedReason(String reason) {
+    return reason != null && DROPPED_REASONS.contains(reason) ? reason : "other";
+  }
+
+  /**
+   * 검색 쓰기 지연(loakraken.character.search_writes.delay): 작업자 대기열에 넣은 때부터 관측 이력 쓰기가 끝난 때까지. 웹 기록 탭이
+   * 이력을 묻는 때와 견준다. 분포는 히스토그램 버킷으로 낸다(다른 타이머와 같음).
+   */
+  public void searchWriteDelay(java.time.Duration delay) {
+    io.micrometer.core.instrument.Timer.builder("loakraken.character.search_writes.delay")
+        .publishPercentileHistogram()
+        .register(registry)
+        .record(delay);
+  }
+
   public void popular(boolean success) {
     registry
         .counter("loakraken.character.popular.writes", "outcome", success ? "success" : "failure")

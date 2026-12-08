@@ -389,6 +389,7 @@ class SpecUpMarketReadsIntegrationTest {
     doThrow(down).when(marketCache).findRelicBookIcons();
     doReturn(Optional.empty()).when(auctionStore).findCellsUnlessError(anyList());
     doReturn(Optional.empty()).when(auctionStore).findLastCellUnlessError(anyString());
+    doReturn(Optional.empty()).when(auctionStore).findLastCellsUnlessError(anyList());
 
     assertThat(list()).isEqualTo(emptyList);
     assertThat(rows()).isEqualTo(emptyRows);
@@ -433,6 +434,9 @@ class SpecUpMarketReadsIntegrationTest {
       org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
           .when(auctionStore)
           .findLastCellUnlessError(anyString());
+      org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
+          .when(auctionStore)
+          .findLastCellsUnlessError(anyList());
       org.mockito.Mockito.doAnswer(stalled("gems", Optional.empty()))
           .when(auctionStore)
           .findCell(anyString());

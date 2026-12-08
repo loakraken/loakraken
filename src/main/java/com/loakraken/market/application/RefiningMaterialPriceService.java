@@ -52,11 +52,24 @@ public class RefiningMaterialPriceService {
    * 읽는다(PM 총괄 12-07 S9a).
    */
   public Optional<Optional<Prices>> cachedUnlessError() {
+    return cachedUnlessError(cache);
+  }
+
+  /** {@link #cachedUnlessError()}와 같고, 스냅숏을 source(요청 하나의 스냅숏 묶음, #1418)에서 읽는다. */
+  public Optional<Optional<Prices>> cachedUnlessError(MarketSnapshotSource source) {
     try {
-      return Optional.of(cache.findRefiningMaterials().map(RefiningMaterialPriceService::prices));
+      return Optional.of(source.findRefiningMaterials().map(RefiningMaterialPriceService::prices));
     } catch (RuntimeException exception) {
       return Optional.empty();
     }
+  }
+
+  /**
+   * 요청 하나의 시세 스냅숏 묶음(#1418): 재련 재료·유물 각인서·젬 교체 순위 스캔을 처음 쓸 때 저장소 왕복 한 번에 읽는다. 만들 때는 읽지 않는다. 캐시가 없으면
+   * null(하나씩 읽는 지금 길).
+   */
+  public MarketSnapshotSource snapshotBatch() {
+    return cache == null ? null : cache.snapshotBatch();
   }
 
   /** 예열용: 한 탭의 한 페이지를 공식 API에서 새로 받는다. */

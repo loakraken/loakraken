@@ -51,7 +51,12 @@ public class RelicBookPriceService {
    * 없음). price·icon·observedAt은 이 서비스의 같은 이름 메서드와 같은 값을 낸다.
    */
   public Snapshot snapshot() {
-    return new Snapshot(cache, lastIndex);
+    return new Snapshot(cache, cache, lastIndex);
+  }
+
+  /** {@link #snapshot()}과 같고, 시세 스캔을 source(요청 하나의 스냅숏 묶음, #1418)에서 읽는다. 아이콘은 지금처럼 캐시에서 읽는다. */
+  public Snapshot snapshot(MarketSnapshotSource source) {
+    return new Snapshot(cache, source, lastIndex);
   }
 
   /** 마지막으로 만든 이름 색인(스캔 객체가 같으면 다시 씀). 시세 스냅숏 기억이 같은 글에 같은 스캔 객체를 주므로 예열 한 번에 한 번 만든다. */
@@ -84,6 +89,7 @@ public class RelicBookPriceService {
   /** 요청 하나의 각인서 시세 스캔과 마지막으로 본 아이콘(처음 쓸 때 한 번 읽음). */
   public static class Snapshot {
     private final MarketCache cache;
+    private final MarketSnapshotSource source;
     private final java.util.concurrent.atomic.AtomicReference<Index> shared;
     private boolean scanRead;
     private boolean scanFailed;
@@ -94,11 +100,15 @@ public class RelicBookPriceService {
     private java.util.Map<String, String> icons;
 
     protected Snapshot(MarketCache cache) {
-      this(cache, new java.util.concurrent.atomic.AtomicReference<>());
+      this(cache, cache, new java.util.concurrent.atomic.AtomicReference<>());
     }
 
-    private Snapshot(MarketCache cache, java.util.concurrent.atomic.AtomicReference<Index> shared) {
+    private Snapshot(
+        MarketCache cache,
+        MarketSnapshotSource source,
+        java.util.concurrent.atomic.AtomicReference<Index> shared) {
       this.cache = cache;
+      this.source = source;
       this.shared = shared;
     }
 
@@ -123,7 +133,7 @@ public class RelicBookPriceService {
       if (!scanRead) {
         scanRead = true;
         try {
-          scan = cache.findRelicBooks();
+          scan = source.findRelicBooks();
         } catch (RuntimeException exception) {
           scanFailed = true;
         }

@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
-public interface MarketCache {
+public interface MarketCache extends MarketSnapshotSource {
   Optional<MarketResult> findPrices(MarketSource source, MarketSearch search);
 
   void savePrices(MarketResult result);
@@ -93,6 +93,14 @@ public interface MarketCache {
   /** T4 재련 재료 시세 스캔(L30 후속). 키 TTL이 지났으면 없다. */
   default Optional<RefiningMaterialScan> findRefiningMaterials() {
     return Optional.empty();
+  }
+
+  /**
+   * 요청 하나가 쓰는 시세 스냅숏 세 개의 묶음(#1418). 만들 때는 읽지 않는다. 값·지표·읽기 실패는 이 캐시에서 하나씩 읽은 것과 같다. 기본은 이 캐시
+   * 그대로(하나씩 읽음)이고, 저장소 구현은 셋을 처음 쓸 때 왕복 한 번에 읽는다.
+   */
+  default MarketSnapshotSource snapshotBatch() {
+    return this;
   }
 
   default void saveRefiningMaterials(RefiningMaterialScan scan, java.time.Duration ttl) {}

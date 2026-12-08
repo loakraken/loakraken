@@ -9,8 +9,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.loakraken.market.application.ArkGridGemPriceService;
+import com.loakraken.market.application.ArkGridGemPriceSource;
 import com.loakraken.market.application.AuctionPort.AuctionCell;
 import com.loakraken.market.application.MarketAuctionService;
+import com.loakraken.market.application.MarketSnapshotSource;
 import com.loakraken.market.application.RefiningMaterialPriceService;
 import com.loakraken.market.application.RelicBookPriceService;
 import java.time.Instant;
@@ -179,6 +181,41 @@ class SpecUpMarketReadsTest {
     verify(core, times(2)).gemPricesUnlessError();
     verify(auctions, times(3)).cachedGems();
     verify(materials, times(2)).cached();
+  }
+
+  @Test
+  void 시세_스냅숏_셋은_한_벌의_묶음에서_읽고_새_한_벌은_새_묶음을_쓴다() {
+    var batch = mock(MarketSnapshotSource.class);
+    var next = mock(MarketSnapshotSource.class);
+    when(materials.snapshotBatch()).thenReturn(batch, next);
+    when(materials.cachedUnlessError(batch)).thenReturn(Optional.of(prices(0)));
+    when(core.gemPricesUnlessError(batch)).thenReturn(Optional.of(gemPrices(900)));
+    var snapshot = mock(RelicBookPriceService.Snapshot.class);
+    when(books.snapshot(batch)).thenReturn(snapshot);
+
+    assertThat(reads.materials()).isEqualTo(prices(0));
+    assertThat(reads.books()).isSameAs(snapshot);
+    assertThat(reads.gemPrices()).isEqualTo(gemPrices(900));
+    // 한 벌에 묶음 하나: 세 저장소가 같은 묶음을 쓰고, 하나씩 읽는 길은 부르지 않는다.
+    verify(materials, times(1)).snapshotBatch();
+    verify(materials, never()).cachedUnlessError();
+    verify(books, never()).snapshot();
+    verify(core, never()).gemPricesUnlessError();
+
+    when(materials.cachedUnlessError(next)).thenReturn(Optional.of(prices(1)));
+    assertThat(reads.fresh().materials()).as("새 한 벌은 새 묶음으로 새로 읽는다").isEqualTo(prices(1));
+    verify(materials, times(2)).snapshotBatch();
+  }
+
+  @Test
+  void 젬_교체_코어_비용은_묶음을_젬_시세_출처에_넘긴다() {
+    var source = mock(ArkGridGemPriceSource.class);
+    var batch = mock(MarketSnapshotSource.class);
+    when(source.cachedPricesUnlessError(batch)).thenReturn(Optional.of(gemPrices(900)));
+
+    assertThat(new GemSwapCorePointPricing(null, source).gemPricesUnlessError(batch))
+        .contains(gemPrices(900));
+    verify(source, never()).cachedPricesUnlessError();
   }
 
   @Test

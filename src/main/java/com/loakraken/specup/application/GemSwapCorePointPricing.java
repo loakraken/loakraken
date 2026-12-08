@@ -100,6 +100,12 @@ class GemSwapCorePointPricing implements CorePointPricing {
   }
 
   @Override
+  public Optional<List<ArkGridGemPriceService.Price>> gemPricesUnlessError(
+      com.loakraken.market.application.MarketSnapshotSource source) {
+    return prices.cachedPricesUnlessError(source);
+  }
+
+  @Override
   public List<ArkGridGemPriceService.Price> gemPrices() {
     return prices.cachedPrices();
   }

@@ -15,6 +15,8 @@ import java.util.Optional;
  *   <li>쓰지 않은 저장소는 읽지 않는다. 만들 때는 아무것도 읽지 않으므로 막기 확인 뒤에 처음 읽힌다.
  *   <li>읽다 실패하면(저장소 오류·시간 초과) 그 저장소는 아무것도 두지 않고, 그 요청의 그 저장소 읽기는 지금처럼 부를 때마다 따로 읽는다.
  *   <li>만든 뒤 지문(guideSignature 4인자)은 이것을 쓰지 않고 새로 읽는다.
+ *   <li>시세 스냅숏 세 개(재련 재료, 각인서 시세, 젬 교체 순위 스캔)는 그 가운데 하나를 처음 쓸 때 저장소 왕복 한 번에 함께 읽는다(#1418). 키마다
+ *       값·지표·실패는 하나씩 읽을 때와 같고, 묶음 읽기가 실패하면 키마다 지금처럼 읽는다. 새 한 벌은 새 묶음을 쓴다.
  * </ul>
  */
 final class SpecUpMarketReads {
@@ -22,6 +24,11 @@ final class SpecUpMarketReads {
   private final RefiningMaterialPriceService materials;
   private final RelicBookPriceService books;
   private final CorePointPricing core;
+
+  /** 이 한 벌의 시세 스냅숏 묶음(#1418). 처음 쓸 때 받는다. 재련 재료 서비스가 없거나 묶음을 주지 않으면 null(하나씩 읽음). */
+  private com.loakraken.market.application.MarketSnapshotSource snapshots;
+
+  private boolean snapshotsTaken;
 
   private List<MarketAuctionService.GemCell> gems;
   private boolean gemsUncached;
@@ -41,6 +48,15 @@ final class SpecUpMarketReads {
     this.materials = materials;
     this.books = books;
     this.core = core;
+  }
+
+  /** 이 한 벌의 시세 스냅숏 묶음(처음 부를 때 받음, 받을 때는 읽지 않음). */
+  private com.loakraken.market.application.MarketSnapshotSource snapshots() {
+    if (!snapshotsTaken) {
+      snapshotsTaken = true;
+      snapshots = materials == null ? null : materials.snapshotBatch();
+    }
+    return snapshots;
   }
 
   /**
@@ -84,7 +100,8 @@ final class SpecUpMarketReads {
   synchronized Optional<RefiningMaterialPriceService.Prices> materials() {
     if (refine != null) return refine;
     if (!refineUncached) {
-      var read = materials.cachedUnlessError();
+      var batch = snapshots();
+      var read = batch == null ? materials.cachedUnlessError() : materials.cachedUnlessError(batch);
       if (read.isPresent()) return refine = read.get();
       refineUncached = true;
     }
@@ -93,7 +110,10 @@ final class SpecUpMarketReads {
 
   /** 각인서 시세 스냅숏. 읽다 실패한 스냅숏은 다음 읽기에 넘기지 않고 새로 받는다. */
   synchronized RelicBookPriceService.Snapshot books() {
-    if (bookPrices == null || bookPrices.failed()) bookPrices = books.snapshot();
+    if (bookPrices == null || bookPrices.failed()) {
+      var batch = snapshots();
+      bookPrices = batch == null ? books.snapshot() : books.snapshot(batch);
+    }
     return bookPrices;
   }
 
@@ -110,7 +130,8 @@ final class SpecUpMarketReads {
     if (gemPrices != null) return gemPrices;
     if (core == null) return List.of();
     if (!gemPricesUncached) {
-      var read = core.gemPricesUnlessError();
+      var batch = snapshots();
+      var read = batch == null ? core.gemPricesUnlessError() : core.gemPricesUnlessError(batch);
       if (read.isPresent()) return gemPrices = read.get();
       gemPricesUncached = true;
     }

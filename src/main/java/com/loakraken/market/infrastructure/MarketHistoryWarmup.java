@@ -147,6 +147,19 @@ class MarketHistoryWarmup {
     }
   }
 
+  /**
+   * 재련 재료 시세를 저장했다고 알린다(스펙업이 최근 쓴 단계 풀이를 새 시세로 미리 채운다). 듣는 쪽은 일을 넘기기만 하고, 실패해도 예열을 멈추지 않게 예외를 삼키고
+   * 종류만 남긴다.
+   */
+  private void stored(Instant observedAt) {
+    try {
+      events.publishEvent(
+          new com.loakraken.market.application.RefiningMaterialPricesStored(observedAt));
+    } catch (RuntimeException exception) {
+      log.warn("재련 재료 시세 저장 알림에 실패했습니다. exceptionType={}", exception.getClass().getName());
+    }
+  }
+
   /** 마지막 성공 시각(epoch 초) 게이지(#143). 0이면 이 인스턴스에서 아직 성공하지 않았다. */
   private static void gauge(
       MeterRegistry registry, String job, java.util.concurrent.atomic.AtomicLong value) {
@@ -348,6 +361,7 @@ class MarketHistoryWarmup {
         new com.loakraken.market.application.RefiningMaterialScan(
             observedAt == null ? now : observedAt, items),
         refiningMaterialProperties.cacheTtl());
+    stored(observedAt == null ? now : observedAt);
     publish(
         observedAt == null ? now : observedAt,
         refiningMaterialProperties.interval(),

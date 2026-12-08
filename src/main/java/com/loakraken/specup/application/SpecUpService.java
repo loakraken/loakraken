@@ -65,6 +65,15 @@ public class SpecUpService {
    */
   private final org.springframework.core.env.Environment environment;
 
+  /** 단계 풀이 다시 채우기 스위치(PM 총괄 12-09 컷 3 [A]). 정확히 on일 때만 켠다. 그 밖의 값(없음 포함)은 지금과 같다. */
+  static final String STAGE_REWARM = "spec-up.stage-rewarm.enabled";
+
+  /**
+   * 최근 쓴 단계(등급·부위·단계). 스위치가 켜져 있을 때만 있고, 꺼져 있으면 null이라 적지 않는다(지금과 같음). 예열이 재련 재료 시세를 저장하면 {@link
+   * StageOptimumRewarm}이 꺼내 새 시세로 미리 푼다.
+   */
+  private final RecentStages recentStages;
+
   /** 빈 칸 후보 레벨: 기본 공격력 %가 확인된 6~10레벨만(1~5레벨은 계수표에 근거가 없어 계산하지 않는다). */
   static final int EMPTY_SLOT_MIN_LEVEL = 6;
 
@@ -100,6 +109,8 @@ public class SpecUpService {
     this.enabled = enabled;
     this.environment = environment;
     this.meters = meters;
+    this.recentStages =
+        "on".equals(environment.getProperty(STAGE_REWARM)) ? new RecentStages() : null;
     // 모르는 값은 시작 때 경고 한 줄만(시작을 막지 않음, 지금과 같음). 값은 다른 스위치와 함께 시작할 때 한 번 읽는다(S12).
     var atStart = removedKinds(environment);
     if (!atStart.ignored().isEmpty())
@@ -2346,12 +2357,8 @@ public class SpecUpService {
       var stagePrices = vambracePrices(rule, unitPrices);
       if (stagePrices == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
-      var optimal =
-          stageCache(stagePrices)
-              .get(
-                  vambraceKey(rule, stagePrices),
-                  () -> com.loakraken.refining.domain.RefiningOptimal.calculate(rule, stagePrices))
-              .orElse(null);
+      recordStage(StageRecipe.vambrace(stage), stagePrices);
+      var optimal = vambraceOptimal(rule, stagePrices, () -> {}).orElse(null);
       if (optimal == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
       breath |= optimal.usesBreath();
@@ -2624,18 +2631,11 @@ public class SpecUpService {
     boolean breath = false;
     for (int stage = refine + 1; stage <= target; stage++) {
       var rule = track.stage(stage);
-      double goldRate =
-          grade == RefiningRules.Grade.UPHWA && stage <= GROWTH_SUPPORT_MAX_STAGE ? 0.8 : 1;
+      double goldRate = goldRate(grade, stage);
       var stagePrices = stagePrices(rule, unitPrices);
       if (stagePrices == null) return pending(grade, type, refine, target, unitPrices);
-      var optimal =
-          stageCache(stagePrices)
-              .get(
-                  optimalKey(grade, type, rule, goldRate, stagePrices),
-                  () ->
-                      RefiningOptimal.calculate(
-                          rule, goldRate, stagePrices, rule.breath() != null, rule.book() != null))
-              .orElse(null);
+      recordStage(new StageRecipe(grade, type, stage), stagePrices);
+      var optimal = refineOptimal(grade, type, rule, goldRate, stagePrices, () -> {}).orElse(null);
       if (optimal == null) return pending(grade, type, refine, target, unitPrices);
       breath |= optimal.usesBreath();
       double attempts = optimal.expectedAttempts();
@@ -2682,6 +2682,106 @@ public class SpecUpService {
 
   /** 업화 성장 지원(골드 20% 할인)이 붙는 마지막 단계(재련 계획과 같음). */
   static final int GROWTH_SUPPORT_MAX_STAGE = 18;
+
+  /** 단계 골드 비율: 업화 18단계까지는 성장 지원 20% 할인. */
+  static double goldRate(RefiningRules.Grade grade, int stage) {
+    return grade == RefiningRules.Grade.UPHWA && stage <= GROWTH_SUPPORT_MAX_STAGE ? 0.8 : 1;
+  }
+
+  /** 일반 재련 단계 풀이. 목록·줄 상세와 다시 채우기가 같은 키·같은 계산을 쓴다. solving은 이 호출이 직접 풀 때만 부른다. */
+  private java.util.Optional<RefiningOptimal.Result> refineOptimal(
+      RefiningRules.Grade grade,
+      RefiningRules.EquipmentType type,
+      RefiningRules.Stage rule,
+      double goldRate,
+      java.util.Map<String, BigDecimal> stagePrices,
+      Runnable solving) {
+    return stageCache(stagePrices)
+        .get(
+            optimalKey(grade, type, rule, goldRate, stagePrices),
+            () -> {
+              solving.run();
+              return RefiningOptimal.calculate(
+                  rule, goldRate, stagePrices, rule.breath() != null, rule.book() != null);
+            });
+  }
+
+  /** 팔 보호구 단계 풀이(목록·줄 상세와 다시 채우기가 같이 쓴다). solving은 이 호출이 직접 풀 때만 부른다. */
+  private java.util.Optional<RefiningOptimal.Result> vambraceOptimal(
+      com.loakraken.refining.domain.VambraceRules.Stage rule,
+      java.util.Map<String, BigDecimal> stagePrices,
+      Runnable solving) {
+    return stageCache(stagePrices)
+        .get(
+            vambraceKey(rule, stagePrices),
+            () -> {
+              solving.run();
+              return RefiningOptimal.calculate(rule, stagePrices);
+            });
+  }
+
+  /**
+   * 공유 캐시로 푸는 단계만 적는다(0골드 묶음 풀이는 요청마다 값이 달라 미리 풀지 않는다). 스위치가 꺼져 있으면 아무것도 하지 않는다. 다시 채우기는 이것을 부르지
+   * 않는다(스스로 쓴 단계를 다시 적지 않게).
+   */
+  private void recordStage(StageRecipe recipe, java.util.Map<String, BigDecimal> stagePrices) {
+    if (recentStages != null && stageCache(stagePrices) == optimalCache)
+      recentStages.record(recipe);
+  }
+
+  /** 단계 풀이 다시 채우기가 켜져 있는가(시작할 때 정해진다). */
+  boolean stageRewarmEnabled() {
+    return recentStages != null;
+  }
+
+  /** 지난번 뒤에 쓴 단계를 많이 쓴 순서로 꺼내고 비운다. 꺼져 있으면 빈 목록. */
+  List<StageRecipe> drainRecentStages() {
+    return recentStages == null ? List.of() : recentStages.drain();
+  }
+
+  /**
+   * 다시 채울 단계: 등급·부위·목표 단계. 시세는 넣지 않는다(다시 채울 때 예열이 저장한 새 시세로 키를 만든다). grade가 null이면 팔 보호구(단계표가 하나라
+   * 부위도 없다).
+   */
+  record StageRecipe(RefiningRules.Grade grade, RefiningRules.EquipmentType type, int stage) {
+    static StageRecipe vambrace(int stage) {
+      return new StageRecipe(null, null, stage);
+    }
+  }
+
+  /** 단계 하나를 미리 푼 결과: 직접 풂, 이미 캐시에 있음, 필요한 시세가 없어 풀지 않음. */
+  enum Rewarm {
+    SOLVED,
+    CACHED,
+    PENDING
+  }
+
+  /**
+   * 단계 하나를 주어진 시세(예열이 저장한 값)로 공유 캐시에 미리 푼다. 목록·줄 상세와 같은 시세 고르기·같은 키·같은 계산이라, 같은 시세면 요청이 같은 값을 캐시에서
+   * 꺼낸다. 공식 API를 부르지 않는다.
+   */
+  Rewarm rewarmStage(StageRecipe recipe, RefiningMaterialPriceService.Prices prices) {
+    var solved = new java.util.concurrent.atomic.AtomicBoolean();
+    if (recipe.grade() == null) {
+      if (vambrace == null) return Rewarm.PENDING;
+      var rule = vambrace.stage(recipe.stage());
+      var stagePrices = vambracePrices(rule, prices);
+      if (stagePrices == null || stageCache(stagePrices) != optimalCache) return Rewarm.PENDING;
+      vambraceOptimal(rule, stagePrices, () -> solved.set(true));
+    } else {
+      var rule = plans.rules().track(recipe.grade(), recipe.type()).stage(recipe.stage());
+      var stagePrices = stagePrices(rule, prices);
+      if (stagePrices == null || stageCache(stagePrices) != optimalCache) return Rewarm.PENDING;
+      refineOptimal(
+          recipe.grade(),
+          recipe.type(),
+          rule,
+          goldRate(recipe.grade(), recipe.stage()),
+          stagePrices,
+          () -> solved.set(true));
+    }
+    return solved.get() ? Rewarm.SOLVED : Rewarm.CACHED;
+  }
 
   private RefineBreakdown pending(
       RefiningRules.Grade grade,

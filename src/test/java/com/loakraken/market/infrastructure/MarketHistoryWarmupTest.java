@@ -490,6 +490,38 @@ class MarketHistoryWarmupTest {
     verifyNoInteractions(refiningMaterials);
   }
 
+  @Test
+  void 재련_재료_시세를_저장하면_저장했다고_알리고_알림이_실패해도_예열은_계속한다() {
+    refiningMaterialProperties =
+        new RefiningMaterialWarmupProperties(true, Duration.ofMinutes(10), 5);
+    when(refiningMaterials.fetchPage(any(), anyInt()))
+        .thenAnswer(invocation -> page(invocation.getArgument(1), 3));
+    var order = org.mockito.Mockito.inOrder(refiningMaterials);
+    warmup("key", List.of()).warmRefiningMaterialPages();
+    order.verify(refiningMaterials).save(any(), eq(Duration.ofMinutes(30)));
+    assertThat(published)
+        .filteredOn(com.loakraken.market.application.RefiningMaterialPricesStored.class::isInstance)
+        .singleElement()
+        .isEqualTo(new com.loakraken.market.application.RefiningMaterialPricesStored(clock.now));
+    // 저장 알림이 시세 관측 알림보다 먼저다(저장한 직후).
+    assertThat(published.getFirst())
+        .isInstanceOf(com.loakraken.market.application.RefiningMaterialPricesStored.class);
+
+    clock.now = clock.now.plus(Duration.ofMinutes(11));
+    var failing =
+        warmup(
+            "key",
+            List.of(),
+            100,
+            event -> {
+              throw new IllegalStateException("듣는 쪽 실패");
+            });
+    org.assertj.core.api.Assertions.assertThatCode(failing::warmRefiningMaterialPages)
+        .doesNotThrowAnyException();
+    verify(refiningMaterials, times(2)).save(any(), eq(Duration.ofMinutes(30)));
+    assertThat(count("refreshed")).isEqualTo(2);
+  }
+
   private MarketResult page(int page, int total) {
     var items = new java.util.ArrayList<MarketPrice>();
     for (int i = (page - 1) * 10; i < Math.min(page * 10, total); i++)

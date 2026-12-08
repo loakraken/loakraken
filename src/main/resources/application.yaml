@@ -338,6 +338,14 @@ spec-up:
   # 표시·다시 재기까지 처리한 뒤, 계산 검증 판정 뒤 켬.
   polish-path:
     enabled: ${SPEC_UP_POLISH_PATH_ENABLED:false}
+  # 재련 단계 풀이 다시 채우기: 정확히 on일 때만 켠다(그 밖의 값은 지금과 같음). 켜면 예열이 재련 재료 시세를 저장할 때마다(10분) 데몬 스레드 하나가
+  # 지난 실행 뒤에 목록·줄 상세가 쓴 단계를 저장된 새 시세로 미리 풀어 둔다(공식 호출 없음). 실행마다 max-solves번 풀거나 max-time이 지나면
+  # 멈추고, 남은 단계는 요청이 지금처럼 직접 푼다. 지표 loakraken.spec_up.stage_rewarm.keys·run. 85 = 재련 단계표의 모든 단계(무기·방어구 × 업화·전율 × 15 + 팔 보호구 25),
+  # 4초 ≈ 단계 하나 40~45 ms × 85(대역 서버: 18명이 쓴 48단계를 1.94초에 풂).
+  stage-rewarm:
+    enabled: ${SPEC_UP_STAGE_REWARM_ENABLED:off}
+    max-solves: ${SPEC_UP_STAGE_REWARM_MAX_SOLVES:85}
+    max-time: ${SPEC_UP_STAGE_REWARM_MAX_TIME:4s}
 
 # 재련 계획 숨결 OPTIMAL(#754): 화면이 붙을 때(v0.3.4)까지 꺼짐. 꺼져 있으면 breath=OPTIMAL은 400. 캐시에 없는 단계 풀이는 동시에
 # max-concurrent-solves개까지(넘으면 바로 429).

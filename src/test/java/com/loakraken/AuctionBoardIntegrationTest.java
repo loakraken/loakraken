@@ -1,6 +1,7 @@
 package com.loakraken;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -83,6 +84,56 @@ class AuctionBoardIntegrationTest {
     assertThat(auctions.findLastCell(key)).contains(latest);
     assertThat(redis.getExpire("market:v1:auction-last:" + key)).isEqualTo(-1L);
   }
+
+  /**
+   * 속도 조사 12-08: 마지막 값 여러 개를 실제 저장소에서 명령 하나로 읽은 값이 키마다 읽은 값과 같다 — 값 있음, 없음, 읽지 못하는 글. 키 하나가 해시가 아니면
+   * 한 번에 읽기 전체가 실패(빈 값)이고, 그 키를 칸마다 읽어도 실패다.
+   */
+  @Test
+  void 마지막_값_한_번에_읽기는_키마다_읽은_값과_같다() {
+    var first = new AuctionCell(1_200_000L, 5, Instant.parse("2026-12-08T03:00:00Z"));
+    var second = new AuctionCell(700_000L, 2, Instant.parse("2026-12-08T02:00:00Z"));
+    auctions.saveLastCell("gem:batch-a", first);
+    auctions.saveLastCell("gem:batch-c", second);
+    redis.opsForHash().put("market:v1:auction-last:gem:batch-d", "v", "{not json");
+    var keys = List.of("gem:batch-a", "gem:batch-b", "gem:batch-c", "gem:batch-d");
+
+    var lasts = auctions.findLastCellsUnlessError(keys).orElseThrow();
+
+    assertThat(lasts).containsExactly(entry("gem:batch-a", first), entry("gem:batch-c", second));
+    for (var key : keys)
+      assertThat(auctions.findLastCellUnlessError(key))
+          .as(key)
+          .contains(java.util.Optional.ofNullable(lasts.get(key)));
+    assertThat(auctions.findLastCellsUnlessError(List.of())).contains(java.util.Map.of());
+
+    redis.opsForValue().set("market:v1:auction-last:gem:batch-b", "not a hash");
+    assertThat(auctions.findLastCellsUnlessError(keys)).isEmpty();
+    assertThat(auctions.findLastCellUnlessError("gem:batch-b")).isEmpty();
+  }
+
+  /**
+   * 실제 저장소에서 빈 칸 하나의 마지막 값 키가 해시가 아니면: 요청 하나의 시세 읽기는 빈 값(지금도 그 칸에서 실패), 표 읽기는 칸마다 읽기로 돌아가 다른 빈 칸은
+   * 마지막 값을 그대로 보인다(지금과 같음).
+   */
+  @Test
+  void 마지막_값_한_번에_읽기가_실패하면_보석_표는_칸마다_읽는다() {
+    var tenFire = new AuctionQuery(210000, 4, null, "10레벨 겁화의 보석", null, List.of(), 1).key();
+    var nineFire = new AuctionQuery(210000, 4, null, "9레벨 겁화의 보석", null, List.of(), 1).key();
+    var last = new AuctionCell(1_500_000L, 3, Instant.parse("2026-12-08T03:00:00Z"));
+    auctions.saveLastCell(tenFire, last);
+    var healthy = market.cachedGemsUnlessError().orElseThrow();
+    assertThat(healthy.getFirst().cell()).isEqualTo(last);
+    assertThat(healthy.getFirst().stale()).isTrue();
+
+    redis.opsForValue().set("market:v1:auction-last:" + nineFire, "not a hash");
+
+    assertThat(market.cachedGemsUnlessError()).isEmpty();
+    var gems = market.cachedGems();
+    assertThat(gems).isEqualTo(healthy);
+  }
+
+  @Autowired MarketAuctionService market;
 
   @Test
   void 보석_표는_칸을_채워_캐시하고_전날_관측과_비교한다() throws Exception {

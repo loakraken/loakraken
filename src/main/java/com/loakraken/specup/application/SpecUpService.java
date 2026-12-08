@@ -1061,7 +1061,9 @@ public class SpecUpService {
               // 단, 각인서 시세 스캔을 읽었고(관측 시각 있음, 실패 아님) 그 스캔에 매물이 없어 PENDING인 각인서 줄은 시세를 기다리는 줄이 아니라
               // 이 스캔의 답이다. 다시 만들어도 다음 스캔 전까지 같은 줄이 나오고(각인서는 요청 중 채우기가 없음), 다음 스캔은 관측 시각이 키에
               // 있어 새 키가 된다. 그래서 이 줄만 있는 목록은 둔다(#1385).
+              // 각인서 스냅숏이 스캔이나 아이콘을 읽다 실패했으면 어느 목록이든 두지 않는다(아이콘 없이 만든 목록이 남지 않게, 코드 리뷰 #1449 P3).
               if (!pricePending(built, booksScanned(bookPrices))
+                  && !bookPrices.failed()
                   && !reads.failed()
                   && before.equals(
                       guideSignatureAfter(

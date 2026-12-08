@@ -2760,6 +2760,22 @@ public class SpecUpService {
     return recentStages != null;
   }
 
+  /**
+   * 단계표 전체: 등급 트랙(업화·전율의 무기·방어구)의 모든 목표 단계, 그다음 팔 보호구 단계. 기동 뒤 첫 다시 채우기가 아직 적힌 단계가 없을 때도 미리 풀도록 쓴다.
+   * 목록·줄 상세가 쓰는 단계는 모두 이 안에 있다.
+   */
+  List<StageRecipe> allStages() {
+    var all = new ArrayList<StageRecipe>();
+    for (var track : plans.rules().tracks()) {
+      if (track.equipmentType() == RefiningRules.EquipmentType.ARM_GUARD) continue;
+      for (var stage : track.stages())
+        all.add(new StageRecipe(track.grade(), track.equipmentType(), stage.targetStage()));
+    }
+    if (vambrace != null)
+      for (var stage : vambrace.stages()) all.add(StageRecipe.vambrace(stage.targetStage()));
+    return all;
+  }
+
   /** 지난번 뒤에 쓴 단계를 많이 쓴 순서로 꺼내고 비운다. 꺼져 있으면 빈 목록. */
   List<StageRecipe> drainRecentStages() {
     return recentStages == null ? List.of() : recentStages.drain();

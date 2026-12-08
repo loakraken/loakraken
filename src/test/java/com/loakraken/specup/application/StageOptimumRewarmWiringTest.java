@@ -33,6 +33,8 @@ class StageOptimumRewarmWiringTest {
     try (var context = context(specUp, meters)) {
       context.publishEvent(new RefiningMaterialPricesStored(AT));
       verify(specUp, timeout(10_000)).drainRecentStages();
+      // 운영 생성자는 기동 뒤 첫 실행에 단계표 전체를 함께 읽는다.
+      verify(specUp, timeout(10_000)).allStages();
       var rewarm = context.getBean(StageOptimumRewarm.class);
       long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
       while (meters.get("loakraken.spec_up.stage_rewarm.run").timer().count() < 1
@@ -52,6 +54,7 @@ class StageOptimumRewarmWiringTest {
       context.publishEvent(new RefiningMaterialPricesStored(AT));
       Thread.sleep(200);
       assertThat(meters.get("loakraken.spec_up.stage_rewarm.run").timer().count()).isZero();
+      verify(specUp, org.mockito.Mockito.never()).allStages();
     }
   }
 

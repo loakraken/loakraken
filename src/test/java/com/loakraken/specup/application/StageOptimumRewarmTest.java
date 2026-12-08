@@ -234,7 +234,8 @@ class StageOptimumRewarmTest {
             meters,
             1_000,
             Duration.ofMillis(2_500),
-            () -> clock.getAndAdd(TimeUnit.SECONDS.toNanos(1)));
+            () -> clock.getAndAdd(TimeUnit.SECONDS.toNanos(1)),
+            false);
     rewarm.runOnce();
     assertThat(count("solved") + count("cached")).isEqualTo(2);
     assertThat(count("capped")).isEqualTo(recent - 2);
@@ -371,8 +372,105 @@ class StageOptimumRewarmTest {
         new SimpleMeterRegistry());
   }
 
+  /** 기동 뒤 단계표 채우기 없이(적힌 단계만 다시 푸는 시험). */
   private StageOptimumRewarm rewarm(SpecUpService specUp, int maxSolves, Duration maxTime) {
-    return new StageOptimumRewarm(specUp, materials, meters, maxSolves, maxTime);
+    return new StageOptimumRewarm(
+        specUp, materials, meters, maxSolves, maxTime, System::nanoTime, false);
+  }
+
+  /** 운영과 같다: 기동 뒤 첫 실행이 단계표 전체를 함께 푼다. */
+  private StageOptimumRewarm booted(SpecUpService specUp, int maxSolves) {
+    return new StageOptimumRewarm(
+        specUp, materials, meters, maxSolves, Duration.ofMinutes(1), System::nanoTime, true);
+  }
+
+  /** 규칙 파일에서 직접 센 단계표 크기: 업화·전율의 무기·방어구 목표 단계 + 팔 보호구 단계. */
+  private static int tableSize() {
+    int size = VAMBRACE.stages().size();
+    for (var grade : RefiningRules.Grade.values())
+      for (var type :
+          new RefiningRules.EquipmentType[] {
+            RefiningRules.EquipmentType.WEAPON, RefiningRules.EquipmentType.ARMOR
+          }) size += RULES.track(grade, type).stages().size();
+    return size;
+  }
+
+  @Test
+  void 단계표는_등급_트랙의_모든_목표_단계와_팔_보호구_단계이고_겹치지_않는다() {
+    var table = specUp("on", new CountingCache()).allStages();
+    assertThat(table).hasSize(tableSize()).doesNotHaveDuplicates();
+    assertThat(table).contains(SpecUpService.StageRecipe.vambrace(25));
+  }
+
+  @Test
+  void 기동_뒤_첫_실행은_적힌_단계가_없어도_단계표_전체를_미리_풀어_첫_목록이_직접_풀지_않는다() {
+    var cache = new CountingCache();
+    var specUp = specUp("on", cache);
+    var rewarm = booted(specUp, 1_000);
+    store(1);
+    rewarm.runOnce();
+    assertThat(count("solved") + count("cached") + count("pending")).isEqualTo(tableSize());
+    assertThat(count("solved")).isPositive();
+    assertThat(count("capped")).isZero();
+    assertThat(count("failed")).isZero();
+    cache.solves.set(0);
+    var first = list(specUp);
+    assertThat(cache.solves.get()).as("기동 뒤 첫 목록이 직접 푼 단계 수").isZero();
+    assertThat(first).isEqualTo(list(specUp("on", new CountingCache())));
+    // 단계표는 한 번만: 다음 실행은 적힌 단계만 다시 본다.
+    double solved = count("solved");
+    double cached = count("cached");
+    specUp.drainRecentStages();
+    rewarm.runOnce();
+    assertThat(count("solved")).isEqualTo(solved);
+    assertThat(count("cached")).isEqualTo(cached);
+  }
+
+  @Test
+  void 기동_뒤_첫_실행은_적힌_단계를_먼저_풀고_한도에_닿으면_단계표의_나머지를_남은_수로_센다() {
+    var cache = new CountingCache();
+    var specUp = specUp("on", cache);
+    store(1);
+    weapon(specUp);
+    // 적힌 수를 센 뒤 같은 무기 단계를 다시 적는다(캐시에 있어 풀지 않음).
+    int recorded = specUp.drainRecentStages().size();
+    int before = cache.solves.get();
+    weapon(specUp);
+    assertThat(cache.solves.get()).isEqualTo(before);
+    store(2);
+    booted(specUp, recorded).runOnce();
+    assertThat(count("solved")).isEqualTo(recorded);
+    assertThat(count("capped")).isEqualTo(tableSize() - recorded);
+    cache.solves.set(0);
+    weapon(specUp);
+    assertThat(cache.solves.get()).as("적힌 무기 단계가 먼저 풀림").isZero();
+  }
+
+  @Test
+  void 기동_뒤_저장된_시세가_없으면_단계표는_다음_실행에서_푼다() {
+    var cache = new CountingCache();
+    var specUp = specUp("on", cache);
+    var rewarm = booted(specUp, 1_000);
+    rewarm.runOnce();
+    assertThat(count("pending")).isEqualTo(tableSize());
+    assertThat(cache.solves.get()).isZero();
+    store(1);
+    rewarm.runOnce();
+    assertThat(count("solved") + count("cached")).isPositive();
+    cache.solves.set(0);
+    list(specUp);
+    assertThat(cache.solves.get()).isZero();
+  }
+
+  @Test
+  void 스위치가_꺼져_있으면_단계표를_읽지도_풀지도_않는다() {
+    var specUp = mock(SpecUpService.class);
+    when(specUp.stageRewarmEnabled()).thenReturn(false);
+    var rewarm = new StageOptimumRewarm(specUp, materials, meters, 1_000, Duration.ofMinutes(1));
+    rewarm.trigger();
+    rewarm.onStored(new RefiningMaterialPricesStored(AT));
+    verify(specUp).stageRewarmEnabled();
+    verifyNoMoreInteractions(specUp);
   }
 
   private double count(String outcome) {

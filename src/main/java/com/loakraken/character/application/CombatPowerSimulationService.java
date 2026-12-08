@@ -719,10 +719,11 @@ public class CombatPowerSimulationService {
    * 후보마다 다시 계산했다. 한 단계의 결과(다음 상태, 스톤 이유, 전투력 비)는 앞 상태, 변경의 효과(Effect: 값으로 비교하는 기록), 이 계산 모델, 캐릭터
    * 장비(지금 각인·무기 추가 피해)만 읽는다. 그래서 열쇠는 (앞 상태 번호, 효과)다: 앞 상태 번호는 빈 상태(0)에서 같은 단계들을 거쳐 온 상태마다 기억이 매긴
    * 번호라, 같은 번호면 같은 상태다. 상태 전체를 해시하거나 비교하지 않는다(상태로 찾던 첫 방식은 그 비용으로 짧은 경로가 느려졌다). 처음 쓴 장비(loadout)와
-   * 다른 장비로 부르면 기억을 쓰지 않고 계산한다.
+   * 다른 장비로 부르거나 장비가 없으면(null) 기억을 쓰지 않고 계산한다.
    *
    * <p>요청 하나 안에서만 쓴다(GemRatios와 같다). 한도(CAP)까지만 넣고, 그 뒤 단계는 번호 없이(-1) 계산한다. 번호 없는 상태에서 이어지는 단계도 기억을
-   * 쓰지 않는다(재는 중에 지우지 않음). 여러 스레드에서 써도 된다. 시험은 checked()로 만든 기억으로 꺼낼 때마다 다시 계산해 같은지 본다.
+   * 쓰지 않는다(재는 중에 지우지 않음). 여러 스레드에서 써도 된다. 다만 여러 스레드가 동시에 넣으면 한도를 스레드 수만큼 넘을 수 있다(지금은 요청 하나를 한 스레드로
+   * 계산한다). 시험은 checked()로 만든 기억으로 꺼낼 때마다 다시 계산해 같은지 본다.
    */
   public static final class Ratios {
     /** 요청 하나에서 기억하는 단계 수의 한도. */
@@ -800,7 +801,9 @@ public class CombatPowerSimulationService {
     /** 앞 상태 parent에서 효과 effect를 적용한 단계(같은 장비·같은 앞 상태 번호·같은 효과면 처음 계산한 결과). */
     Step step(
         Object loadout, int parent, Object effect, java.util.function.Supplier<Step> compute) {
-      if (parent < 0 || (!owner.compareAndSet(null, loadout) && owner.get() != loadout)) {
+      if (loadout == null
+          || parent < 0
+          || (!owner.compareAndSet(null, loadout) && owner.get() != loadout)) {
         computed.incrementAndGet();
         return compute.get().numbered(-1);
       }

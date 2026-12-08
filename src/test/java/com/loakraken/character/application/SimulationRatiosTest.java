@@ -95,6 +95,26 @@ class SimulationRatiosTest {
   }
 
   @Test
+  void 장비가_없으면_기억을_쓰지_않고_주인도_되지_않는다() {
+    var ratios = ratios(10);
+    var loadout = new Object();
+
+    var none = ratios.step(null, ROOT, new Effect(1), made("a", BigDecimal.ONE));
+    var noneAgain = ratios.step(null, ROOT, new Effect(1), made("b", BigDecimal.ONE));
+    var mine = ratios.step(loadout, ROOT, new Effect(1), made("c", BigDecimal.TWO));
+    var mineAgain = ratios.step(loadout, ROOT, new Effect(1), made("d", BigDecimal.TEN));
+
+    assertThat(none.node()).isEqualTo(-1);
+    assertThat(noneAgain.state()).isEqualTo("b");
+    assertThat(noneAgain.node()).isEqualTo(-1);
+    assertThat(mine.state()).isEqualTo("c");
+    assertThat(mine.node()).isPositive();
+    assertThat(mineAgain).isSameAs(mine);
+    assertThat(calls).hasValue(3);
+    assertThat(ratios.size()).isEqualTo(1);
+  }
+
+  @Test
   void 번호_없는_앞_상태에서는_기억을_쓰지_않는다() {
     var ratios = ratios(10);
     var loadout = new Object();

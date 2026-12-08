@@ -157,7 +157,14 @@ class SpecUpPathSharedModelsIntegrationTest {
     var first = recorded.getFirst().snapshot();
     var fresh = simulator.models(first);
     var gem = Mockito.spy(fresh.gem());
-    var shared = new CombatPowerSimulationService.Models(gem, fresh.refine(), fresh.bracelet());
+    // 단계 기억은 확인 기억으로: 꺼낼 때마다 다시 계산해 기억한 결과와 다르면 실패한다(PM 총괄 12-08 컷 2).
+    var shared =
+        new CombatPowerSimulationService.Models(
+            gem,
+            fresh.refine(),
+            fresh.bracelet(),
+            null,
+            CombatPowerSimulationService.Ratios.checked(gem, fresh.refine(), fresh.bracelet()));
     int replayed = 0;
     for (var call : recorded) {
       if (!call.snapshot().equals(first)) continue;
@@ -181,6 +188,13 @@ class SpecUpPathSharedModelsIntegrationTest {
             .toList();
     assertThat(ratioKeys).isNotEmpty();
     assertThat(ratioKeys).doesNotHaveDuplicates();
+
+    // 단계 기억(PM 총괄 12-08 컷 2): 위에서 모델 하나로 다시 잰 호출은 후보마다 앞 단계를 처음부터 다시 재므로 같은 단계가 거듭 나온다. 결과는 새로 만든
+    // 모델로 잰 것과 같고(위), 꺼낸 단계마다 다시 계산한 결과와 같았으며(확인 기억), 단계는 한 번씩만 계산했고(한도 안), 계산한 것보다 꺼낸 것이 많다.
+    var ratios = shared.ratios();
+    assertThat(ratios.size()).isPositive().isLessThan(CombatPowerSimulationService.Ratios.CAP);
+    assertThat(ratios.computed()).isEqualTo(ratios.size());
+    assertThat(ratios.hits()).isGreaterThan(ratios.computed());
   }
 
   /**

@@ -33,6 +33,7 @@ class SpecUpAdvancedRefineSwitchIntegrationTest {
   @AfterEach
   void 정리() {
     environment.getPropertySources().remove(SWITCH);
+    specUp.rebindSwitchesForTest();
   }
 
   private static CharacterLoadout.Equipment uphwaArmor() {
@@ -49,15 +50,19 @@ class SpecUpAdvancedRefineSwitchIntegrationTest {
   void 꺼져_있으면_상급_재련_비용은_미확정이고_켜면_기대_비용_길로_간다() {
     var item = uphwaArmor();
 
-    var off = specUp.advancedRefineCost(item, 10, 11, Optional.empty(), new Instant[1]);
-    var offKey = specUp.costRuleVersions();
+    var offSwitches = specUp.switches();
+    var off =
+        specUp.advancedRefineCost(item, 10, 11, Optional.empty(), new Instant[1], offSwitches);
+    var offKey = specUp.costRuleVersions(offSwitches);
 
     environment
         .getPropertySources()
         .addFirst(
             new MapPropertySource(SWITCH, Map.of("spec-up.advanced-refine-cost.enabled", "true")));
-    var on = specUp.advancedRefineCost(item, 10, 11, Optional.empty(), new Instant[1]);
-    var onKey = specUp.costRuleVersions();
+    specUp.rebindSwitchesForTest();
+    var onSwitches = specUp.switches();
+    var on = specUp.advancedRefineCost(item, 10, 11, Optional.empty(), new Instant[1], onSwitches);
+    var onKey = specUp.costRuleVersions(onSwitches);
 
     assertThat(off).isEqualTo(SpecUpCost.REFINE_COST_UNCONFIRMED);
     // 켜면 기대 비용 길: 시세 캐시가 없어 PRICE_PENDING(꺼졌을 때와 다른 값).

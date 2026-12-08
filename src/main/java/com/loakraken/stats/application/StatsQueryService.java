@@ -140,6 +140,11 @@ public class StatsQueryService {
     return classBuilds(conditions, classEngraving, limit, braceletMin, ClassBuilds.Fix.NONE);
   }
 
+  /** 지금 데이터 시기의 전투 특성(표시 순서). 빌드 통계 응답의 combatStats(캐시한 결과와 따로 읽는다). */
+  public List<String> combatStats() {
+    return ClassBuilds.combatStats(gameEra.current());
+  }
+
   /** 팔찌 기준: 요청 값(없으면 1680)과 itemLevelMin 중 큰 값. */
   private static BigDecimal braceletMin(StatsConditions conditions, BigDecimal braceletMin) {
     var bracelet =
@@ -180,7 +185,7 @@ public class StatsQueryService {
               fix.isEmpty()
                   ? page.samples()
                   : page.samples().stream()
-                      .filter(sample -> fix.matches(sample, effectiveBracelet))
+                      .filter(sample -> fix.matches(sample, effectiveBracelet, gameEra.current()))
                       .toList();
           var samples =
               classEngraving == null
@@ -192,13 +197,14 @@ public class StatsQueryService {
           var allStatus = SampleStatus.of(all.size());
           var builds =
               status == SampleStatus.READY
-                  ? ClassBuilds.aggregate(all, samples, limit, effectiveBracelet)
+                  ? ClassBuilds.aggregate(all, samples, limit, effectiveBracelet, gameEra.current())
                   : ClassBuilds.Result.empty();
           if (allStatus == SampleStatus.READY && status != SampleStatus.READY)
             // 고른 직업 각인 표본이 작아도 직업 각인 비율은 직업 전체 표본으로 준다.
             builds =
                 withClassEngravings(
-                    builds, ClassBuilds.aggregate(all, all, limit, effectiveBracelet));
+                    builds,
+                    ClassBuilds.aggregate(all, all, limit, effectiveBracelet, gameEra.current()));
           return new ClassBuildsResult(
               new Meta(
                   samples.size(),
@@ -214,7 +220,7 @@ public class StatsQueryService {
               page.population(),
               effectiveBracelet,
               allStatus,
-              ClassBuilds.definitions(),
+              ClassBuilds.definitions(gameEra.current()),
               builds,
               ClassBuilds.details(samples, limit, detailMinSample));
         });
@@ -304,7 +310,7 @@ public class StatsQueryService {
           for (int i = 0; i < page.samples().size(); i++) {
             var sample = page.samples().get(i);
             if (classEngraving != null && !classEngraving.equals(sample.classEngraving())) continue;
-            if (!fix.matches(sample, effectiveBracelet)) continue;
+            if (!fix.matches(sample, effectiveBracelet, gameEra.current())) continue;
             matched.add(page.characters().get(i));
           }
           var status = SampleStatus.of(matched.size());
@@ -1415,37 +1421,7 @@ public class StatsQueryService {
           var since = conditions.since(now);
           boolean included = stats.contains(conditions, since, target);
           var entries = new ArrayList<RankEntry>();
-          if (included) {
-            for (var metric : Metric.values()) {
-              var value = metric == Metric.COMBAT_POWER ? target.combatPower() : target.itemLevel();
-              if (value == null) continue;
-              entries.add(entry(metric, Scope.ALL, null, conditions, since, value));
-              entries.add(
-                  entry(
-                      metric,
-                      Scope.SERVER,
-                      target.serverName(),
-                      conditions.withServer(target.serverName()),
-                      since,
-                      value));
-              entries.add(
-                  entry(
-                      metric,
-                      Scope.CLASS,
-                      target.className(),
-                      conditions.withClassName(target.className()),
-                      since,
-                      value));
-              entries.add(
-                  entry(
-                      metric,
-                      Scope.SERVER_CLASS,
-                      target.serverName() + "/" + target.className(),
-                      conditions.withServer(target.serverName()).withClassName(target.className()),
-                      since,
-                      value));
-            }
-          }
+          if (included) entries.addAll(rankEntries(conditions, since, target));
           return new CharacterRankResult(
               target.characterName(),
               target.serverName(),
@@ -1464,54 +1440,168 @@ public class StatsQueryService {
         });
   }
 
-  private RankEntry entry(
+  /** 순위 한 칸: 지표·범위와 그 칸의 모집단 조건. */
+  private record RankSlot(
       Metric metric,
       Scope scope,
       String scopeValue,
       StatsConditions conditions,
-      Instant since,
-      BigDecimal value) {
-    var standing = stats.standing(conditions, since, metric, value);
-    long rank = standing.greater() + 1;
-    var status = SampleStatus.of(standing.total());
-    var top =
-        status == SampleStatus.READY && standing.total() > 0
-            ? StatsRules.topPercent(Math.min(rank, standing.total()), standing.total())
-            : null;
-    var tier = top == null ? null : Tier.of(top);
-    var next = tier == null ? null : tier.next();
-    BigDecimal nextValue = null;
-    if (next != null) {
-      long k = StatsRules.tierRank(next, standing.total());
-      // 다음 티어에 아직 못 닿은 캐릭터는 rank > k라 위의 k명이 모두 다른 캐릭터다. 그래서 '나를 뺀 k번째'가 '전체 k번째'와 같고,
-      // 캐릭터마다 구하지 않고 (지표·조건·k)마다 한 번 구해 캐시한다.
-      if (k > 0) {
-        var boundary = tierBoundary(conditions, since, metric, k);
-        // 캐시 시점이 달라 경계가 지금 값 이하로 보이면 내지 않는다(추정 금지).
-        if (boundary != null && boundary.compareTo(value) > 0) nextValue = boundary;
-      }
+      BigDecimal value) {}
+
+  /**
+   * 캐릭터 순위의 칸들(지표마다 전체·서버·직업·서버 내 직업, 이 순서). 칸마다 따로 읽으면 첫 요청이 문장 약 38개였다(랭킹 첫 요청, PM 총괄 12-07). 칸의
+   * standing은 한 문장, 캐시에 없는 다음 티어 경계도 한 문장으로 읽는다. 칸의 모집단은 서버·직업·직업 여러 개 조건을 뺀 conditions 모집단을 칸 조건의
+   * 서버·직업·직업 여러 개로 좁힌 것이라(모집단 조건은 서로 따로 거는 AND) 칸마다 읽을 때와 값이 같다. 전체·서버 칸은 직업 여러 개를 지키고, 직업 칸은
+   * withClassName처럼 그 직업 하나로 센다(코드 리뷰 #1371 P3).
+   */
+  private List<RankEntry> rankEntries(
+      StatsConditions conditions, Instant since, StatsPort.Target target) {
+    var server = target.serverName();
+    var className = target.className();
+    var slots = new ArrayList<RankSlot>();
+    for (var metric : Metric.values()) {
+      var value = metric == Metric.COMBAT_POWER ? target.combatPower() : target.itemLevel();
+      if (value == null) continue;
+      slots.add(new RankSlot(metric, Scope.ALL, null, conditions, value));
+      slots.add(new RankSlot(metric, Scope.SERVER, server, conditions.withServer(server), value));
+      slots.add(
+          new RankSlot(metric, Scope.CLASS, className, conditions.withClassName(className), value));
+      slots.add(
+          new RankSlot(
+              metric,
+              Scope.SERVER_CLASS,
+              server + "/" + className,
+              conditions.withServer(server).withClassName(className),
+              value));
     }
-    return new RankEntry(
-        metric,
-        scope,
-        scopeValue,
-        rank,
-        standing.total(),
-        top,
-        tier,
-        status,
-        nextValue == null ? null : next,
-        nextValue,
-        nextValue == null ? null : nextValue.subtract(value));
+    var base = conditions.withServer(null).withClassName(null);
+    var standings =
+        stats.standings(
+            base,
+            since,
+            slots.stream()
+                .map(
+                    slot ->
+                        new StatsPort.Slice(
+                            slot.metric(),
+                            slot.conditions().server(),
+                            slot.conditions().className(),
+                            slot.conditions().classNames(),
+                            slot.value()))
+                .toList());
+    var placed = new ArrayList<Placed>();
+    // 같은 (지표·조건·k)는 한 번만 읽는다(conditions에 서버를 준 요청은 전체와 서버 칸의 조건이 같다).
+    var wanted = new java.util.LinkedHashMap<String, StatsPort.Pick>();
+    for (int i = 0; i < slots.size(); i++) {
+      var slot = slots.get(i);
+      var place = Placed.of(standings.get(i));
+      placed.add(place);
+      if (place.boundaryRank() > 0)
+        wanted.putIfAbsent(
+            boundaryKey(slot.conditions(), slot.metric(), place.boundaryRank()),
+            new StatsPort.Pick(
+                slot.metric(),
+                slot.conditions().server(),
+                slot.conditions().className(),
+                slot.conditions().classNames(),
+                place.boundaryRank()));
+    }
+    var boundaries = tierBoundaries(base, since, wanted);
+    var entries = new ArrayList<RankEntry>();
+    for (int i = 0; i < slots.size(); i++) {
+      var slot = slots.get(i);
+      var place = placed.get(i);
+      entries.add(
+          place.entry(
+              slot,
+              place.boundaryRank() > 0
+                  ? boundaries.get(
+                      boundaryKey(slot.conditions(), slot.metric(), place.boundaryRank()))
+                  : null));
+    }
+    return entries;
   }
 
-  private BigDecimal tierBoundary(
-      StatsConditions conditions, Instant since, Metric metric, long k) {
-    return cached(
-            "tier-boundary:" + metric + ":" + k + ":" + key(conditions),
-            TierBoundary.class,
-            () -> new TierBoundary(stats.nthHighest(conditions, since, metric, k)))
-        .value();
+  /** standing으로 정한 칸의 순위·상위 %·티어와 다음 티어, 그 경계 순위(없으면 0). */
+  private record Placed(
+      StatsPort.Standing standing,
+      long rank,
+      SampleStatus status,
+      BigDecimal top,
+      Tier tier,
+      Tier next,
+      long boundaryRank) {
+    static Placed of(StatsPort.Standing standing) {
+      long rank = standing.greater() + 1;
+      var status = SampleStatus.of(standing.total());
+      var top =
+          status == SampleStatus.READY && standing.total() > 0
+              ? StatsRules.topPercent(Math.min(rank, standing.total()), standing.total())
+              : null;
+      var tier = top == null ? null : Tier.of(top);
+      var next = tier == null ? null : tier.next();
+      // 다음 티어에 아직 못 닿은 캐릭터는 rank > k라 위의 k명이 모두 다른 캐릭터다. 그래서 '나를 뺀 k번째'가 '전체 k번째'와 같고,
+      // 캐릭터마다 구하지 않고 (지표·조건·k)마다 한 번 구해 캐시한다.
+      long k = next == null ? 0 : StatsRules.tierRank(next, standing.total());
+      return new Placed(standing, rank, status, top, tier, next, k);
+    }
+
+    RankEntry entry(RankSlot slot, BigDecimal boundary) {
+      // 캐시 시점이 달라 경계가 지금 값 이하로 보이면 내지 않는다(추정 금지).
+      var nextValue = boundary != null && boundary.compareTo(slot.value()) > 0 ? boundary : null;
+      return new RankEntry(
+          slot.metric(),
+          slot.scope(),
+          slot.scopeValue(),
+          rank,
+          standing.total(),
+          top,
+          tier,
+          status,
+          nextValue == null ? null : next,
+          nextValue,
+          nextValue == null ? null : nextValue.subtract(slot.value()));
+    }
+  }
+
+  private static String boundaryKey(StatsConditions conditions, Metric metric, long k) {
+    return "tier-boundary:" + metric + ":" + k + ":" + key(conditions);
+  }
+
+  /**
+   * 다음 티어 경계 여러 개(열쇠 → 고를 값). {@link #cached}와 같은 열쇠(시기·처리정지 목록 값)로 캐시를 보고, 없는 것만 한 문장으로 읽어 각자의 열쇠에
+   * 둔다. 목록 값과 경계는 한 스냅숏에서 읽는다.
+   */
+  private java.util.Map<String, BigDecimal> tierBoundaries(
+      StatsConditions conditions,
+      Instant since,
+      java.util.SequencedMap<String, StatsPort.Pick> wanted) {
+    var values = new java.util.HashMap<String, BigDecimal>();
+    if (wanted.isEmpty()) return values;
+    var revision = guard(stats::exclusionRevision);
+    var missing = new java.util.LinkedHashMap<String, StatsPort.Pick>();
+    for (var want : wanted.entrySet()) {
+      var hit = cache.find(baseKey(want.getKey()) + ":x" + revision, TierBoundary.class);
+      if (hit.isPresent()) values.put(want.getKey(), hit.get().value());
+      else missing.put(want.getKey(), want.getValue());
+    }
+    if (missing.isEmpty()) return values;
+    var picks = List.copyOf(missing.values());
+    var fresh =
+        guard(
+            () ->
+                snapshot.read(
+                    () ->
+                        new Revised<>(
+                            stats.exclusionRevision(),
+                            stats.nthHighest(conditions, since, picks))));
+    int i = 0;
+    for (var key0 : missing.keySet()) {
+      var value = fresh.value().get(i++);
+      cache.save(baseKey(key0) + ":x" + fresh.revision(), new TierBoundary(value));
+      values.put(key0, value);
+    }
+    return values;
   }
 
   /** 다음 티어 경계값 캐시(값이 없을 때도 캐시하려고 감싼다). */
@@ -1553,7 +1643,7 @@ public class StatsQueryService {
 
   private <T> T cached(String key0, Class<T> type, Supplier<T> loader) {
     // 데이터 시기가 바뀌면(2부) 개편 전에 센 값을 지금 값으로 내주지 않는다: 지금 시기를 모든 키에 넣는다(12-04).
-    var baseKey = key0 + ":e" + gameEra.current();
+    var baseKey = baseKey(key0);
     // 처리정지 목록이 바뀌면 집계(수·순서)도 바로 새로 센다: 목록 내용 값을 키에 넣는다(#757).
     var key = baseKey + ":x" + guard(stats::exclusionRevision);
     var hit = cache.find(key, type);
@@ -1567,6 +1657,11 @@ public class StatsQueryService {
         guard(() -> snapshot.read(() -> new Revised<>(stats.exclusionRevision(), loader.get())));
     cache.save(baseKey + ":x" + fresh.revision(), fresh.value());
     return fresh.value();
+  }
+
+  /** 캐시 열쇠의 시기 부분까지. 처리정지 목록 값(":x…")은 부르는 쪽이 붙인다. */
+  private String baseKey(String key0) {
+    return key0 + ":e" + gameEra.current();
   }
 
   private record Revised<T>(String revision, T value) {}

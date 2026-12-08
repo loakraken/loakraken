@@ -316,7 +316,7 @@ public class SpecUpController {
           Long totalCost,
       @Schema(description = "비용(시세)을 모르는 단계 수") int unpricedSteps,
       @Schema(example = "spec-up-goal-v1") String ruleVersion,
-      @Schema(description = "전투력을 낸 시뮬레이터 규칙", example = "combat-power-sim-v8")
+      @Schema(description = "전투력을 낸 시뮬레이터 규칙", example = "combat-power-sim-v9")
           String simulatorRuleVersion,
       @Schema(description = "캐릭터 캐시 수집 시각") Instant fetchedAt,
       @Schema(description = "비용에 쓴 시세 칸 가운데 가장 오래된 관측 시각(쓴 칸이 없으면 null)") @NullableResponse
@@ -352,7 +352,7 @@ public class SpecUpController {
       @Schema(description = "스펙업 가이드 후보 id와 같은 형식", example = "GEM_LEVEL:3:8") String candidateId,
       @Schema(
               description =
-                  "단계 종류(문자열, 값이 늘 수 있음). 지금 값: GEM_LEVEL·EQUIPMENT_REFINE·EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·ENGRAVING_LEVEL. KARMA_LEVEL(깨달음 카르마, spec-up.karma-cp.enabled, change는 ARK_PASSIVE_POINT 깨달음 karmaLevel). 예정: POLISH(장신구 연마 교체), EQUIPMENT_SUCCESSION(장비 계승, 나중에 추가), 같은 칸 연속 재련은 EQUIPMENT_REFINE 그대로. 모르는 값은 target·from·to로 일반 줄로 다룬다.",
+                  "단계 종류(문자열, 값이 늘 수 있음). 지금 값: GEM_LEVEL·EQUIPMENT_REFINE·EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·ENGRAVING_LEVEL. KARMA_LEVEL(깨달음 카르마, spec-up.karma-cp.enabled, change는 ARK_PASSIVE_POINT 깨달음 karmaLevel). ARK_GRID_CORE(코어 젬 교체, spec-up.core-path.enabled, change null·changes 빈 목록·deltaKind EXPECTED). 예정: POLISH(장신구 연마 교체), EQUIPMENT_SUCCESSION(장비 계승, 나중에 추가), 같은 칸 연속 재련은 EQUIPMENT_REFINE 그대로. 모르는 값은 target·from·to로 일반 줄로 다룬다.",
               example = "GEM_LEVEL")
           String kind,
       @Schema(description = "화면에 그대로 쓰는 대상 이름") String target,
@@ -361,7 +361,11 @@ public class SpecUpController {
       @Schema(description = "공식 아이템 이미지 URL") @NullableResponse String icon,
       @Schema(description = "공식 등급 문자열") @NullableResponse String grade,
       @Schema(description = "보석이 붙은 스킬 이름(보석 단계만)") @NullableResponse String skillName,
-      @Schema(description = "전투력 시뮬레이터 요청의 changes[] 하나와 같은 모양") ChangeResponse change,
+      @Schema(
+              description =
+                  "전투력 시뮬레이터 요청의 changes[] 하나와 같은 모양. 코어 젬 교체 단계(kind ARK_GRID_CORE)는 시뮬레이터 변경이 없어 null")
+          @NullableResponse
+          ChangeResponse change,
       @Schema(
               description =
                   "이 단계로 늘어난 전투력(소수 둘째 자리). 서포터 추천 순서 sort=KRAKEN(서포터 전투력 모델이 없어 점수로만 고름)과, 딜러 sort=KRAKEN의 combatPowerStopOrder 단계부터(방어구 재련·상급 재련·완갑 전투력 확인 전)는 null")
@@ -414,7 +418,22 @@ public class SpecUpController {
               example = "크라켄 점수는 이 보석을 포격 스킬에 넣는다고 보고 셈해요.")
           @NullableResponse
           @OptionalResponse
-          String krakenScoreNote) {
+          String krakenScoreNote,
+      @Schema(
+              description =
+                  "코어 젬 교체 단계만 \"EXPECTED\"(문자열, 값이 늘 수 있음): deltaCombatPower(sort=KRAKEN이면 deltaKrakenScore도)가 시뮬레이터로 잰 값이 아닌 기대값이다. 코어 배수는 모든 피해에 곱해지므로 deltaCombatPower는 그 단계를 고를 때의 전투력 × 기대 상승률이고, 그 뒤 단계의 전투력은 교체 없이 잰 값 × 고른 코어의 기대 배수다. krakenScoreAfter와 경로 끝 점수는 기대 Δ점수를 더한 값이다. 그 밖의 단계에는 빠진다(빠지면 잰 값)",
+              example = "EXPECTED")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String deltaKind,
+      @Schema(description = "코어 젬 교체 단계만: 비용·기대 Δ가 가정한 교체(목록 줄의 coreGemSwap과 같음). 그 밖의 단계에는 빠진다")
+          @NullableResponse
+          @OptionalResponse
+          @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          CoreGemSwapResponse coreGemSwap) {
     static SpecUpGoalStepResponse from(SpecUpGoalService.Step step) {
       return new SpecUpGoalStepResponse(
           step.order(),
@@ -438,7 +457,9 @@ public class SpecUpController {
           step.deltaKrakenScore(),
           step.krakenScoreAfter(),
           step.krakenScorePer100kGold(),
-          step.krakenScoreNote());
+          step.krakenScoreNote(),
+          step.deltaKind(),
+          CoreGemSwapResponse.from(step.coreGemSwap()));
     }
   }
 
@@ -600,7 +621,7 @@ public class SpecUpController {
       @Schema(description = "공식 전투력(소수 둘째 자리). 없으면 null이고 모든 후보가 UNSUPPORTED") @NullableResponse
           BigDecimal combatPower,
       @Schema(example = "spec-up-v1") String ruleVersion,
-      @Schema(description = "Δ전투력을 낸 시뮬레이터 규칙", example = "combat-power-sim-v8")
+      @Schema(description = "Δ전투력을 낸 시뮬레이터 규칙", example = "combat-power-sim-v9")
           String simulatorRuleVersion,
       @Schema(description = "캐릭터 캐시 수집 시각") Instant fetchedAt,
       @Schema(description = "비용에 쓴 시세 칸 가운데 가장 오래된 관측 시각(쓴 칸이 없으면 null)") @NullableResponse

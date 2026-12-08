@@ -556,7 +556,12 @@ class SpecUpKrakenScoreReferenceTest {
             null,
             input);
     var scorer = new SpecUpKrakenScore(tables(), refine(), true);
-    var context = scorer.context(snapshot);
+    var context =
+        scorer.context(
+            snapshot,
+            com.loakraken.character.application.CombatPowerGuard.Read.open(
+                com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP));
+
     assertThat(context.available()).as(context.unavailable()).isTrue();
     assertThat(context.support()).isTrue();
     assertThat(context.before()).isCloseTo(expected, org.assertj.core.data.Offset.offset(1e-9));

@@ -46,6 +46,7 @@ class ValkeyCharacterCacheTest {
 
   ValkeyCharacterCacheTest() {
     when(redis.opsForValue()).thenReturn(values);
+    RedisBytesStub.mirror(redis, values);
   }
 
   @Test

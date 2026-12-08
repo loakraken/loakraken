@@ -37,17 +37,56 @@ class AuctionStore implements AuctionPort {
   private final JsonMapper mapper;
   private final JdbcClient jdbc;
   private final Clock clock;
+  private final AuctionCellMemo cellMemo;
 
   AuctionStore(StringRedisTemplate redis, JsonMapper mapper, JdbcClient jdbc, Clock clock) {
     this.redis = redis;
     this.mapper = mapper;
     this.jdbc = jdbc;
     this.clock = clock;
+    this.cellMemo = new AuctionCellMemo(mapper);
   }
 
   @Override
   public Optional<AuctionCell> findCell(String key) {
     return read(CELL_PREFIX + key, AuctionCell.class);
+  }
+
+  /**
+   * 칸 여러 개를 MGET 한 번으로 읽는다(보석 표 20칸을 GET 20번 대신). 키마다 findCell과 같다: 없는 칸·읽지 못한 칸은 빠지고, 저장소를 못 쓰면 모두
+   * 빠진다(GET마다 실패하던 것과 같음). 같은 연결·같은 명령 타임아웃을 쓴다. 단일 노드 Valkey라 키가 어느 슬롯이든 된다.
+   */
+  @Override
+  public Map<String, AuctionCell> findCells(List<String> keys) {
+    return findCellsUnlessError(keys).orElseGet(java.util.LinkedHashMap::new);
+  }
+
+  /**
+   * findCells와 같고, MGET이 실패하면 빈 값(findCells는 그때 빈 표). 읽은 글이 지난번과 똑같은 칸은 다시 풀지 않는다({@link
+   * AuctionCellMemo}).
+   */
+  @Override
+  public Optional<Map<String, AuctionCell>> findCellsUnlessError(List<String> keys) {
+    var cells = new java.util.LinkedHashMap<String, AuctionCell>();
+    if (keys.isEmpty()) return Optional.of(cells);
+    List<String> values;
+    try {
+      values = redis.opsForValue().multiGet(keys.stream().map(key -> CELL_PREFIX + key).toList());
+    } catch (DataAccessException | IllegalArgumentException exception) {
+      return Optional.empty();
+    }
+    if (values == null) return Optional.of(cells);
+    for (int i = 0; i < keys.size() && i < values.size(); i++) {
+      var json = values.get(i);
+      if (json == null) continue;
+      try {
+        var cell = cellMemo.parse(keys.get(i), json);
+        if (cell != null) cells.put(keys.get(i), cell);
+      } catch (JacksonException | IllegalArgumentException exception) {
+        // 읽지 못한 칸만 빠진다(findCell과 같음).
+      }
+    }
+    return Optional.of(cells);
   }
 
   @Override
@@ -58,13 +97,25 @@ class AuctionStore implements AuctionPort {
   /** 마지막 값은 해시 하나: at = 관측 시각(epoch ms), v = 칸 JSON. */
   @Override
   public Optional<AuctionCell> findLastCell(String key) {
+    return findLastCellUnlessError(key).flatMap(cell -> cell);
+  }
+
+  /** findLastCell과 같은 값을 안에 담고, 저장소를 쓰지 못하면 바깥이 빈 값(읽지 못한 글은 안이 빈 값, findLastCell과 같음). */
+  @Override
+  public Optional<Optional<AuctionCell>> findLastCellUnlessError(String key) {
+    Object json;
     try {
-      Object json = redis.opsForHash().get(LAST_PREFIX + key, "v");
-      return json == null
-          ? Optional.empty()
-          : Optional.ofNullable(mapper.readValue(json.toString(), AuctionCell.class));
-    } catch (DataAccessException | JacksonException | IllegalArgumentException exception) {
+      json = redis.opsForHash().get(LAST_PREFIX + key, "v");
+    } catch (DataAccessException | IllegalArgumentException exception) {
       return Optional.empty();
+    }
+    try {
+      return Optional.of(
+          json == null
+              ? Optional.empty()
+              : Optional.ofNullable(mapper.readValue(json.toString(), AuctionCell.class)));
+    } catch (JacksonException | IllegalArgumentException exception) {
+      return Optional.of(Optional.empty());
     }
   }
 

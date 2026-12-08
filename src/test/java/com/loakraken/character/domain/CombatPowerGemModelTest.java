@@ -60,6 +60,72 @@ class CombatPowerGemModelTest {
     assertThat(count).isEqualTo(30);
   }
 
+  /**
+   * 보석 비 기억(PM 총괄 12-06 (b)): 레벨 조합마다 모델이 바로 낸 값과 자릿수까지 같고(계산할 수 없으면 null도 같음), 두 번째부터는 기억한 값을 준다.
+   * 같은 내용이어도 도는 순서가 다른 맵은 따로 기억한다(곱하며 반올림하는 순서가 다를 수 있음).
+   */
+  @Test
+  void 보석_비_기억은_레벨_조합마다_모델이_바로_낸_값과_같다() {
+    var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));
+    var memo =
+        new com.loakraken.character.application.CombatPowerSimulationService.GemRatios(model);
+    var states = new ArrayList<Map<Integer, Integer>>();
+    states.add(Map.of());
+    for (int slot = 0; slot < 11; slot++)
+      for (int level = 1; level <= 11; level++) states.add(Map.of(slot, level));
+    var sorted = new java.util.TreeMap<Integer, Integer>();
+    sorted.put(0, 9);
+    sorted.put(5, 10);
+    sorted.put(10, 8);
+    var reversed = new java.util.LinkedHashMap<Integer, Integer>();
+    reversed.put(10, 8);
+    reversed.put(5, 10);
+    reversed.put(0, 9);
+    states.add(sorted);
+    states.add(reversed);
+    var all = new java.util.TreeMap<Integer, Integer>();
+    for (int slot = 0; slot < 11; slot++) all.put(slot, 10);
+    states.add(all);
+    for (int round = 0; round < 2; round++)
+      for (var levels : states)
+        assertThat(memo.ratio(levels)).as("%s", levels).isEqualTo(model.ratio(levels));
+    assertThat(model.ratio(Map.of(0, 11))).isNull();
+  }
+
+  /**
+   * 빈 칸에 끼우는 보석은 맵을 도는 순서대로 곱하며 반올림한다(코드 리뷰 #1369 P3). 같은 내용이어도 순서가 다르면 끝자리가 다른 상태를 골라, 기억이 순서마다 따로
+   * 값을 내는지 본다.
+   */
+  @Test
+  void 보석_비_기억은_빈_칸에_끼우는_순서가_다르면_따로_기억한다() {
+    var loadout =
+        new CharacterLoadout(
+            extraLines(),
+            null,
+            new CharacterLoadout.Gems(List.of(), new CharacterLoadout.GemEffects("", List.of())),
+            null,
+            null,
+            null,
+            List.of());
+    var model = CombatPowerGemModel.of(COEFFICIENTS, loadout);
+    assertThat(model.slots()).isEmpty();
+    var forward = new java.util.LinkedHashMap<Integer, Integer>();
+    for (int slot = 0; slot < 4; slot++) forward.put(slot, 6);
+    forward.put(4, 7);
+    var backward = new java.util.LinkedHashMap<Integer, Integer>();
+    backward.put(4, 7);
+    for (int slot = 3; slot >= 0; slot--) backward.put(slot, 6);
+    assertThat(backward).isEqualTo(forward);
+    // 이 고정값은 순서에 따라 끝자리가 다르다(순서를 무시하는 키면 아래 둘째 단언이 깨진다).
+    assertThat(model.ratio(backward)).isNotEqualByComparingTo(model.ratio(forward));
+    var memo =
+        new com.loakraken.character.application.CombatPowerSimulationService.GemRatios(model);
+    for (int round = 0; round < 2; round++) {
+      assertThat(memo.ratio(forward)).isEqualTo(model.ratio(forward));
+      assertThat(memo.ratio(backward)).isEqualTo(model.ratio(backward));
+    }
+  }
+
   @Test
   void 표본_A_보석_1칸_6에서_7은_4083_29다() {
     var model = CombatPowerGemModel.of(COEFFICIENTS, loadout(6, "0.45", extraLines()));

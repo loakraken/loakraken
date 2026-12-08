@@ -89,7 +89,7 @@ class CombatPowerSimulationIntegrationTest {
     // 다른 사이트 이름·간접 표현 금지(#261).
     SiteNames.assertAbsent(response.body());
     var data = mapper.readTree(response.body()).path("data");
-    assertThat(data.path("ruleVersion").asText()).isEqualTo("combat-power-sim-v8");
+    assertThat(data.path("ruleVersion").asText()).isEqualTo("combat-power-sim-v9");
     // 시뮬레이션이 읽은 캐시가 검색 응답과 같은지 웹이 비교한다(PM-프론트 18:31).
     assertThat(data.path("fetchedAt").asText())
         .isEqualTo(mapper.readTree(search.body()).at("/data/fetchedAt").asText());
@@ -764,7 +764,14 @@ class CombatPowerSimulationIntegrationTest {
     assertThat(support.at("/contributions/0/status").asText()).isEqualTo("UNSUPPORTED");
     assertThat(support.at("/contributions/0/basis").asText())
         .isEqualTo("서포터 전투력 계산식은 아직 적용하지 않았어요.");
-    assertThat(support.path("after").decimalValue()).isEqualByComparingTo("3345.24");
+    // 역할로 막히면 after·delta·deltaPercent는 null이다(공식 값을 '예상'처럼, 0.00을 '변화 없음'처럼 내지 않는다, PM 총괄 12-08
+    // 04:23).
+    // before는 공식 전투력 그대로.
+    assertThat(support.path("before").decimalValue()).isEqualByComparingTo("3345.24");
+    assertThat(support.path("after").isNull()).isTrue();
+    assertThat(support.path("delta").isNull()).isTrue();
+    assertThat(support.path("deltaPercent").isNull()).isTrue();
+    assertThat(support.path("unsupportedCount").asInt()).isEqualTo(1);
     var unknown =
         mapper
             .readTree(
@@ -775,6 +782,10 @@ class CombatPowerSimulationIntegrationTest {
             .path("data");
     assertThat(unknown.at("/contributions/0/basis").asText())
         .isEqualTo("딜러·서포터를 판정하지 못해 계산하지 않았어요.");
+    assertThat(unknown.path("before").decimalValue()).isEqualByComparingTo("3345.24");
+    assertThat(unknown.path("after").isNull()).isTrue();
+    assertThat(unknown.path("delta").isNull()).isTrue();
+    assertThat(unknown.path("deltaPercent").isNull()).isTrue();
     var contributions =
         mapper
             .readTree(
@@ -1030,7 +1041,7 @@ class CombatPowerSimulationIntegrationTest {
       Thread.sleep(50);
     }
     assertThat((BigDecimal) row.get("bracelet_efficiency_pct")).isEqualByComparingTo("14.42");
-    assertThat(row.get("bracelet_rule_version")).isEqualTo("combat-power-sim-v8");
+    assertThat(row.get("bracelet_rule_version")).isEqualTo("combat-power-sim-v9");
     assertThat((BigDecimal) row.get("ark_grid_gem_pct")).isEqualByComparingTo("4.27");
     assertThat(row.get("ark_grid_rule_version")).isEqualTo("ark-grid-efficiency-v1");
     assertThat(row.get("efficiency_observed_at")).isNotNull();

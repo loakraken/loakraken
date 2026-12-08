@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
@@ -18,9 +19,15 @@ public final class KrakenScoreEngine {
   private KrakenScoreEngine() {}
 
   /** 원본 표(엔진이 읽는 것만, 키 이름은 원본 그대로). */
-  public record Tables(String savedAt, JsonNode tables) {
+  public record Tables(String savedAt, JsonNode tables, KrakenTextMemo text) {
+    /** 표마다 글 메모 하나(S2). 표 빈이 하나라 운영에서는 메모도 하나다. */
+    public Tables(String savedAt, JsonNode tables) {
+      this(savedAt, tables, new KrakenTextMemo());
+    }
+
     public Tables {
       Objects.requireNonNull(tables, "tables");
+      Objects.requireNonNull(text, "text");
       for (var key :
           List.of(
               "RK",
@@ -81,25 +88,40 @@ public final class KrakenScoreEngine {
   public static Attack attack(JsonNode e, Tables tables) {
     var vambrace = vambrace(e);
     var bonus = attackBonus(e, tables, vambrace);
+    // 팔찌를 넣은 무기 공격력은 한 번만 잰다(S4, PM 총괄 12-07): 예전에는 m과 o를 위해 같은 계산을 두 번 했다. 같은 입력의 순수 계산이라 값은
+    // 같다.
+    double statWithBracelet = stat(e, tables, false, true);
+    double weaponWithBracelet = weapon(e, tables, true);
     double m =
         Math.floor(
-            (pow(stat(e, false, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
+            (pow(statWithBracelet * weaponWithBracelet / 6, 0.5) + vambrace.baseAtkFlat)
                 * bonus.baseAtkBonus);
     double g = (m + 0 + bonus.atkPlus) * bonus.atkPer;
     double o =
-        (pow(stat(e, true, true) * weapon(e, tables, true) / 6, 0.5) + vambrace.baseAtkFlat)
+        (pow(stat(e, tables, true, true) * weaponWithBracelet / 6, 0.5) + vambrace.baseAtkFlat)
             * bonus.baseAtkBonus;
     double u = (o + 0 + bonus.atkPlus) * bonus.atkPer;
-    double noBracelet =
-        jsRound(
-            (Math.floor(
-                        (pow(stat(e, false, false) * weapon(e, tables, false) / 6, 0.5)
-                                + vambrace.baseAtkFlat)
-                            * bonus.baseAtkBonus)
-                    + 0
-                    + bonus.atkPlus)
-                * bonus.atkPer);
-    return new Attack(m, jsRound(g), o, jsRound(u), noBracelet);
+    return new Attack(m, jsRound(g), o, jsRound(u), noBracelet(e, tables, vambrace, bonus));
+  }
+
+  /**
+   * 팔찌를 뺀 공격력만(딜러 요소의 공격력 칸). {@link #attack}의 attackNoBracelet과 같은 식이다. 요소 계산은 이 값만 쓰므로 팔찌를 넣은
+   * 스탯·무기 공격력은 재지 않는다(정리 PR, PM 총괄 12-07).
+   */
+  public static double attackNoBracelet(JsonNode e, Tables tables) {
+    var vambrace = vambrace(e);
+    return noBracelet(e, tables, vambrace, attackBonus(e, tables, vambrace));
+  }
+
+  private static double noBracelet(JsonNode e, Tables tables, Vambrace vambrace, Bonus bonus) {
+    return jsRound(
+        (Math.floor(
+                    (pow(stat(e, tables, false, false) * weapon(e, tables, false) / 6, 0.5)
+                            + vambrace.baseAtkFlat)
+                        * bonus.baseAtkBonus)
+                + 0
+                + bonus.atkPlus)
+            * bonus.atkPer);
   }
 
   private record Vambrace(double weaponAtkFlat, double baseAtkFlat, double baseAtkPercent) {}
@@ -165,7 +187,7 @@ public final class KrakenScoreEngine {
   }
 
   /** 원본 d(t)·팔찌 제외 경로: 힘민지 합 × (1 + 아바타 % + 펫 %). combat이면 전투력 경로(powerIndex_combat·펫 스탯). */
-  private static double stat(JsonNode e, boolean combat, boolean withBracelet) {
+  private static double stat(JsonNode e, Tables tables, boolean combat, boolean withBracelet) {
     double equipment = 0;
     for (var entry : e.path("armory").path("equipment").properties())
       if (!entry.getKey().equals("weapon")) equipment += entry.getValue().path("stat").asDouble(0);
@@ -173,7 +195,7 @@ public final class KrakenScoreEngine {
     for (var entry : e.path("armory").path("accessory").properties())
       if (!entry.getKey().equals("bangle"))
         accessories += entry.getValue().path("stat").asDouble(0);
-    double bracelet = withBracelet ? braceletStats(e) : 0;
+    double bracelet = withBracelet ? braceletStats(e, tables) : 0;
     double index = combat ? e.path("stats").path("powerIndex_combat").asDouble() : 0;
     double pet = combat ? e.path("baseEffect").path("petStat").asDouble() : 1;
     double avatar = e.path("avatar").path("avatarStats").asDouble();
@@ -181,14 +203,10 @@ public final class KrakenScoreEngine {
         (equipment + accessories + bracelet + index) * (1 + avatar / 100 + pet / 100));
   }
 
-  private static final Pattern BRACELET_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+(\\d[\\d,]*)");
-
-  private static double braceletStats(JsonNode e) {
+  private static double braceletStats(JsonNode e, Tables tables) {
     double sum = 0;
-    for (var line : e.path("armory").path("accessory").path("bangle").path("option")) {
-      var match = BRACELET_STAT.matcher(line.asString(""));
-      while (match.find()) sum += Double.parseDouble(match.group(1).replace(",", ""));
-    }
+    for (var line : e.path("armory").path("accessory").path("bangle").path("option"))
+      sum += tables.text().line(line.asString("")).mainStatSum();
     return sum;
   }
 
@@ -244,26 +262,158 @@ public final class KrakenScoreEngine {
   // ---------------------------------------------------------------- 요소(원본 모듈 70015)
 
   public static Factors factors(JsonNode e, Tables tables) {
+    // 보석 [피해, 쿨감]은 한 번만 잰다(S3, PM 총괄 12-07): 예전에는 두 값을 따로 얻으려 같은 계산(딜 지분 프리셋 찾기 포함)을 두 번 했다. 같은 입력의
+    // 순수 계산이라 값은 같다. 인자를 읽는 순서도 예전과 같게 둔다.
+    double attackNoBracelet = attackNoBracelet(e, tables);
+    double evolution = evolution(e);
+    double enlightenment = enlightenment(e);
+    double leap = leap(e);
+    double additionalDamage = additionalDamage(e);
+    double enemyDamage = enemyDamage(e, tables);
+    double[] gems = gems(e, tables);
     return new Factors(
-        attack(e, tables).attackNoBracelet(),
-        evolution(e),
-        enlightenment(e),
-        leap(e),
-        additionalDamage(e),
-        enemyDamage(e, tables),
-        gems(e, tables)[0],
-        gems(e, tables)[1],
-        (e.path("stats").path("critical").asDouble()
-                    + e.path("stats").path("haste").asDouble()
-                    + e.path("stats").path("special").asDouble())
-                / 100
-                * 2
-                / 100
-            + 1.3,
-        e.path("armory").path("equipment").path("weapon").path("grade").asString("").contains("에스더")
-            ? 1.01
-            : 1,
+        attackNoBracelet,
+        evolution,
+        enlightenment,
+        leap,
+        additionalDamage,
+        enemyDamage,
+        gems[0],
+        gems[1],
+        stats(e),
+        esther(e),
         orb(e));
+  }
+
+  /** {@link Factors} 칸 이름(칸 순서). */
+  public static final List<String> FACTOR_NAMES =
+      List.of(
+          "attack",
+          "evolution",
+          "enlightenment",
+          "leap",
+          "additionalDamage",
+          "enemyDamage",
+          "gemDamage",
+          "gemCooldown",
+          "stats",
+          "esther",
+          "orb");
+
+  /**
+   * 요소마다 읽는 곳(KrakenScoreBracelet.SECTIONS 가운데). 코드에서 읽는 경로를 따라 정했고, 망설여지면 읽는다고 둔다. 진화·도약·특성·보주는 아는
+   * 곳 밖(arkPassive.evolution·leap, stats, armory.orb)만 읽는다. 시험이 고정 자료마다 읽지 않는 곳을 다른 자료의 것·빈 값으로 바꿔도
+   * 값이 비트까지 같은지 모두 본다.
+   */
+  public static final Map<String, Set<String>> FACTOR_READS =
+      Map.ofEntries(
+          Map.entry(
+              "attack",
+              Set.of(
+                  "gem",
+                  "armory.equipment",
+                  "armory.abilityStone",
+                  "armory.accessory.necklace",
+                  "armory.accessory.earing1",
+                  "armory.accessory.earing2",
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "arkGrid",
+                  "arkPassive.enlightenment",
+                  "avatar")),
+          Map.entry("evolution", Set.of()),
+          Map.entry("enlightenment", Set.of("arkPassive.enlightenment")),
+          Map.entry("leap", Set.of()),
+          Map.entry(
+              "additionalDamage",
+              Set.of("armory.equipment", "armory.accessory.necklace", "arkGrid")),
+          Map.entry(
+              "enemyDamage",
+              Set.of(
+                  "armory.accessory.necklace",
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "engraving",
+                  "arkGrid")),
+          Map.entry("gemDamage", Set.of("gem", "arkGrid")),
+          Map.entry("gemCooldown", Set.of("gem")),
+          Map.entry("stats", Set.of()),
+          Map.entry("esther", Set.of("armory.equipment")),
+          Map.entry("orb", Set.of()));
+
+  /**
+   * 바탕 입력의 요소 before를 다시 쓰는 요소 11개(PM 총괄 12-07 (5) 요소 다음). written은 e가 바탕 입력에서 바뀐 곳(점수 입력 맨 위부터의
+   * 경로를 '.'으로 이은 것)이다. 바뀐 곳이 그 요소가 읽는 곳({@link #FACTOR_READS})과 겹치지 않으면 before의 값을 그대로 쓰고, 겹치면 새로
+   * 잰다. 요소는 입력과 표만으로 정해지므로 다시 쓴 값은 새로 잰 값과 비트까지 같다.
+   *
+   * <p>닫힌 쪽으로 안전하게: before가 없거나, written이 비었거나, 모르는 곳(KrakenScoreBracelet.SECTIONS 밖)이 있으면 모두 새로
+   * 잰다.
+   */
+  public static Factors factors(JsonNode e, Tables tables, Factors before, Set<String> written) {
+    if (before == null
+        || written == null
+        || written.isEmpty()
+        || !KrakenScoreBracelet.SECTIONS.containsAll(written)) return factors(e, tables);
+    boolean gemDamage = keep(written, "gemDamage");
+    boolean gemCooldown = keep(written, "gemCooldown");
+    double[] gems = gemDamage && gemCooldown ? null : gems(e, tables);
+    return new Factors(
+        keep(written, "attack") ? before.attack() : attackNoBracelet(e, tables),
+        keep(written, "evolution") ? before.evolution() : evolution(e),
+        keep(written, "enlightenment") ? before.enlightenment() : enlightenment(e),
+        keep(written, "leap") ? before.leap() : leap(e),
+        keep(written, "additionalDamage") ? before.additionalDamage() : additionalDamage(e),
+        keep(written, "enemyDamage") ? before.enemyDamage() : enemyDamage(e, tables),
+        gemDamage ? before.gemDamage() : gems[0],
+        gemCooldown ? before.gemCooldown() : gems[1],
+        keep(written, "stats") ? before.stats() : stats(e),
+        keep(written, "esther") ? before.esther() : esther(e),
+        keep(written, "orb") ? before.orb() : orb(e));
+  }
+
+  /** 요소 name이 바뀐 곳을 읽지 않는가. */
+  private static boolean keep(Set<String> written, String name) {
+    for (var section : FACTOR_READS.get(name)) if (written.contains(section)) return false;
+    return true;
+  }
+
+  /** 요소 하나만 잰다(값은 {@link #factors(JsonNode, Tables)}의 그 칸과 같다). 읽는 곳 표 시험이 요소마다 따로 재려고 쓴다. */
+  public static double factor(String name, JsonNode e, Tables tables) {
+    return switch (name) {
+      case "attack" -> attackNoBracelet(e, tables);
+      case "evolution" -> evolution(e);
+      case "enlightenment" -> enlightenment(e);
+      case "leap" -> leap(e);
+      case "additionalDamage" -> additionalDamage(e);
+      case "enemyDamage" -> enemyDamage(e, tables);
+      case "gemDamage" -> gems(e, tables)[0];
+      case "gemCooldown" -> gems(e, tables)[1];
+      case "stats" -> stats(e);
+      case "esther" -> esther(e);
+      case "orb" -> orb(e);
+      default -> throw new IllegalArgumentException(name);
+    };
+  }
+
+  private static double stats(JsonNode e) {
+    return (e.path("stats").path("critical").asDouble()
+                + e.path("stats").path("haste").asDouble()
+                + e.path("stats").path("special").asDouble())
+            / 100
+            * 2
+            / 100
+        + 1.3;
+  }
+
+  private static double esther(JsonNode e) {
+    return e.path("armory")
+            .path("equipment")
+            .path("weapon")
+            .path("grade")
+            .asString("")
+            .contains("에스더")
+        ? 1.01
+        : 1;
   }
 
   private static double evolution(JsonNode e) {
@@ -550,12 +700,15 @@ public final class KrakenScoreEngine {
     if (name.equals("운율의 파도 보주")) return orbFactor(25, 1e3, trinity);
     if (name.equals("확산하는 안개의 보주")) return orbFactor(30, 1200, trinity);
     if (name.equals("타오르는 태양의 보주")) return orbFactor(18, 720, trinity);
-    if (Pattern.compile("영험한 비전의 보주|신비로운 투영의 보주|응축된 자연의 보주|눈부신 비전의 보주").matcher(name).find())
-      return orbFactor(20, 800, trinity);
-    if (Pattern.compile("신성한 자연의 보주|온화한 투영의 보주|생명의 대지 보주").matcher(name).find())
-      return orbFactor(14, 544, trinity);
+    if (ORB_20.matcher(name).find()) return orbFactor(20, 800, trinity);
+    if (ORB_14.matcher(name).find()) return orbFactor(14, 544, trinity);
     return 1;
   }
+
+  /** 보주 이름 식(호출마다 새로 만들지 않음, 예전과 같은 식). */
+  static final Pattern ORB_20 = Pattern.compile("영험한 비전의 보주|신비로운 투영의 보주|응축된 자연의 보주|눈부신 비전의 보주");
+
+  static final Pattern ORB_14 = Pattern.compile("신성한 자연의 보주|온화한 투영의 보주|생명의 대지 보주");
 
   private static double orbFactor(double base, double coefficient, double trinity) {
     return quarter(floor6((base + coefficient * trinity / 1e8) / 1e4 + 1));
@@ -571,16 +724,67 @@ public final class KrakenScoreEngine {
 
   // ---------------------------------------------------------------- 딜 지분 프리셋(원본 모듈 67405)
 
+  /**
+   * 딜 지분 프리셋. 입력에서 프리셋을 정하는 값만 {@link PresetInput}으로 모으고, 같은 값이면 앞서 고른 프리셋을 다시 쓴다(S10, PM 총괄 12-07:
+   * 스펙업 추천 순서는 후보마다 점수를 다시 재는데 코어·보석은 거의 바뀌지 않는다). 고르기는 {@link PresetInput}과 표(WR·xV)만 읽으므로 키가 그
+   * 함수의 입력 전부다.
+   */
   public static Preset preset(JsonNode e, Tables tables) {
-    var cores = e.path("arkGrid").path("core");
-    var gems = e.path("gem").path("gems");
-    var skills = e.path("skills");
-    var secondClass = e.path("profile").path("secondClass").asString("");
-    boolean support = e.path("profile").path("supportCheck").asBoolean(false);
-    // 원본은 코어·보석이 없으면 빈 목록을 넘기므로 늘 표를 훑는다(빈 노드를 돌면 항목 0개).
-    // 계산 시간(스펙업 추천 순서가 점수를 수천 번 냄): 입력의 코어 이름 → 가장 큰 포인트, 보석 (스킬, 종류)를 한 번만 모으고, 표는 한 번 읽어 둔다. 맞춤
-    // 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
-    {
+    var input = PresetInput.of(e);
+    var presets = tables.get("WR");
+    var byClass = tables.get("xV");
+    var memo = presetMemo;
+    if (memo == null || memo.presets() != presets || memo.byClass() != byClass) {
+      memo = new PresetMemo(presets, byClass, new java.util.concurrent.ConcurrentHashMap<>());
+      presetMemo = memo;
+    }
+    var known = memo.chosen().get(input);
+    if (known != null) return known;
+    var chosen = choosePreset(input, tables);
+    if (memo.chosen().size() >= PRESET_MEMO_LIMIT) memo.chosen().clear();
+    var prior = memo.chosen().putIfAbsent(input, chosen);
+    return prior != null ? prior : chosen;
+  }
+
+  /** 메모 없이 고른다. 시험의 기준이기도 하다. */
+  static Preset presetUncached(JsonNode e, Tables tables) {
+    return choosePreset(PresetInput.of(e), tables);
+  }
+
+  /** 시험용: 프리셋 메모를 비운다. */
+  static void clearPresetMemo() {
+    presetMemo = null;
+  }
+
+  /** 이 수가 차면 통째로 비운다(비워도 다음 읽기가 다시 고를 뿐 값은 같다). */
+  static final int PRESET_MEMO_LIMIT = 512;
+
+  /** 표(WR·xV, 같은 노드인지 동일성으로 봄) 하나의 프리셋 메모. 다른 표면 새로 만든다. 값은 입력과 표만으로 정해져 오래되는 일이 없다. */
+  private record PresetMemo(
+      JsonNode presets,
+      JsonNode byClass,
+      java.util.concurrent.ConcurrentHashMap<PresetInput, Preset> chosen) {}
+
+  private static volatile PresetMemo presetMemo;
+
+  /**
+   * 프리셋을 정하는 입력 전부: 코어 이름(정리 뒤) → 가장 큰 포인트(NaN 뺌), 보석 (스킬, 종류) 집합, 종말의 전조 빠른 준비 여부, 2차 직업, 서포터 여부,
+   * 피해 보석(맞고 스킬이 '없음'이 아님)의 스킬 차례(지분이 없을 때 나누는 몫).
+   */
+  private record PresetInput(
+      Map<String, Double> corePoints,
+      java.util.Set<GemWant> gemKeys,
+      boolean quick,
+      String secondClass,
+      boolean support,
+      List<String> damageSkills) {
+
+    static PresetInput of(JsonNode e) {
+      // 원본은 코어·보석이 없으면 빈 목록을 넘기므로 늘 표를 훑는다(빈 노드를 돌면 항목 0개).
+      // 계산 시간(스펙업 추천 순서가 점수를 수천 번 냄): 입력의 코어 이름 → 가장 큰 포인트, 보석 (스킬, 종류)를 한 번만 모으고, 표는 한 번 읽어 둔다.
+      // 맞춤 판정은 원본과 같다(그 이름의 코어 가운데 하나라도 포인트 ≥ 최소면 맞음 = 가장 큰 포인트 ≥ 최소).
+      var cores = e.path("arkGrid").path("core");
+      var gems = e.path("gem").path("gems");
       var corePoints = new java.util.HashMap<String, Double>();
       // NaN 포인트는 어떤 최소와도 맞지 않으므로(원본 비교가 false) 다른 같은 이름 코어의 포인트를 가리지 않게 뺀다.
       for (var core : cores) {
@@ -589,57 +793,71 @@ public final class KrakenScoreEngine {
         corePoints.merge(coreName(core.path("name").asString("")), point, Math::max);
       }
       var gemKeys = new java.util.HashSet<GemWant>();
+      var damageSkills = new ArrayList<String>();
       for (var gem : gems) {
         var skill = gem.path("skill").asString(null);
         var type = gem.path("type").asString(null);
         if (skill != null && type != null) gemKeys.add(new GemWant(skill, type));
+        if ("damage".equals(gem.path("type").asString(""))
+            && gem.path("valid").asBoolean(false)
+            && !"없음".equals(gem.path("skill").asString("")))
+          damageSkills.add(gem.path("skill").asString(""));
       }
-      Boolean quick = null;
-      for (var preset : presetTable(tables)) {
-        boolean coresMatch = true;
-        for (var want : preset.cores()) {
-          var point = corePoints.get(want.name());
-          if (point == null || !(point >= want.min())) {
-            coresMatch = false;
-            break;
-          }
-        }
-        boolean gemsMatch = true;
-        for (var want : preset.gems())
-          if (!gemKeys.contains(want)) {
-            gemsMatch = false;
-            break;
-          }
-        boolean hasCores = !preset.cores().isEmpty();
-        boolean hasGems = !preset.gems().isEmpty();
-        boolean matches =
-            hasCores && hasGems && coresMatch && gemsMatch
-                || hasCores && !hasGems && coresMatch
-                || !hasCores && hasGems && gemsMatch;
-        if (!matches) continue;
-        var tag = preset.tag();
-        boolean tagOk = true;
-        if (tag.equals("333 전탄") || tag.equals("333 전탄B")) {
-          if (quick == null) quick = quickReady(skills);
-          tagOk = tag.equals("333 전탄") ? quick : !quick;
-        }
-        if (tagOk) return new Preset(tag, shares(preset.value()), false);
-      }
+      return new PresetInput(
+          java.util.Collections.unmodifiableMap(corePoints),
+          java.util.Collections.unmodifiableSet(gemKeys),
+          quickReady(e.path("skills")),
+          e.path("profile").path("secondClass").asString(""),
+          e.path("profile").path("supportCheck").asBoolean(false),
+          java.util.Collections.unmodifiableList(damageSkills));
     }
-    var byClass = tables.get("xV").path(secondClass);
-    if (truthy(byClass)) return new Preset(secondClass, shares(byClass), false);
-    if (support) return new Preset("서폿", Map.of(), false);
+  }
+
+  /** {@link PresetInput}과 표만 읽는다. 돌려주는 지분은 바꿀 수 없다(메모가 같은 값을 여러 곳에 준다). */
+  private static Preset choosePreset(PresetInput input, Tables tables) {
+    for (var preset : presetTable(tables)) {
+      boolean coresMatch = true;
+      for (var want : preset.cores()) {
+        var point = input.corePoints().get(want.name());
+        if (point == null || !(point >= want.min())) {
+          coresMatch = false;
+          break;
+        }
+      }
+      boolean gemsMatch = true;
+      for (var want : preset.gems())
+        if (!input.gemKeys().contains(want)) {
+          gemsMatch = false;
+          break;
+        }
+      boolean hasCores = !preset.cores().isEmpty();
+      boolean hasGems = !preset.gems().isEmpty();
+      boolean matches =
+          hasCores && hasGems && coresMatch && gemsMatch
+              || hasCores && !hasGems && coresMatch
+              || !hasCores && hasGems && gemsMatch;
+      if (!matches) continue;
+      var tag = preset.tag();
+      boolean tagOk = true;
+      if (tag.equals("333 전탄") || tag.equals("333 전탄B"))
+        tagOk = tag.equals("333 전탄") ? input.quick() : !input.quick();
+      if (tagOk) return new Preset(tag, fixed(shares(preset.value())), false);
+    }
+    var byClass = tables.get("xV").path(input.secondClass());
+    if (truthy(byClass)) return new Preset(input.secondClass(), fixed(shares(byClass)), false);
+    if (input.support()) return new Preset("서폿", Map.of(), false);
     var value = new LinkedHashMap<String, Double>();
-    var damage = new ArrayList<JsonNode>();
-    for (var gem : gems)
-      if ("damage".equals(gem.path("type").asString(""))
-          && gem.path("valid").asBoolean(false)
-          && !"없음".equals(gem.path("skill").asString(""))) damage.add(gem);
+    var damage = input.damageSkills();
     if (!damage.isEmpty()) {
       double a = Math.floor(1.0 / damage.size() * 100) / 100;
-      for (var gem : damage) value.merge(gem.path("skill").asString(""), a, Double::sum);
+      for (var skill : damage) value.merge(skill, a, Double::sum);
     }
-    return new Preset("데이터 없음", value, true);
+    return new Preset("데이터 없음", fixed(value), true);
+  }
+
+  /** 차례를 지킨 채 바꿀 수 없게 감싼다. */
+  private static Map<String, Double> fixed(Map<String, Double> value) {
+    return java.util.Collections.unmodifiableMap(value);
   }
 
   /** 딜 지분 표(WR) 한 줄을 읽어 둔 것: 코어 조건(이름 정리 뒤, 최소 포인트), 보석 조건(스킬, 종류), 태그, 값. 조건마다 원본처럼 첫 키만 본다. */
@@ -778,8 +996,24 @@ public final class KrakenScoreEngine {
 
   /** 딜러 점수(원본 32142 xV = i(l(e), d6(e))): 요소 11개 × (팔찌 총배율 × 1.021) ÷ 1930. 곱하는 순서도 원본 그대로다. */
   public static double dealerScore(JsonNode e, Tables tables) {
-    var f = factors(e, tables);
-    double t = KrakenScoreBracelet.total(e, tables);
+    return dealerScore(e, tables, KrakenScoreBracelet.total(e, tables));
+  }
+
+  /** 팔찌 총배율 여덟 값을 이미 잰 딜러 점수(값은 {@link #dealerScore(JsonNode, Tables)}와 같은 식·같은 순서). */
+  public static double dealerScore(JsonNode e, Tables tables, KrakenScoreBracelet.Parts bracelet) {
+    return dealerScore(e, tables, bracelet.total());
+  }
+
+  /** 요소 11개와 팔찌 총배율 여덟 값을 이미 잰 딜러 점수(값은 {@link #dealerScore(JsonNode, Tables)}와 같은 식·같은 순서). */
+  public static double dealerScore(Factors f, KrakenScoreBracelet.Parts bracelet) {
+    return product(f, bracelet.total());
+  }
+
+  private static double dealerScore(JsonNode e, Tables tables, double t) {
+    return product(factors(e, tables), t);
+  }
+
+  private static double product(Factors f, double t) {
     return f.attack()
         * f.evolution()
         * f.enlightenment()

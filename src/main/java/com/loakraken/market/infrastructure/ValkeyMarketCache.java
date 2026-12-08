@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -39,18 +40,32 @@ class ValkeyMarketCache implements MarketCache {
   private final MarketCacheProperties properties;
   private final MarketMetrics metrics;
   private final Clock clock;
+  private final MarketSnapshotMemo snapshots;
 
+  @Autowired
+  ValkeyMarketCache(
+      StringRedisTemplate redis,
+      JsonMapper mapper,
+      MarketCacheProperties properties,
+      MarketMetrics metrics,
+      Clock clock,
+      MarketSnapshotMemo snapshots) {
+    this.redis = redis;
+    this.mapper = mapper;
+    this.properties = properties;
+    this.metrics = metrics;
+    this.clock = clock;
+    this.snapshots = snapshots;
+  }
+
+  /** 시험용: 자기 스냅숏 메모를 쓴다. */
   ValkeyMarketCache(
       StringRedisTemplate redis,
       JsonMapper mapper,
       MarketCacheProperties properties,
       MarketMetrics metrics,
       Clock clock) {
-    this.redis = redis;
-    this.mapper = mapper;
-    this.properties = properties;
-    this.metrics = metrics;
-    this.clock = clock;
+    this(redis, mapper, properties, metrics, clock, new MarketSnapshotMemo());
   }
 
   public Optional<MarketResult> findPrices(MarketSource source, MarketSearch search) {
@@ -175,7 +190,7 @@ class ValkeyMarketCache implements MarketCache {
 
   @Override
   public Optional<MarketBoardScan> findArkGridGemSnapshot() {
-    return read(
+    return readSnapshot(
         ARK_GRID_GEM_SNAPSHOT_KEY,
         MarketBoardScan.class,
         Kind.BOARD_SCAN,
@@ -330,7 +345,7 @@ class ValkeyMarketCache implements MarketCache {
   @Override
   public Optional<RelicBookScan> findRelicBooks() {
     // 만료는 키 TTL(예열 주기 × 3)로 정한다.
-    return read(RELIC_BOOKS_KEY, RelicBookScan.class, Kind.RELIC_BOOKS, scan -> true);
+    return readSnapshot(RELIC_BOOKS_KEY, RelicBookScan.class, Kind.RELIC_BOOKS, scan -> true);
   }
 
   @Override
@@ -366,7 +381,7 @@ class ValkeyMarketCache implements MarketCache {
   @Override
   public Optional<com.loakraken.market.application.RefiningMaterialScan> findRefiningMaterials() {
     // 만료는 키 TTL(예열 주기 × 3)로 정한다.
-    return read(
+    return readSnapshot(
         REFINING_MATERIALS_KEY,
         com.loakraken.market.application.RefiningMaterialScan.class,
         Kind.REFINING_MATERIALS,
@@ -410,14 +425,39 @@ class ValkeyMarketCache implements MarketCache {
   }
 
   private <T> Optional<T> read(String key, Class<T> type, Kind kind, Predicate<T> valid) {
+    return read(key, type, kind, valid, false);
+  }
+
+  /** 예열 때만 바뀌는 공유 스냅숏: 같은 글이면 푼 값을 다시 쓴다({@link MarketSnapshotMemo}). */
+  private <T> Optional<T> readSnapshot(String key, Class<T> type, Kind kind, Predicate<T> valid) {
+    return read(key, type, kind, valid, true);
+  }
+
+  private <T> Optional<T> read(
+      String key, Class<T> type, Kind kind, Predicate<T> valid, boolean snapshot) {
     try {
       var json = redis.opsForValue().get(key);
       if (json == null) {
+        // 만료로 비면 들고 있던 값도 버린다(코드 리뷰 #1393 P3-1).
+        if (snapshot) snapshots.drop(key);
         metrics.cache(kind, Outcome.MISS);
         return Optional.empty();
       }
       try {
-        var value = mapper.readValue(json, type);
+        T value;
+        if (snapshot) {
+          var parsed = new boolean[1];
+          value =
+              snapshots.parse(
+                  key,
+                  json,
+                  type,
+                  raw -> {
+                    parsed[0] = true;
+                    return mapper.readValue(raw, type);
+                  });
+          metrics.snapshotMemo(kind, parsed[0]);
+        } else value = mapper.readValue(json, type);
         if (value != null && valid.test(value)) {
           metrics.cache(kind, Outcome.HIT);
           return Optional.of(value);
@@ -426,6 +466,7 @@ class ValkeyMarketCache implements MarketCache {
         // 손상 데이터는 삭제 성공 후에만 미적중으로 처리한다.
       }
       metrics.cache(kind, Outcome.INVALID);
+      if (snapshot) snapshots.drop(key);
       redis.delete(key);
       metrics.cache(kind, Outcome.MISS);
       return Optional.empty();

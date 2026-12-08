@@ -1,0 +1,28 @@
+package com.loakraken.market.application;
+
+import java.time.Instant;
+import java.util.Optional;
+
+/** 시험용: 목으로 만든 각인서 시세 서비스의 price·icon·observedAt을 그대로 쓰는 요청 스냅샷. */
+public final class RelicBookSnapshots {
+  private RelicBookSnapshots() {}
+
+  public static RelicBookPriceService.Snapshot delegating(RelicBookPriceService books) {
+    return new RelicBookPriceService.Snapshot(null) {
+      @Override
+      public Optional<RelicBookPriceService.Price> price(String engravingName) {
+        return books.price(engravingName);
+      }
+
+      @Override
+      public Optional<String> icon(String engravingName) {
+        return books.icon(engravingName);
+      }
+
+      @Override
+      public Optional<Instant> observedAt() {
+        return books.observedAt();
+      }
+    };
+  }
+}

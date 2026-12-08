@@ -5,13 +5,17 @@ import com.loakraken.character.application.CombatPowerSimulationService;
 import com.loakraken.character.domain.ArkGridGemProcessing;
 import com.loakraken.character.domain.ArkGridGemTables;
 import com.loakraken.character.domain.CharacterLoadout;
+import com.loakraken.market.application.ArkGridGemPriceService;
 import com.loakraken.market.application.ArkGridGemPriceSource;
 import com.loakraken.specup.domain.SpecUpCost;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 
 /**
@@ -87,6 +91,27 @@ class GemSwapCorePointPricing implements CorePointPricing {
       CharacterLoadout.GridSlot core,
       List<Integer> targetPoints,
       SupportValuer supportValuer) {
+    return swaps(snapshot, core, targetPoints, supportValuer, prices::cachedPrices);
+  }
+
+  @Override
+  public Optional<List<ArkGridGemPriceService.Price>> gemPricesUnlessError() {
+    return prices.cachedPricesUnlessError();
+  }
+
+  @Override
+  public List<ArkGridGemPriceService.Price> gemPrices() {
+    return prices.cachedPrices();
+  }
+
+  /** 젬 시세는 값을 매길 수 있는 코어에서만 gemPrices로 받는다(지금처럼 그 전에 끝나면 읽지 않음). */
+  @Override
+  public Map<Integer, Swap> swaps(
+      CharacterResult snapshot,
+      CharacterLoadout.GridSlot core,
+      List<Integer> targetPoints,
+      SupportValuer supportValuer,
+      Supplier<List<ArkGridGemPriceService.Price>> gemPrices) {
     var result = new LinkedHashMap<Integer, Swap>();
     var roleReason = CombatPowerSimulationService.roleReason(snapshot);
     boolean support = roleReason != null && supportValuer != null;
@@ -103,12 +128,14 @@ class GemSwapCorePointPricing implements CorePointPricing {
             : series.startsWith("혼돈") ? GemRankingService.CHAOS_TYPES : null;
     if (types == null) return result;
     var unitPrices = new HashMap<String, Unit>();
-    for (var price : prices.cachedPrices())
+    for (var price : gemPrices.get())
       if (price.unitPrice() > 0)
         unitPrices.put(
             price.grade() + "|" + price.type(), new Unit(price.unitPrice(), price.observedAt()));
     if (unitPrices.isEmpty()) return result;
     var best = new HashMap<Integer, Best>();
+    // 성공한 끝의 열쇠는 (젬, 종류)마다 한 번만 만든다(보안 v0.3.20 LOW): 등급·목표마다 다시 만들지 않는다. 가중·합은 그대로라 결과는 같다.
+    var ends = new java.util.IdentityHashMap<CombatPowerSimulationService.GemSwapEvaluator, Ends>();
     for (var gem : core.gems()) {
       if (gem == null || gem.index() == null) continue;
       for (var type : types) {
@@ -123,8 +150,12 @@ class GemSwapCorePointPricing implements CorePointPricing {
             var chosen = bestTable(evaluator, gains, grade, target);
             if (chosen != null && support) {
               // 서포터의 이득 = 성공한 끝의 기대 Δ서포터 점수(끝마다 한 번만 잰다, supportValuer의 기억).
-              var ends = outcomes(evaluator, chosen.table(), target, true);
-              var delta = ends == null ? null : supportValuer.expectedDelta(ends);
+              var reached =
+                  outcomes(
+                      ends.computeIfAbsent(evaluator, e -> new Ends(e, true)),
+                      chosen.table(),
+                      target);
+              var delta = reached == null ? null : supportValuer.expectedDelta(reached);
               chosen =
                   delta == null
                       ? null
@@ -166,7 +197,10 @@ class GemSwapCorePointPricing implements CorePointPricing {
                 chosen.gemIndex(),
                 chosen.type(),
                 chosen.grade(),
-                outcomes(chosen.evaluator(), chosen.table(), target, support)));
+                outcomes(
+                    ends.computeIfAbsent(chosen.evaluator(), e -> new Ends(e, support)),
+                    chosen.table(),
+                    target)));
     }
     return result;
   }
@@ -192,55 +226,123 @@ class GemSwapCorePointPricing implements CorePointPricing {
    * 맡긴다. 전투력(ΔCP)의 구간 내림(#1259 D10)과 다르다.
    */
   private Map<CorePointPricing.Outcome, Double> outcomes(
-      CombatPowerSimulationService.GemSwapEvaluator evaluator,
-      ArkGridGemProcessing.Table table,
-      int target,
-      boolean support) {
-    var options = evaluator.options();
+      Ends ends, ArkGridGemProcessing.Table table, int target) {
     var terminal = table.terminal();
     var sums = new HashMap<CorePointPricing.Outcome, Double>();
     double total = 0;
     for (int w = 1; w <= 5; w++)
       for (int p = 1; p <= 5; p++) {
-        var after = evaluator.corePointAfter(w, p);
-        if (!evaluator.willFits(w) || after == null || after < target) continue;
+        var after = ends.after(w, p);
+        if (!ends.fits(w) || after == null || after < target) continue;
         for (int e1 = 1; e1 <= 5; e1++)
           for (int e2 = 1; e2 <= 5; e2++) {
-            int t = processing.index(new int[] {w, p, e1, e2});
+            int s = Ends.state(w, p, e1, e2);
+            int t = ends.tuple[s];
             double weight = terminal[t] / processing.permutations(t) / 12;
             if (weight == 0) continue;
-            for (int a = 0; a < options.size(); a++)
-              for (int b = 0; b < options.size(); b++) {
-                if (a == b) continue;
-                var levels = evaluator.levelsAfter(w, options.get(a), e1, options.get(b), e2);
-                if (levels == null) return null;
-                var key =
-                    support
-                        ? CorePointPricing.Outcome.support(
-                            after,
-                            levels.getOrDefault("아군 공격 강화", 0),
-                            levels.getOrDefault("아군 피해 강화", 0),
-                            levels.getOrDefault("낙인력", 0))
-                        : new CorePointPricing.Outcome(
-                            after,
-                            levels.getOrDefault("공격력", 0),
-                            levels.getOrDefault("추가 피해", 0),
-                            levels.getOrDefault("보스 피해", 0));
-                sums.merge(key, weight, Double::sum);
-                total += weight;
-              }
+            var row = ends.row(s);
+            for (var key : row) {
+              if (key == null) return null;
+              sums.merge(key, weight, Double::sum);
+              total += weight;
+            }
           }
       }
     if (total <= 0) return null;
-    var out = new HashMap<CorePointPricing.Outcome, Double>();
+    // 크라켄 점수는 이 분포를 도는 순서대로 더한다: 끝의 값 순서로 고정한다(PM 총괄 12-06).
+    var out =
+        new java.util.TreeMap<CorePointPricing.Outcome, Double>(CorePointPricing.Outcome.ORDER);
     for (var entry : sums.entrySet()) out.put(entry.getKey(), entry.getValue() / total);
     return java.util.Collections.unmodifiableMap(out);
   }
 
+  /**
+   * 한 평가표(젬, 종류)의 성공한 끝 열쇠(보안 v0.3.20 LOW: 등급·목표마다 다시 만들지 않게). 상태(w, p, e1, e2)마다 순서 있는 이름 쌍의 열쇠를
+   * 처음 필요할 때 한 번 만들고, 읽지 못한 쌍은 null로 둔다(그 상태를 지나면 분포가 null인 것은 전과 같다). 쌍의 순서와 더하는 순서가 전과 같아 결과가
+   * 글자까지 같다.
+   */
+  private final class Ends {
+    private final CombatPowerSimulationService.GemSwapEvaluator evaluator;
+    private final boolean support;
+    private final List<String> options;
+    private final Integer[] after = new Integer[25];
+    private final boolean[] fits = new boolean[6];
+    final int[] tuple = new int[625];
+    private final CorePointPricing.Outcome[][] rows = new CorePointPricing.Outcome[625][];
+
+    Ends(CombatPowerSimulationService.GemSwapEvaluator evaluator, boolean support) {
+      this.evaluator = evaluator;
+      this.support = support;
+      this.options = evaluator.options();
+      for (int w = 1; w <= 5; w++) {
+        fits[w] = evaluator.willFits(w);
+        for (int p = 1; p <= 5; p++) after[(w - 1) * 5 + (p - 1)] = evaluator.corePointAfter(w, p);
+      }
+      for (int w = 1; w <= 5; w++)
+        for (int p = 1; p <= 5; p++)
+          for (int e1 = 1; e1 <= 5; e1++)
+            for (int e2 = 1; e2 <= 5; e2++)
+              tuple[state(w, p, e1, e2)] = processing.index(new int[] {w, p, e1, e2});
+    }
+
+    static int state(int w, int p, int e1, int e2) {
+      return (((w - 1) * 5 + (p - 1)) * 5 + (e1 - 1)) * 5 + (e2 - 1);
+    }
+
+    Integer after(int w, int p) {
+      return after[(w - 1) * 5 + (p - 1)];
+    }
+
+    boolean fits(int w) {
+      return fits[w];
+    }
+
+    /** 그 상태의 순서 있는 이름 쌍 열쇠(쌍 순서 a, b). 읽지 못한 쌍부터는 null로 끝낸다. */
+    CorePointPricing.Outcome[] row(int s) {
+      var row = rows[s];
+      if (row != null) return row;
+      int e2 = s % 5 + 1;
+      int e1 = s / 5 % 5 + 1;
+      int p = s / 25 % 5 + 1;
+      int w = s / 125 + 1;
+      var after = after(w, p);
+      var keys = new ArrayList<CorePointPricing.Outcome>();
+      for (int a = 0; a < options.size(); a++)
+        for (int b = 0; b < options.size(); b++) {
+          if (a == b) continue;
+          var levels = evaluator.levelsAfter(w, options.get(a), e1, options.get(b), e2);
+          if (levels == null) {
+            keys.add(null);
+            rows[s] = keys.toArray(CorePointPricing.Outcome[]::new);
+            return rows[s];
+          }
+          keys.add(
+              support
+                  ? CorePointPricing.Outcome.support(
+                      after,
+                      levels.getOrDefault("아군 공격 강화", 0),
+                      levels.getOrDefault("아군 피해 강화", 0),
+                      levels.getOrDefault("낙인력", 0))
+                  : new CorePointPricing.Outcome(
+                      after,
+                      levels.getOrDefault("공격력", 0),
+                      levels.getOrDefault("추가 피해", 0),
+                      levels.getOrDefault("보스 피해", 0)));
+        }
+      rows[s] = keys.toArray(CorePointPricing.Outcome[]::new);
+      return rows[s];
+    }
+  }
+
   @Override
   public String signature() {
+    return signature(prices.cachedPrices());
+  }
+
+  @Override
+  public String signature(List<ArkGridGemPriceService.Price> gemPrices) {
     var parts = new java.util.TreeMap<String, String>();
-    for (var price : prices.cachedPrices())
+    for (var price : gemPrices)
       parts.put(
           price.grade() + "|" + price.type(),
           price.unitPrice()

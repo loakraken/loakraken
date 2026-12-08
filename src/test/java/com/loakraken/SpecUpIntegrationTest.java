@@ -84,7 +84,7 @@ class SpecUpIntegrationTest {
     SiteNames.assertAbsent(response.body());
     var data = mapper.readTree(response.body()).path("data");
     assertThat(data.path("ruleVersion").asText()).isEqualTo("spec-up-v3");
-    assertThat(data.path("simulatorRuleVersion").asText()).isEqualTo("combat-power-sim-v8");
+    assertThat(data.path("simulatorRuleVersion").asText()).isEqualTo("combat-power-sim-v9");
     assertThat(data.path("combatPower").decimalValue()).isEqualByComparingTo("3000.00");
     assertThat(data.path("sort").asText()).isEqualTo("EFFICIENCY");
     // 추천 순서 KRAKEN 스위치(spec-up.support-order.enabled)가 꺼져 있으면 false.
@@ -192,7 +192,7 @@ class SpecUpIntegrationTest {
             "EQUIPMENT_REFINE:0:21=MODEL_UNCONFIRMED",
             "BRACELET_EFFECT=MODEL_UNCONFIRMED",
             "POLISH=MODEL_UNCONFIRMED",
-            "ARK_PASSIVE_POINT=MODEL_UNCONFIRMED",
+            "ARK_PASSIVE_POINT=NO_COST_SOURCE",
             "KARMA_LEVEL=MODEL_UNCONFIRMED",
             "ABILITY_STONE=MODEL_UNCONFIRMED");
     var refine = find(candidates, "EQUIPMENT_REFINE:0:21");
@@ -200,8 +200,41 @@ class SpecUpIntegrationTest {
     assertThat(refine.path("reason").asText()).isEqualTo(bracelet.path("reason").asText());
     assertThat(refine.at("/change/refine").asInt()).isEqualTo(21);
     assertThat(bracelet.path("change").isNull()).isTrue();
+    // 아크 패시브 포인트 줄(깨달음·도약을 읽지 못함 → 줄을 둔다): 계산식이 확인 중이라는 말 대신 공식 비용이 없다는 이유(PM 총괄 12-08 (b)).
+    var passive = find(candidates, "ARK_PASSIVE_POINT");
+    assertThat(passive.path("reason").asText())
+        .isEqualTo("포인트를 얻는 비용을 공식 자료에서 찾을 수 없어 목록에는 전투력과 효율을 넣지 않았어요. 전투력 변화는 시뮬레이터에서 볼 수 있어요.");
+    assertThat(passive.path("change").isNull()).isTrue();
+    assertThat(passive.path("combatPowerPer10kGold").isNull()).isTrue();
     // 공식 호출은 처음 검색 한 번뿐이다.
     verify(detailsPort, times(1)).fetch(anyString());
+  }
+
+  @Test
+  void 아크_패시브_포인트가_모두_최대면_그_줄이_없고_하나라도_낮으면_비용_없음_이유로_남는다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(gemCells(true));
+    // 진화 140·도약 70에 깨달음 101(요청 최대)과 100(전투력에 세는 상한): 더 얻어 전투력이 오를 포인트가 없어 줄이 없다.
+    for (var name : List.of("스펙포인트깨101", "스펙포인트깨100")) {
+      search(name);
+      var ids = new ArrayList<String>();
+      for (var candidate :
+          mapper
+              .readTree(get("/api/v1/characters/spec-up?characterName=" + encode(name)).body())
+              .at("/data/candidates")) ids.add(candidate.path("id").asText());
+      assertThat(ids).as(name).isNotEmpty().doesNotContain("ARK_PASSIVE_POINT");
+    }
+    // 깨달음 99: 상한보다 낮아 줄이 남고, 이유는 NO_COST_SOURCE다.
+    search("스펙포인트깨99");
+    var below =
+        find(
+            mapper
+                .readTree(
+                    get("/api/v1/characters/spec-up?characterName=" + encode("스펙포인트깨99")).body())
+                .at("/data/candidates"),
+            "ARK_PASSIVE_POINT");
+    assertThat(below.path("status").asText()).isEqualTo("UNSUPPORTED");
+    assertThat(below.path("reasonCode").asText()).isEqualTo("NO_COST_SOURCE");
+    assertThat(below.path("deltaCombatPower").isNull()).isTrue();
   }
 
   @Test
@@ -437,7 +470,7 @@ class SpecUpIntegrationTest {
     org.mockito.Mockito.doAnswer(
             invocation -> {
               List<com.loakraken.character.application.CombatPowerSimulationService.Change>
-                  changes = invocation.getArgument(1);
+                  changes = invocation.getArgument(2);
               var change = changes.getFirst();
               if (change.kind()
                   != com.loakraken.character.application.CombatPowerSimulationService.Kind
@@ -470,9 +503,12 @@ class SpecUpIntegrationTest {
                   List.of());
             })
         .when(simulator)
+        // 목록은 요청 하나의 계산 모델을 넘겨 잰다(컷 2): 모델을 받는 simulate를 바꾼다.
         .simulate(
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
             org.mockito.ArgumentMatchers.anyList());
   }
 
@@ -915,6 +951,13 @@ class SpecUpIntegrationTest {
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
             org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
+            org.mockito.ArgumentMatchers.anyList());
   }
 
   @Test
@@ -1128,6 +1171,13 @@ class SpecUpIntegrationTest {
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
             org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
+            org.mockito.ArgumentMatchers.anyList());
 
     // 효율(기본): 1단계는 빈 칸 채우기(지금 전투력에서 시작, BUY 6레벨 하나, 기본 공격력 0 → 0.45).
     var efficiency =
@@ -1289,6 +1339,13 @@ class SpecUpIntegrationTest {
         .simulate(
             org.mockito.ArgumentMatchers.any(
                 com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.anyList());
+    verify(simulator, never())
+        .simulate(
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CharacterResult.class),
+            org.mockito.ArgumentMatchers.any(
+                com.loakraken.character.application.CombatPowerSimulationService.Models.class),
             org.mockito.ArgumentMatchers.anyList());
 
     // 1단계: 빈 칸 채우기, 지금 전투력에서 시작, BUY 6 하나.
@@ -1839,9 +1896,21 @@ class SpecUpIntegrationTest {
                                     List.of("피해 32.00% 증가"),
                                     "기본 공격력 0.80% 증가",
                                     null))));
+    // 이름에 "포인트깨N"이 있으면 진화 140·도약 70(최대)에 깨달음 N(아크 패시브 포인트 줄 빼기 시험). 없으면 진화 100만.
+    var enlightenment = java.util.regex.Pattern.compile("포인트깨(\\d+)").matcher(name);
     var arkPassive =
-        new CharacterLoadout.ArkPassive(
-            "진화", true, List.of(new CharacterLoadout.PassivePoint("진화", 100, "")), List.of());
+        enlightenment.find()
+            ? new CharacterLoadout.ArkPassive(
+                "깨달음",
+                true,
+                List.of(
+                    new CharacterLoadout.PassivePoint("진화", 140, ""),
+                    new CharacterLoadout.PassivePoint(
+                        "깨달음", Integer.parseInt(enlightenment.group(1)), ""),
+                    new CharacterLoadout.PassivePoint("도약", 70, "")),
+                List.of())
+            : new CharacterLoadout.ArkPassive(
+                "진화", true, List.of(new CharacterLoadout.PassivePoint("진화", 100, "")), List.of());
     var arkGrid =
         new CharacterLoadout.ArkGrid(
             List.of(new CharacterLoadout.GridSlot(0, null, "질서의 해 코어", 17, "유물", List.of())),

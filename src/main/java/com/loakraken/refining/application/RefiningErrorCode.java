@@ -24,7 +24,12 @@ public enum RefiningErrorCode implements ErrorCode {
       HttpStatus.BAD_REQUEST,
       "현재 성공 확률과 장인의 기운이 맞지 않습니다. 같은 단계 재련 화면에서 숨결·책을 올리기 전 두 값을 다시 확인해 주세요."),
   /** 운명의 전율 상급 재련은 재료·확률 표를 아직 확인하지 않아 계산하지 않는다(업화만, 계약 초안 2026-11-22). */
-  REFINING_ADVANCED_UNCONFIRMED(HttpStatus.BAD_REQUEST, "운명의 전율 상급 재련 비용은 아직 확인하지 않아 계산하지 않았습니다.");
+  REFINING_ADVANCED_UNCONFIRMED(HttpStatus.BAD_REQUEST, "운명의 전율 상급 재련 비용은 아직 확인하지 않아 계산하지 않았습니다."),
+  /**
+   * 2부(데이터 시기 2 이상)에는 재련 방식이 바뀌어(공지 13608: 슬롯 재련, 상급·특수 재련 없어짐) 지금 규칙으로 계산하지 않는다. 숫자를 내지 않는다(계약
+   * 2026-12-08, 웹 문장과 같다).
+   */
+  GAME_UPDATE_UNSUPPORTED(HttpStatus.UNPROCESSABLE_ENTITY, "게임 업데이트로 재련 규칙이 바뀌어 아직 계산하지 않아요.");
 
   private final HttpStatus httpStatus;
   private final String message;

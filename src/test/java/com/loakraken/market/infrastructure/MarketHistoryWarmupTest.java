@@ -101,6 +101,51 @@ class MarketHistoryWarmupTest {
     assertThat(count("failed")).isEqualTo(2);
   }
 
+  /** 2부 대비: 공지 13608에서 바뀌는 T4 재료는 시기 2부터 부르지 않고, 분당 상한도 쓰지 않는다. 목록 밖 품목은 그대로 받는다. */
+  @Test
+  void 시기_2면_2부에_바뀌는_재료는_부르지_않고_목록_밖_품목만_받는다() {
+    var ids = new java.util.ArrayList<>(defaultItemIds());
+    ids.add(99L);
+    when(markets.refreshItemHistory(anyLong()))
+        .thenAnswer(invocation -> Optional.of(result(invocation.<Long>getArgument(0))));
+    var warmup = warmup("key", ids, 1);
+    warmup.gameEra(com.loakraken.common.gamedata.GameEra.of(2));
+    warmup.warm();
+    verify(markets).refreshItemHistory(99L);
+    verify(markets, times(1)).refreshItemHistory(anyLong());
+    assertThat(count("skipped_era")).isEqualTo(19);
+    assertThat(count("refreshed")).isEqualTo(1);
+    assertThat(count("capped")).isZero();
+  }
+
+  @Test
+  void 시기_1이거나_시기를_주입하지_않으면_19개를_모두_받는다() {
+    when(markets.refreshItemHistory(anyLong()))
+        .thenAnswer(invocation -> Optional.of(result(invocation.<Long>getArgument(0))));
+    var first = warmup("key", defaultItemIds());
+    first.gameEra(com.loakraken.common.gamedata.GameEra.FIRST);
+    first.warm();
+    warmup("key", defaultItemIds()).warm();
+    verify(markets, times(38)).refreshItemHistory(anyLong());
+    assertThat(count("refreshed")).isEqualTo(38);
+    assertThat(count("skipped_era")).isZero();
+  }
+
+  @Test
+  void 시기_2에_건너뛰는_재료는_기본_목록_19개와_같다() {
+    assertThat(MarketHistoryWarmup.CONVERTED_IN_ERA2)
+        .containsExactlyInAnyOrderElementsOf(defaultItemIds());
+  }
+
+  /** 설정을 비운 채 묶은 기본 목록(@DefaultValue). */
+  private static List<Long> defaultItemIds() {
+    return new org.springframework.boot.context.properties.bind.Binder(
+            new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(
+                java.util.Map.of()))
+        .bindOrCreate("market.warmup", MarketWarmupProperties.class)
+        .itemIds();
+  }
+
   @Test
   void 호출_한도_초과를_만나면_이번_주기를_멈춘다() {
     when(markets.refreshItemHistory(1L))

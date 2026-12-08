@@ -1,7 +1,9 @@
 package com.loakraken.market.application;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -12,15 +14,50 @@ public class MarketMetrics {
     this.registry = registry;
   }
 
+  /**
+   * 시세 캐시 읽기·쓰기 결과. 계열 이름·태그는 예전과 같다. 카운터는 처음 쓸 때 한 번 찾아 두고 다시 쓴다(요청마다 이름·태그로 찾지 않음, 정리 PR 12-07).
+   * 쓰지 않은 조합은 예전처럼 만들지 않는다.
+   */
   public void cache(Kind kind, Outcome outcome) {
-    registry
-        .counter(
-            "loakraken.market.cache.operations",
-            "kind",
-            kind.name().toLowerCase(Locale.ROOT),
-            "outcome",
-            outcome.name().toLowerCase(Locale.ROOT))
-        .increment();
+    int index = kind.ordinal() * OUTCOMES + outcome.ordinal();
+    var counter = cacheCounters.get(index);
+    if (counter == null) {
+      counter =
+          registry.counter(
+              "loakraken.market.cache.operations",
+              "kind",
+              kind.name().toLowerCase(Locale.ROOT),
+              "outcome",
+              outcome.name().toLowerCase(Locale.ROOT));
+      cacheCounters.set(index, counter);
+    }
+    counter.increment();
+  }
+
+  private static final int OUTCOMES = Outcome.values().length;
+  private final AtomicReferenceArray<Counter> cacheCounters =
+      new AtomicReferenceArray<>(Kind.values().length * OUTCOMES);
+  private final AtomicReferenceArray<Counter> memoCounters =
+      new AtomicReferenceArray<>(Kind.values().length * 2);
+
+  /**
+   * 공유 시세 스냅숏 메모(S4): reused(같은 글이라 푼 값을 다시 씀)·parsed(새로 풂). kind는 board_scan(젬 교체 순위용 아크 그리드
+   * 스캔)·relic_books·refining_materials 셋뿐이다. parsed가 예열 주기보다 자주 늘면 Valkey 글이 읽을 때마다 바뀌는 것이다.
+   */
+  public void snapshotMemo(Kind kind, boolean parsed) {
+    int index = kind.ordinal() * 2 + (parsed ? 1 : 0);
+    var counter = memoCounters.get(index);
+    if (counter == null) {
+      counter =
+          registry.counter(
+              "loakraken.market.snapshot_memo",
+              "kind",
+              kind.name().toLowerCase(Locale.ROOT),
+              "outcome",
+              parsed ? "parsed" : "reused");
+      memoCounters.set(index, counter);
+    }
+    counter.increment();
   }
 
   /**

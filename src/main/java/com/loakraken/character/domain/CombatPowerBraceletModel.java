@@ -3,9 +3,10 @@ package com.loakraken.character.domain;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,6 +27,42 @@ public final class CombatPowerBraceletModel {
   private static final Pattern WEAPON_BUFF = Pattern.compile("^무기 공격력이 (\\d+) 증가한다");
   private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
   public static final String REMOVE = "없음";
+
+  /** 계열 문구별 맞춤 식(Family.regex). 계수 파일의 계열은 13개다. 한도를 넘으면 기억하지 않을 뿐 맞추는 결과는 같다. */
+  static final int PATTERN_LIMIT = 64;
+
+  private static final PatternMemo PATTERNS = new PatternMemo(PATTERN_LIMIT, Family::build);
+
+  /**
+   * 문구별 식 기억(한도 있음, 여러 스레드에서 써도 됨). 없는 문구는 잠금 안에서 한 번 더 보고 만들어, 한도 안에서는 문구마다 꼭 한 번만 만든다. 한도가 차면 더
+   * 기억하지 않고 그때마다 만든다. 시험이 전역 기억을 건드리지 않도록 따로 만들어 쓸 수 있다(코드 리뷰 #1373 P3).
+   */
+  static final class PatternMemo {
+    private final int limit;
+    private final Function<String, Pattern> build;
+    private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
+
+    PatternMemo(int limit, Function<String, Pattern> build) {
+      this.limit = limit;
+      this.build = build;
+    }
+
+    Pattern get(String text) {
+      var cached = patterns.get(text);
+      if (cached != null) return cached;
+      synchronized (patterns) {
+        cached = patterns.get(text);
+        if (cached != null) return cached;
+        var built = build.apply(text);
+        if (patterns.size() < limit) patterns.put(text, built);
+        return built;
+      }
+    }
+
+    int size() {
+      return patterns.size();
+    }
+  }
 
   private CombatPowerBraceletModel() {}
 
@@ -63,8 +100,15 @@ public final class CombatPowerBraceletModel {
       return value.y() == null ? text : text.replace("{y}", plain(value.y()));
     }
 
-    /** 공식 문구와 같은지 볼 때 쓰는 식. 띄어쓰기·'X.0%'를 무시한다(compact). */
+    /**
+     * 공식 문구와 같은지 볼 때 쓰는 식. 띄어쓰기·'X.0%'를 무시한다(compact). 식은 계열 문구에만 달려 있으므로 문구마다 한 번 만들어 둔다: 열쇠는 계수
+     * 파일의 계열 문구(팔찌 줄 입력이 아님)이고, PATTERN_LIMIT개가 차면 더 기억하지 않고 그때마다 만든다.
+     */
     private Pattern regex() {
+      return PATTERNS.get(pattern);
+    }
+
+    static Pattern build(String pattern) {
       var normalized = compact(pattern);
       var builder = new StringBuilder("^");
       int at = 0;
@@ -155,7 +199,8 @@ public final class CombatPowerBraceletModel {
 
     /** 팔찌를 뺐을 때(모든 줄 + 팔찌 도약 포인트)의 비율. 계산할 수 없으면 null. */
     public Factor without() {
-      var all = new HashMap<Integer, Line>();
+      // 줄 번호 순서로 곱한다(시뮬레이터 상태와 같은 이유, PM 총괄 12-06).
+      var all = new java.util.TreeMap<Integer, Line>();
       for (int i = 0; i < lines.size(); i++) all.put(i, Line.REMOVED);
       var factor = factor(all);
       if (factor == null) return null;

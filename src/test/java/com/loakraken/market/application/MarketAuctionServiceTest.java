@@ -330,6 +330,126 @@ class MarketAuctionServiceTest {
     assertThat(polishEvents("no_budget")).isEqualTo(1);
   }
 
+  private static final List<MarketAuctionService.PolishLine> MID_MID =
+      List.of(
+          new MarketAuctionService.PolishLine("공격력", true, "+0.95%"),
+          new MarketAuctionService.PolishLine("무기 공격력", true, "+1.80%"));
+  private static final List<MarketAuctionService.PolishLine> LOW_MID =
+      List.of(
+          new MarketAuctionService.PolishLine("공격력", true, "+0.40%"),
+          new MarketAuctionService.PolishLine("무기 공격력", true, "+1.80%"));
+  private static final List<MarketAuctionService.PolishLine> FLAT =
+      List.of(new MarketAuctionService.PolishLine("공격력", false, "+80"));
+
+  private static String earringKey(Level attack) {
+    return MarketAuctionService.accessoryQuery(
+            Grade.ANCIENT,
+            Slot.EARRING,
+            List.of(
+                AuctionCatalog.PolishOption.WEAPON_ATTACK_PERCENT,
+                AuctionCatalog.PolishOption.ATTACK_PERCENT),
+            List.of(Level.MID, attack),
+            null,
+            1)
+        .key();
+  }
+
+  private static List<MarketAuctionService.PolishWant> earrings(
+      List<List<MarketAuctionService.PolishLine>> lines) {
+    return lines.stream().map(line -> new MarketAuctionService.PolishWant("귀걸이", line)).toList();
+  }
+
+  @Test
+  void 연마_칸을_미리_MGET_한_번으로_읽으면_줄마다_저장소를_다시_읽지_않고_없던_칸도_그_요청_안에서는_없다() {
+    port.cells.put(earringKey(Level.MID), new AuctionCell(6_000L, 3, NOW));
+    var fill = new MarketAuctionService.PolishFill(false);
+    // 같은 칸 둘, 없는 칸 하나, 칸으로 나타낼 수 없는 줄 하나: MGET 한 번에 서로 다른 칸 둘만.
+    service.prefetchPolish(fill, earrings(List.of(MID_MID, MID_MID, LOW_MID, FLAT)));
+    assertThat(port.batchReads).isEqualTo(1);
+    // 미리 읽은 뒤 다른 쪽이 없던 칸을 채워도 채우기가 꺼진 요청은 다시 읽지 않는다(그 요청 안에서는 없음).
+    port.cells.put(earringKey(Level.LOW), new AuctionCell(4_000L, 1, NOW));
+    for (int i = 0; i < 3; i++) {
+      assertThat(service.polishPrice("귀걸이", MID_MID, fill).minBuyPrice()).isEqualTo(6_000L);
+      assertThat(service.polishPrice("귀걸이", LOW_MID, fill).status())
+          .isEqualTo(MarketAuctionService.PolishStatus.MISSING);
+    }
+    assertThat(port.cellReads).isZero();
+    assertThat(port.batchReads).isEqualTo(1);
+    assertThat(polishEvents("cache_hit")).isEqualTo(3);
+    assertThat(polishEvents("fill_off")).isEqualTo(3);
+    // 다음 요청(새 몫)은 새로 읽어 그 칸을 본다.
+    assertThat(
+            service
+                .polishPrice("귀걸이", LOW_MID, new MarketAuctionService.PolishFill(false))
+                .minBuyPrice())
+        .isEqualTo(4_000L);
+    assertThat(port.searches).isZero();
+  }
+
+  @Test
+  void 채우기를_켠_요청은_미리_읽은_뒤_다른_쪽이_채운_칸을_잠근_뒤_다시_보기로_본다() {
+    var fill = new MarketAuctionService.PolishFill(true);
+    service.prefetchPolish(fill, earrings(List.of(LOW_MID)));
+    // 미리 읽을 때는 없던 칸을 요청 중에 다른 쪽(예열·다른 요청)이 채웠다.
+    port.cells.put(earringKey(Level.LOW), new AuctionCell(4_000L, 1, NOW));
+    var price = service.polishPrice("귀걸이", LOW_MID, fill);
+    assertThat(price.status()).isEqualTo(MarketAuctionService.PolishStatus.OK);
+    assertThat(price.minBuyPrice()).isEqualTo(4_000L);
+    // 공식 호출 없이 잠근 뒤 다시 보기(GET 하나)로 찾았다.
+    assertThat(port.searches).isZero();
+    assertThat(port.cellReads).isEqualTo(1);
+    assertThat(polishEvents("cache_hit")).isEqualTo(1);
+    // 채운 칸도 그 요청 안에서 다시 쓴다(공식 호출 하나, 다음 읽기는 저장소의 그 칸).
+    var mid = service.polishPrice("귀걸이", MID_MID, fill);
+    assertThat(mid.status()).isEqualTo(MarketAuctionService.PolishStatus.OK);
+    assertThat(port.searches).isEqualTo(1);
+    assertThat(service.polishPrice("귀걸이", MID_MID, fill)).isEqualTo(mid);
+    assertThat(port.searches).isEqualTo(1);
+  }
+
+  @Test
+  void 미리_읽기가_저장소_오류면_아무것도_두지_않고_줄마다_지금처럼_읽는다() {
+    port.cells.put(earringKey(Level.MID), new AuctionCell(6_000L, 3, NOW));
+    port.down = true;
+    var fill = new MarketAuctionService.PolishFill(false);
+    service.prefetchPolish(fill, earrings(List.of(MID_MID, LOW_MID)));
+    assertThat(port.batchReads).isEqualTo(1);
+    assertThat(service.polishPrice("귀걸이", MID_MID, fill).minBuyPrice()).isEqualTo(6_000L);
+    assertThat(service.polishPrice("귀걸이", MID_MID, fill).minBuyPrice()).isEqualTo(6_000L);
+    assertThat(service.polishPrice("귀걸이", LOW_MID, fill).status())
+        .isEqualTo(MarketAuctionService.PolishStatus.MISSING);
+    assertThat(port.cellReads).isEqualTo(3);
+  }
+
+  @Test
+  void 칸으로_나타낼_수_없는_줄뿐이거나_읽을_칸이_없으면_미리_읽지_않는다() {
+    var fill = new MarketAuctionService.PolishFill(false);
+    service.prefetchPolish(fill, earrings(List.of(FLAT)));
+    service.prefetchPolish(fill, List.of());
+    assertThat(port.batchReads).isZero();
+  }
+
+  @Test
+  void 캐시한_목록의_연마_칸은_MGET_한_번으로_칸마다_읽은_값과_같게_본다() {
+    port.cells.put(earringKey(Level.MID), new AuctionCell(6_000L, 3, NOW));
+    var reads =
+        List.of(
+            new MarketAuctionService.PolishRead("귀걸이", MID_MID, null),
+            new MarketAuctionService.PolishRead("귀걸이", LOW_MID, null),
+            new MarketAuctionService.PolishRead("귀걸이", FLAT, null),
+            new MarketAuctionService.PolishRead("귀걸이", MID_MID, null));
+    var one =
+        reads.stream().map(read -> service.cachedPolishPrice(read.part(), read.lines())).toList();
+    int gets = port.cellReads;
+    assertThat(service.cachedPolishPricesUnlessError(reads)).contains(one);
+    assertThat(port.batchReads).isEqualTo(1);
+    assertThat(port.cellReads).isEqualTo(gets);
+    // 저장소 오류면 빈 값(부르는 쪽이 칸마다 읽는다).
+    port.down = true;
+    assertThat(service.cachedPolishPricesUnlessError(reads)).isEmpty();
+    assertThat(polishEvents("cache_hit")).isZero();
+  }
+
   /** 연마 시세 지표 사건(observability 10-25): 캐시·꺼짐·잠금·공식 실패·표현 불가를 나눠 센다. 잠금을 못 잡으면 몫을 쓰지 않는다. */
   @Test
   void 연마_시세_지표는_사건마다_세고_잠금을_못_잡으면_몫을_쓰지_않는다() throws Exception {
@@ -734,9 +854,25 @@ class MarketAuctionServiceTest {
       return new AuctionPage(25, items, NOW);
     }
 
+    /** 칸 읽기 수: GET(findCell)과 MGET(findCellsUnlessError). down이면 MGET이 저장소 오류다. */
+    int cellReads;
+
+    int batchReads;
+    boolean down;
+
     @Override
     public Optional<AuctionCell> findCell(String key) {
+      cellReads++;
       return Optional.ofNullable(cells.get(key));
+    }
+
+    @Override
+    public Optional<Map<String, AuctionCell>> findCellsUnlessError(List<String> keys) {
+      batchReads++;
+      if (down) return Optional.empty();
+      var found = new java.util.LinkedHashMap<String, AuctionCell>();
+      for (var key : keys) if (cells.containsKey(key)) found.put(key, cells.get(key));
+      return Optional.of(found);
     }
 
     @Override

@@ -69,6 +69,36 @@ public interface StatsPort {
    */
   BigDecimal nthHighest(StatsConditions conditions, Instant since, Metric metric, long k);
 
+  /**
+   * {@link #standing} 여러 칸을 한 문장으로(캐릭터 순위 첫 요청). conditions에는 서버·직업·직업 여러 개 조건을 넣지 않고, 칸마다 그 모집단을
+   * 칸의 서버·직업·직업 여러 개(null이면 좁히지 않음)로 좁힌다. 곧 칸마다 그 서버·직업·직업 여러 개를 넣은 conditions의 standing과 같다. 결과는
+   * slices 순서.
+   */
+  List<Standing> standings(StatsConditions conditions, Instant since, List<Slice> slices);
+
+  /**
+   * {@link #nthHighest} 여러 개를 한 문장으로. 칸을 좁히는 방법은 {@link #standings}와 같다. 결과는 picks 순서(없으면 null).
+   */
+  List<BigDecimal> nthHighest(StatsConditions conditions, Instant since, List<Pick> picks);
+
+  /**
+   * standing 한 칸: 지표, 좁히는 서버·직업·직업 여러 개(랭킹 직업군 필터, StatsConditions.classNames와 같은 뜻. null이나 빈 목록이면
+   * 좁히지 않음), 견줄 값.
+   */
+  record Slice(
+      Metric metric, String server, String className, List<String> classNames, BigDecimal value) {
+    public Slice {
+      classNames = classNames == null || classNames.isEmpty() ? null : List.copyOf(classNames);
+    }
+  }
+
+  /** k번째 값 한 칸: 지표, 좁히는 서버·직업·직업 여러 개(Slice와 같음), k(1부터). */
+  record Pick(Metric metric, String server, String className, List<String> classNames, long k) {
+    public Pick {
+      classNames = classNames == null || classNames.isEmpty() ? null : List.copyOf(classNames);
+    }
+  }
+
   /** 여러 순위의 값을 한 번에(각 값은 {@link #nthHighest}와 같음). 모집단보다 큰 순위는 빠진다. 순위 오름차순. */
   List<RankValue> valuesAtRanks(
       StatsConditions conditions, Instant since, Metric metric, java.util.Collection<Long> ranks);

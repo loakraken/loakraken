@@ -696,7 +696,52 @@ public class CombatPowerSimulationService {
   public record Models(
       CombatPowerGemModel.Model gem,
       CombatPowerRefineModel.Model refine,
-      CombatPowerBraceletModel.Model bracelet) {}
+      CombatPowerBraceletModel.Model bracelet,
+      GemRatios gemRatios) {
+    /** 보석 비 기억은 언제나 이 보석 모델의 것이다(다른 모델의 기억이 오면 새로 만든다). */
+    public Models {
+      if (gemRatios == null || gemRatios.model() != gem) gemRatios = new GemRatios(gem);
+    }
+
+    public Models(
+        CombatPowerGemModel.Model gem,
+        CombatPowerRefineModel.Model refine,
+        CombatPowerBraceletModel.Model bracelet) {
+      this(gem, refine, bracelet, null);
+    }
+  }
+
+  /**
+   * 보석 모델 하나의 전투력 비 기억(PM 총괄 12-06 (b), 계산 시간). 비는 보석 모델(바꾸지 않는 기록: 칸·티어 표·보석 밖 기본 공격력·이유)과 칸별 레벨만
+   * 읽는다. 레벨은 도는 순서대로 곱하며 반올림하므로, 키는 레벨 맵 내용이 아니라 도는 순서대로의 (칸, 레벨) 목록이다. 같은 모델·같은 키면 값이 같아, 후보 여럿을 잴
+   * 때 같은 보석 상태의 비를 다시 계산하지 않는다. 계산 모델(Models)마다 하나이고 여러 스레드에서 써도 된다.
+   *
+   * <p>요청 하나 안에서만 쓴다: 기억에는 크기 한도가 없으므로, 이 기억이 붙은 Models를 요청 사이에 캐시하면 안 된다(코드 리뷰 #1369 P3).
+   */
+  public static final class GemRatios {
+    private final CombatPowerGemModel.Model model;
+    private final java.util.concurrent.ConcurrentHashMap<
+            List<Map.Entry<Integer, Integer>>, java.util.Optional<BigDecimal>>
+        memo = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public GemRatios(CombatPowerGemModel.Model model) {
+      this.model = model;
+    }
+
+    public CombatPowerGemModel.Model model() {
+      return model;
+    }
+
+    /** model().ratio(levels)와 같은 값(계산할 수 없으면 null). */
+    public BigDecimal ratio(Map<Integer, Integer> levels) {
+      var key = new ArrayList<Map.Entry<Integer, Integer>>(levels.size());
+      for (var entry : levels.entrySet())
+        key.add(new java.util.AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+      return memo.computeIfAbsent(
+              key, ignored -> java.util.Optional.ofNullable(model.ratio(levels)))
+          .orElse(null);
+    }
+  }
 
   public Models models(CharacterResult result) {
     var loadout = result.details().loadout();
@@ -732,7 +777,12 @@ public class CombatPowerSimulationService {
           key(change),
           describe(loadout, models.gem(), models.refine(), models.bracelet(), change, run));
     return compute(
-        result, models.gem(), models.refine(), models.bracelet(), merged.values(), forcedReason);
+        result,
+        models.gemRatios(),
+        models.refine(),
+        models.bracelet(),
+        merged.values(),
+        forcedReason);
   }
 
   /**
@@ -868,7 +918,7 @@ public class CombatPowerSimulationService {
 
   private Result compute(
       CharacterResult result,
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -884,13 +934,22 @@ public class CombatPowerSimulationService {
     while (true) {
       var pass =
           pass(
-              result, gemModel, refineModel, braceletModel, merged, before, roleReason, gemBlocked);
+              result,
+              gemRatios,
+              refineModel,
+              braceletModel,
+              merged,
+              before,
+              roleReason,
+              gemBlocked);
       if (pass.failedGemCores().isEmpty()) {
         var running = pass.running();
         var delta = before == null ? null : running.subtract(before);
         // 2부 대비 막기(계산 검증 P3, PM 총괄 02:58): 막으면 after·delta·deltaPercent는 0이 아니라 null(계산하지 않음).
-        // before는 공식 값이라 그대로.
-        boolean blocked = forcedReason != null;
+        // before는 공식 값이라 그대로. 역할로 막힌 서포터·판정 불가도 같다(PM 총괄 12-08 04:23): 공식 값을 after로, 0.00을 delta로
+        // 내면
+        // '예상 전투력'·'변화 없음'으로 읽힌다.
+        boolean blocked = roleReason != null;
         return new Result(
             result.details().profile().characterName(),
             result.fetchedAt(),
@@ -922,7 +981,7 @@ public class CombatPowerSimulationService {
 
   private Pass pass(
       CharacterResult result,
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       java.util.Collection<Planned> merged,
@@ -963,7 +1022,7 @@ public class CombatPowerSimulationService {
           reason = stoneBonusReason(loadout, engravings, next);
           var ratio =
               reason == null
-                  ? ratio(gemModel, refineModel, braceletModel, engravings, weaponAddDamage, next)
+                  ? ratio(gemRatios, refineModel, braceletModel, engravings, weaponAddDamage, next)
                   : null;
           // 아바타 등급이 S·W 단계와 함께여서 재련 모델로 계산하는데 그 모델이 계산하지 못하면 그 이유를 낸다.
           if (reason == null
@@ -1069,6 +1128,11 @@ public class CombatPowerSimulationService {
       List<CharacterLoadout.GridEffect> officialEffects,
       int required)
       implements Effect {
+    /** 새 옵션은 이름 순서로 고정한다: 계산은 옵션 이름별 레벨을 넣은 순서대로 배수를 곱한다(State와 같은 이유). */
+    ArkGridGemEffect {
+      options = byKey(options);
+    }
+
     String key() {
       return core.index() + ":" + old.index();
     }
@@ -1076,6 +1140,11 @@ public class CombatPowerSimulationService {
 
   /** 각인 하나의 각인서·스톤 레벨. */
   private record EngravingLevels(int book, int stone) {}
+
+  /** 키 순서로 도는 읽기 전용 사본(null은 그대로). */
+  private static <K extends Comparable<? super K>, V> Map<K, V> byKey(Map<K, V> map) {
+    return map == null ? null : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(map));
+  }
 
   /** 지금까지 적용한 변경. 보석 칸 레벨, 무기 추가 피해 %(null이면 그대로), 각인별 레벨, 도약 포인트 합(null이면 그대로). */
   private record State(
@@ -1091,6 +1160,22 @@ public class CombatPowerSimulationService {
       KarmaState karma,
       Map<String, ArkGridGemEffect> arkGems,
       Map<String, AvatarPct> avatars) {
+    /**
+     * 맵은 키 순서로 고정한다(PM 총괄 12-06). 계산은 맵을 도는 순서대로 배수를 곱하고 곱할 때마다 반올림하므로, Map.copyOf처럼 도는 순서가 JVM마다
+     * 다른 맵이면 같은 요청의 결과가 서버마다 마지막 자리에서 갈릴 수 있다.
+     */
+    State {
+      gems = byKey(gems);
+      engravings = byKey(engravings);
+      refines = byKey(refines);
+      bracelet = byKey(bracelet);
+      polish = byKey(polish);
+      cores = byKey(cores);
+      passives = byKey(passives);
+      arkGems = byKey(arkGems);
+      avatars = byKey(avatars);
+    }
+
     State apply(Effect effect, Map<String, CharacterLoadout.PassiveEngraving> currents) {
       return switch (effect) {
         case ArkGridGemEffect gem -> {
@@ -1364,7 +1449,7 @@ public class CombatPowerSimulationService {
    * 현재 세팅 대비 전투력 비. 모든 항목이 독립 배수라 항목 배수를 곱한다. 계산할 수 없는 조합이면 null. 각인 상태는 처음 레벨을 currents에서 가져온다.
    */
   private BigDecimal ratio(
-      CombatPowerGemModel.Model gemModel,
+      GemRatios gemRatios,
       CombatPowerRefineModel.Model refineModel,
       CombatPowerBraceletModel.Model braceletModel,
       Map<String, CharacterLoadout.PassiveEngraving> currents,
@@ -1372,8 +1457,8 @@ public class CombatPowerSimulationService {
       State state) {
     var ratio = BigDecimal.ONE;
     if (!state.gems().isEmpty()) {
-      var base = gemModel.ratio(Map.of());
-      var next = gemModel.ratio(state.gems());
+      var base = gemRatios.ratio(Map.of());
+      var next = gemRatios.ratio(state.gems());
       if (base == null || next == null) return null;
       ratio = ratio.multiply(next.divide(base, MATH), MATH);
     }
@@ -1458,7 +1543,7 @@ public class CombatPowerSimulationService {
         state.armGuard() == null ? BigDecimal.ZERO : refineModel.armGuardPctDelta(state.armGuard());
     delta = delta.add(stoneBonusDelta(currents, state), MATH);
     if (delta.signum() != 0) {
-      var pct = gemModel.baseAttackPct(state.gems());
+      var pct = gemRatios.model().baseAttackPct(state.gems());
       if (pct == null) return null;
       var q = BigDecimal.ONE.add(pct.divide(BigDecimal.valueOf(100), MATH), MATH);
       ratio = ratio.multiply(q.add(delta, MATH).divide(q, MATH), MATH);
@@ -2069,7 +2154,12 @@ public class CombatPowerSimulationService {
     range("point", change.point(), 1, 5);
     range("willEfficiency", swap.willEfficiency(), 1, 5);
     var pool = swap.gemType() == null ? null : GEM_TYPE_OPTIONS.get(swap.gemType());
-    if (pool == null) throw invalid("gemType은 " + GEM_TYPE_BASE_WILL.keySet() + " 중 하나여야 해요.");
+    if (pool == null)
+      throw invalid(
+          "gemType은 "
+              + java.util.stream.Stream.concat(ORDER_GEM_TYPES.stream(), CHAOS_GEM_TYPES.stream())
+                  .toList()
+              + " 중 하나여야 해요.");
     if (swap.effects() == null || swap.effects().size() != 2)
       throw invalid("effects는 옵션 두 줄이어야 해요.");
     var options = new LinkedHashMap<String, Integer>();
@@ -2305,6 +2395,21 @@ public class CombatPowerSimulationService {
        * 목록이 null이다(스펙업 코어 줄 Δ크라켄 점수, PM 총괄 12-01 계획 (a) 2단계).
        */
       List<Map<String, Integer>> baseLevels) {
+    /**
+     * 상태별 표는 이름 쌍 순서로 고정한다(PM 총괄 12-05). meanGainPct는 표를 도는 순서대로 더하므로, Map.copyOf처럼 도는 순서가 JVM마다 다른
+     * 맵이면 마지막 비트가 흔들려 같은 두 교체의 순서가 다시 띄울 때마다 바뀔 수 있다. 표는 상태마다 최대 6개라 만드는 비용은 작다.
+     */
+    public GemSwapEvaluator {
+      if (gemsRatios != null)
+        gemsRatios = gemsRatios.stream().map(GemSwapEvaluator::byName).toList();
+    }
+
+    private static Map<String, double[][]> byName(Map<String, double[][]> tables) {
+      return tables == null
+          ? null
+          : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(tables));
+    }
+
     /** 상태별 옵션 레벨 없이(Δ크라켄 점수 분포 없음). */
     public GemSwapEvaluator(
         int slotIndex,
@@ -3045,6 +3150,22 @@ public class CombatPowerSimulationService {
     if (change.kind() != Kind.ARK_PASSIVE_POINT) return false;
     if (EVOLUTION.equals(change.tree())) return change.karmaLevel() == null;
     return LEAP.equals(change.tree()) && change.karmaLevel() != null;
+  }
+
+  /**
+   * 스펙업 목록에 아크 패시브 포인트 줄을 둘지(PM 총괄 12-08 (b)): 세 트리 가운데 하나라도 최대보다 낮거나 읽지 못하면 true. 깨달음은 전투력에 세는
+   * 상한(enlightenmentMaxPoints, 그 위 포인트는 전투력이 없다), 진화는 evolutionMaxPoints, 도약은 LEAP_MAX. 모두 최대면 더 얻어
+   * 전투력이 오를 포인트가 없어 줄을 뺀다. 계산 숫자는 바꾸지 않는다.
+   */
+  public boolean arkPassivePointRoom(CharacterLoadout loadout) {
+    return belowMax(loadout, ENLIGHTENMENT, arkPassiveCoefficients.enlightenmentMaxPoints())
+        || belowMax(loadout, EVOLUTION, arkPassiveCoefficients.evolutionMaxPoints())
+        || belowMax(loadout, LEAP, LEAP_MAX);
+  }
+
+  private boolean belowMax(CharacterLoadout loadout, String tree, int max) {
+    var point = passivePoint(loadout, tree);
+    return point == null || point.value() == null || point.value() < max;
   }
 
   private CharacterLoadout.PassivePoint passivePoint(CharacterLoadout loadout, String tree) {

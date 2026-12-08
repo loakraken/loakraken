@@ -319,6 +319,112 @@ class PostgresStatsRepository implements StatsPort {
   }
 
   @Override
+  public List<Standing> standings(
+      StatsConditions conditions, Instant since, List<StatsPort.Slice> slices) {
+    if (slices.isEmpty()) return List.of();
+    var params = new HashMap<String, Object>();
+    return population(conditions, since)
+        .statement(standingsSelect(slices, params), jdbc)
+        .params(params)
+        .query(
+            (row, index) -> {
+              var out = new ArrayList<Standing>(slices.size());
+              for (int i = 0; i < slices.size(); i++)
+                out.add(new Standing(row.getLong(2 * i + 1), row.getLong(2 * i + 2)));
+              return out;
+            })
+        .single();
+  }
+
+  /**
+   * {@link #standings}의 모집단 CTE 뒤 SELECT. 칸마다 모집단을 한 번 더 훑지 않고 한 번에서 칸 조건을 FILTER로 센다. 값은 params에
+   * 넣는다.
+   */
+  static String standingsSelect(List<StatsPort.Slice> slices, Map<String, Object> params) {
+    var select = new StringBuilder("SELECT ");
+    for (int i = 0; i < slices.size(); i++) {
+      var slice = slices.get(i);
+      var scope = slice(slice.server(), slice.className(), slice.classNames(), i, params);
+      if (i > 0) select.append(", ");
+      select
+          .append("COUNT(*) FILTER (WHERE ")
+          .append(scope)
+          .append(slice.metric().column())
+          .append(" > :value")
+          .append(i)
+          .append("), COUNT(*) FILTER (WHERE ")
+          .append(scope)
+          .append("TRUE)");
+      params.put("value" + i, slice.value());
+    }
+    return select.append(" FROM pop").toString();
+  }
+
+  @Override
+  public List<BigDecimal> nthHighest(
+      StatsConditions conditions, Instant since, List<StatsPort.Pick> picks) {
+    if (picks.isEmpty()) return List.of();
+    var params = new HashMap<String, Object>();
+    return population(conditions, since)
+        .statement(nthHighestSelect(picks, params), jdbc)
+        .params(params)
+        .query(
+            (row, index) -> {
+              var out = new ArrayList<BigDecimal>(picks.size());
+              for (int i = 0; i < picks.size(); i++) out.add(row.getBigDecimal(i + 1));
+              return out;
+            })
+        .single();
+  }
+
+  /**
+   * {@link #nthHighest(StatsConditions, Instant, List)}의 SELECT: 칸마다 nthHighest와 같은 정렬(내림차순 k번째)을
+   * 하위 질의로.
+   */
+  static String nthHighestSelect(List<StatsPort.Pick> picks, Map<String, Object> params) {
+    var select = new StringBuilder("SELECT ");
+    for (int i = 0; i < picks.size(); i++) {
+      var pick = picks.get(i);
+      String column = pick.metric().column();
+      if (i > 0) select.append(", ");
+      select
+          .append("(SELECT ")
+          .append(column)
+          .append(" FROM pop WHERE ")
+          .append(slice(pick.server(), pick.className(), pick.classNames(), i, params))
+          .append("TRUE ORDER BY ")
+          .append(column)
+          .append(" DESC LIMIT 1 OFFSET :skip")
+          .append(i)
+          .append(')');
+      params.put("skip" + i, pick.k() - 1);
+    }
+    return select.toString();
+  }
+
+  /**
+   * 칸 i를 좁히는 조건(끝에 " AND "까지, 좁히지 않으면 빈 문자열). 값은 모두 params에 넣는다. 직업 여러 개는 모집단(population)과 같은 IN
+   * 조건이다(Slice·Pick이 빈 목록을 null로 바꾼다).
+   */
+  private static String slice(
+      String server, String className, List<String> classNames, int i, Map<String, Object> params) {
+    var where = new StringBuilder();
+    if (server != null) {
+      where.append("server_name = :sliceServer").append(i).append(" AND ");
+      params.put("sliceServer" + i, server);
+    }
+    if (className != null) {
+      where.append("class_name = :sliceClass").append(i).append(" AND ");
+      params.put("sliceClass" + i, className);
+    }
+    if (classNames != null) {
+      where.append("class_name IN (:sliceClasses").append(i).append(") AND ");
+      params.put("sliceClasses" + i, classNames);
+    }
+    return where.toString();
+  }
+
+  @Override
   public List<RankValue> valuesAtRanks(
       StatsConditions conditions, Instant since, Metric metric, java.util.Collection<Long> ranks) {
     if (ranks.isEmpty()) return List.of();

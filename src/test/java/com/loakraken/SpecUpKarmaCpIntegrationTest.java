@@ -61,6 +61,8 @@ class SpecUpKarmaCpIntegrationTest {
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
   @Autowired com.loakraken.character.application.CombatPowerSimulationService simulator;
+  @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
 
   private final JsonMapper mapper = new JsonMapper();
 
@@ -95,8 +97,50 @@ class SpecUpKarmaCpIntegrationTest {
     assertThat(row.path("combatPowerPer10kGold").isNull()).isFalse();
   }
 
+  /**
+   * 스위치를 두 요청 사이에 끄면 둘째 요청의 카르마 줄 Δ전투력과 추천 순서 카르마 단계가 없고, 다시 켜면 돌아온다(PM 총괄 12-07 S8: 스위치는 요청 처음에 한
+   * 번 읽은 값, 코드 리뷰 #1401 P3-1: 계산이 그 값을 쓰는지 줄 값으로 본다).
+   */
+  @Test
+  void 두_요청_사이에_카르마_스위치를_끄면_둘째_요청의_줄과_단계가_바뀐다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    search(DEALER, "l01", "블레이드", "4052.77");
+    var source = "karma-flip-test";
+    try {
+      for (var on : List.of(true, false, true)) {
+        environment.getPropertySources().remove(source);
+        environment
+            .getPropertySources()
+            .addFirst(
+                new org.springframework.core.env.MapPropertySource(
+                    source, java.util.Map.of("spec-up.karma-cp.enabled", String.valueOf(on))));
+        specUp.rebindSwitchesForTest();
+        JsonNode row = null;
+        for (var candidate : guide(DEALER, "&sort=DELTA&limit=200").path("candidates"))
+          if ("KARMA_LEVEL:30".equals(candidate.path("id").asText())) row = candidate;
+        boolean karmaStep = false;
+        for (var step : path(DEALER, "EFFICIENCY").path("steps"))
+          if ("KARMA_LEVEL".equals(step.path("kind").asText())) karmaStep = true;
+        if (on) {
+          assertThat(row).as("켬: 카르마 줄").isNotNull();
+          assertThat(row.path("deltaCombatPower").decimalValue()).isPositive();
+          assertThat(karmaStep).as("켬: 카르마 단계").isTrue();
+        } else {
+          assertThat(row == null || row.path("deltaCombatPower").isNull())
+              .as("끔: Δ전투력 없음")
+              .isTrue();
+          assertThat(karmaStep).as("끔: 카르마 단계 없음").isFalse();
+        }
+      }
+    } finally {
+      environment.getPropertySources().remove(source);
+      specUp.rebindSwitchesForTest();
+    }
+  }
+
   @Test
   void 딜러_추천_순서에_카르마_단계가_들어가고_단계_변경을_다시_재면_같다() throws Exception {
+
     when(auctions.cachedGems()).thenReturn(List.of());
     search(DEALER, "l01", "블레이드", "4052.77");
     for (var sort : List.of("EFFICIENCY", "KRAKEN")) {

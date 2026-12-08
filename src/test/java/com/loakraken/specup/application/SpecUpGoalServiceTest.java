@@ -33,11 +33,31 @@ class SpecUpGoalServiceTest {
   private final RefiningMaterialPriceService materials = mock(RefiningMaterialPriceService.class);
   private final SpecUpService specUp = mock(SpecUpService.class);
 
+  /** 목의 switches()가 돌려주는 스위치 한 벌(요청마다 그때 값). 기본은 모두 꺼짐(전에 목 기본값과 같음). */
+  private SpecUpSwitches switches = switches(false);
+
+  private static SpecUpSwitches switches(boolean armGuard) {
+    return new SpecUpSwitches(
+        armGuard,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        SpecUpRemovedKinds.NONE,
+        com.loakraken.character.application.CombatPowerGuard.Read.open(
+            com.loakraken.character.application.CombatPowerGuard.Surface.SPEC_UP));
+  }
+
   {
+    when(specUp.switches()).thenAnswer(invocation -> switches);
     // 실제 서비스는 점수 입력을 읽을 수 없을 때 null(앞 배치)이다. 목은 빈 목록(점수가 오르는 조합 없음)을 돌려주므로 null로 둔다.
-    when(specUp.stoneOrientations(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+    when(specUp.stoneOrientations(any(), any())).thenReturn(null);
     // 카르마 단계 스위치 꺼짐(Mockito 기본 0이면 0레벨에서 카르마 단계가 생긴다).
-    when(specUp.karmaPathLevel(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+    when(specUp.karmaPathLevel(any(), any())).thenReturn(null);
   }
 
   private final MemoryStore store = new MemoryStore();
@@ -243,6 +263,41 @@ class SpecUpGoalServiceTest {
     }
   }
 
+  /**
+   * 계산 시간(PM 총괄 12-06): 경로 하나는 시뮬레이터 계산 모델을 처음 쓸 때 한 번 만들어 후보마다 나눠 쓴다. 후보마다 모델을 다시 만드는 호출(모델 없는
+   * simulate)은 쓰지 않는다.
+   */
+  @Test
+  void 경로_하나는_계산_모델을_한_번만_만들어_후보마다_나눠_쓴다() {
+    var service = service(System::nanoTime);
+    when(auctions.cachedGems()).thenReturn(gemCells(Instant.parse("2026-10-31T12:00:00Z"), false));
+    var shared = new CombatPowerSimulationService.Models(null, null, null);
+    when(simulator.models(any(CharacterResult.class))).thenReturn(shared);
+
+    var path = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    var goal = service.goal("목표테스트", new BigDecimal("3010"));
+
+    assertThat(path.steps()).hasSize(3);
+    assertThat(goal.steps()).isNotEmpty();
+    var invocations = org.mockito.Mockito.mockingDetails(simulator).getInvocations();
+    var withModels =
+        invocations.stream()
+            .filter(i -> i.getMethod().getName().equals("simulate"))
+            .filter(i -> i.getArguments().length == 3)
+            .toList();
+    long rebuilt =
+        invocations.stream()
+            .filter(i -> i.getMethod().getName().equals("simulate"))
+            .filter(i -> i.getArguments().length == 2)
+            .count();
+    long built = invocations.stream().filter(i -> i.getMethod().getName().equals("models")).count();
+    assertThat(rebuilt).isZero();
+    assertThat(withModels).hasSizeGreaterThan(10);
+    assertThat(withModels).allSatisfy(i -> assertThat((Object) i.getArgument(1)).isSameAs(shared));
+    // 경로 계산마다 한 번: 추천 순서(효율은 처음 시세 없는 후보 고르기를 하지 않음) 하나 + 목표 경로 하나.
+    assertThat(built).isEqualTo(2L);
+  }
+
   /** 시세가 없는 단계는 고르지 않고 unpriced에 따로(지금 상태 기준, 전투력이 오르는 것만). 비용을 추측하지 않는다. */
   @Test
   void 시세가_없으면_순서는_비고_뺀_항목으로_준다() {
@@ -264,21 +319,21 @@ class SpecUpGoalServiceTest {
   void 비용_규칙_버전이_바뀌면_추천_순서_캐시를_다시_쓰지_않는다() {
     var service = service(System::nanoTime);
     when(auctions.cachedGems()).thenReturn(gemCells(Instant.parse("2026-10-31T12:00:00Z"), false));
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v4");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v4");
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
         .isEqualTo(1);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "cache_hit").count())
         .isEqualTo(1);
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v5");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v5");
     service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
         .isEqualTo(2);
     // 목표 경로도 같은 키 규칙
     service.goal("목표테스트", new BigDecimal("3010"));
     var goals = store.saved.size();
-    when(specUp.costRuleVersions()).thenReturn("spec-up-v1+t4-refining-v6");
+    when(specUp.costRuleVersions(any())).thenReturn("spec-up-v1+t4-refining-v6");
     service.goal("목표테스트", new BigDecimal("3010"));
     assertThat(store.saved).hasSize(goals + 1);
   }
@@ -312,7 +367,7 @@ class SpecUpGoalServiceTest {
   void 비용을_모르면_가장_큰_점프를_먼저_고른다() {
     equipment = List.of(armGuard(14));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -335,7 +390,7 @@ class SpecUpGoalServiceTest {
   void 점프_비용은_목표까지_단계_비용의_합이다() {
     equipment = List.of(armGuard(14));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -380,7 +435,7 @@ class SpecUpGoalServiceTest {
                     14, null, null, null, null, List.of(), List.of(), List.of(), List.of(), null,
                     List.of(), null, List.of(), null, List.of())));
     var service = service(System::nanoTime);
-    when(specUp.armGuardEnabled()).thenReturn(true);
+    switches = switches(true);
     when(specUp.armGuardGrade(
             org.mockito.ArgumentMatchers.eq("고대"), org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn("고대");
@@ -407,7 +462,8 @@ class SpecUpGoalServiceTest {
     assertThat(path.unknownCostSteps()).isZero();
     assertThat(path.ruleVersion()).isEqualTo("spec-up-path-v8");
 
-    when(specUp.armGuardEnabled()).thenReturn(false);
+    switches = switches(false);
+
     var off = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
     // 스위치를 끄면 완갑은 순서에 없다. 시세를 모르는 보석 단계는 고를 수 있고(PM 총괄 11-19 (B), 비용 있는 단계 뒤) 합계는 모름이다.
     assertThat(off.steps()).noneMatch(step -> step.kind().equals("ARM_GUARD"));
@@ -1144,6 +1200,13 @@ class SpecUpGoalServiceTest {
 
   private final RelicBookPriceService books = mock(RelicBookPriceService.class);
 
+  {
+    // 경로는 요청마다 각인서 시세 스냅샷 하나를 쓴다. 시험은 목의 price·icon·observedAt을 그대로 쓰게 한다.
+    when(books.snapshot())
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.delegating(books));
+  }
+
   private SpecUpGoalService service(LongSupplier nanoTime) {
     return service(nanoTime, () -> null);
   }
@@ -1190,10 +1253,10 @@ class SpecUpGoalServiceTest {
     // 방어구 문 스위치 꺼짐(기본)의 시뮬레이터 규칙 버전(#1036 이후 시뮬레이터 빈이 준다).
     when(simulator.ruleVersion()).thenReturn(CombatPowerSimulationService.RULE_VERSION);
     // 가짜 시뮬레이터: 전투력 = 3000 + (적용한 보석 레벨 합 − 처음 레벨 합).
-    when(simulator.simulate(any(CharacterResult.class), anyList()))
-        .thenAnswer(
-            invocation -> {
-              List<CombatPowerSimulationService.Change> changes = invocation.getArgument(1);
+    java.util.function.Function<
+            List<CombatPowerSimulationService.Change>, CombatPowerSimulationService.Result>
+        fake =
+            changes -> {
               int raised = 0;
               for (var change : changes) raised += change.level() - 1;
               var after = new BigDecimal("3000").add(BigDecimal.valueOf(raised)).setScale(2);
@@ -1209,7 +1272,12 @@ class SpecUpGoalServiceTest {
                   List.of(),
                   0,
                   List.of());
-            });
+            };
+    when(simulator.simulate(any(CharacterResult.class), anyList()))
+        .thenAnswer(invocation -> fake.apply(invocation.getArgument(1)));
+    // 경로는 나눠 쓰는 계산 모델과 함께 부른다(모델 인자는 가짜 시뮬레이터에서 쓰지 않음).
+    when(simulator.simulate(any(CharacterResult.class), any(), anyList()))
+        .thenAnswer(invocation -> fake.apply(invocation.getArgument(2)));
     return new SpecUpGoalService(
         specUp, simulator, auctions, books, materials, store, meters, nanoTime, client);
   }

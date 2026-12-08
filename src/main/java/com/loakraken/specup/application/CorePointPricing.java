@@ -2,9 +2,12 @@ package com.loakraken.specup.application;
 
 import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.domain.CharacterLoadout;
+import com.loakraken.market.application.ArkGridGemPriceService;
 import com.loakraken.specup.domain.SpecUpCost;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 아크 그리드 코어 포인트를 목표까지 올리는 방법과 그 비용·기대 전투력 변화(스펙업 코어 줄, PM 총괄 12-01). 목록은 이 인터페이스만 부른다: 지금 구현은 젬
@@ -40,6 +43,17 @@ public interface CorePointPricing {
       int allyDamage,
       int brand,
       boolean support) {
+    /** 끝을 도는 순서(PM 총괄 12-06): 분포의 합은 이 순서로 더한다. 기록의 해시 값은 자바 명세가 정하지 않으므로 해시 맵의 순서에 기대지 않는다. */
+    static final java.util.Comparator<Outcome> ORDER =
+        java.util.Comparator.comparingInt(Outcome::point)
+            .thenComparingInt(Outcome::attack)
+            .thenComparingInt(Outcome::addDamage)
+            .thenComparingInt(Outcome::bossDamage)
+            .thenComparing(Outcome::support)
+            .thenComparingInt(Outcome::allyAttack)
+            .thenComparingInt(Outcome::allyDamage)
+            .thenComparingInt(Outcome::brand);
+
     /** 딜러 끝. */
     public Outcome(int point, int attack, int addDamage, int bossDamage) {
       this(point, attack, addDamage, bossDamage, 0, 0, 0, false);
@@ -77,4 +91,32 @@ public interface CorePointPricing {
 
   /** 목록 캐시 지문 꼬리: 비용에 쓰는 시세가 바뀌면 달라진다. 쓸 시세가 없으면 빈 글(지문이 예전과 같음). */
   String signature();
+
+  /**
+   * 요청 하나의 시세 읽기(PM 총괄 12-07 S9a)가 한 번 읽어 두는 젬 시세. 캐시를 읽지 못했으면 빈 값이고, 그러면 그 요청은 {@link #gemPrices}로
+   * 지금처럼 읽는다. 기본은 젬 시세를 쓰지 않는 구현이라 빈 목록.
+   */
+  default Optional<List<ArkGridGemPriceService.Price>> gemPricesUnlessError() {
+    return Optional.of(List.of());
+  }
+
+  /** 지금처럼 읽는 젬 시세(읽지 못하면 빈 목록). 기본은 빈 목록. */
+  default List<ArkGridGemPriceService.Price> gemPrices() {
+    return List.of();
+  }
+
+  /** swaps와 같고, 젬 시세를 prices에서 받는다(요청 하나의 시세 읽기, 필요할 때만 부름). 기본은 prices를 쓰지 않는다. */
+  default Map<Integer, Swap> swaps(
+      CharacterResult snapshot,
+      CharacterLoadout.GridSlot core,
+      List<Integer> targetPoints,
+      SupportValuer supportValuer,
+      Supplier<List<ArkGridGemPriceService.Price>> prices) {
+    return swaps(snapshot, core, targetPoints, supportValuer);
+  }
+
+  /** signature와 같고, 젬 시세를 prices에서 받는다. 기본은 prices를 쓰지 않는다. */
+  default String signature(List<ArkGridGemPriceService.Price> prices) {
+    return signature();
+  }
 }

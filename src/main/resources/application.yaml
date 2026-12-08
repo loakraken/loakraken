@@ -99,6 +99,9 @@ character:
     enabled: ${CHARACTER_HISTORY_ENABLED:true}
   views:
     enabled: ${CHARACTER_VIEWS_ENABLED:true}
+  # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(S6). 기본 켬, false·off면 예전처럼 매번 푼다(되돌리기 스위치).
+  snapshot-memo:
+    enabled: ${CHARACTER_SNAPSHOT_MEMO_ENABLED:true}
 
 market:
   cache:
@@ -291,6 +294,10 @@ spec-up:
   # 버튼을 보인다. 크라켄 점수(kraken-score.enabled)가 켜져 있어야 한다. 계산 검증 켠 재실행·QA 뒤 켠다(PM 총괄 v0.3.19 W-SO).
   support-order:
     enabled: ${SPEC_UP_SUPPORT_ORDER_ENABLED:false}
+  # 추천 순서·목표 경로의 아크 그리드 코어 교체 단계: 기본 끔. 켜면 목록의 값 매긴 코어 줄(젬 교체 기대 비용)을 코어 칸마다 한 번까지 단계로 넣는다
+  # (change 없음, deltaKind EXPECTED). 웹이 change 없는 단계를 처리한 PR이 운영에 나간 뒤 켠다(PM 총괄 12-08).
+  core-path:
+    enabled: ${SPEC_UP_CORE_PATH_ENABLED:false}
   # 게임 업데이트로 없어지는 시스템의 단계 종류를 목록·추천 순서·목표 경로에서 뺀다(쉼표 목록, 기본 빈 값 = 지금과 같음, 캐시 키도 그대로).
   # 뺄 수 있는 값: EQUIPMENT_ADVANCED_REFINE·EQUIPMENT_QUALITY·POLISH·ABILITY_STONE·KARMA_LEVEL(2부 날 값), 개편 규칙을 기다리는 EQUIPMENT_REFINE·ARM_GUARD·ENGRAVING_LEVEL(기본은 넣지 않음). 깨달음 포인트(ARK_PASSIVE_POINT)는 빠지지 않는다.
   # 모르는 값은 무시하고 시작 때 경고 로그(event=spec_up_removed_kinds_ignored) 한 줄.

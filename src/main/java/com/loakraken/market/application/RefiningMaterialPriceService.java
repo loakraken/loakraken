@@ -44,8 +44,16 @@ public class RefiningMaterialPriceService {
 
   /** 캐시에 있으면 재료별 1개 값. 없거나 캐시를 읽지 못하면 빈 값(공식 호출 없음). */
   public Optional<Prices> cached() {
+    return cachedUnlessError().orElse(Optional.empty());
+  }
+
+  /**
+   * {@link #cached}와 같은 값을 안에 담고, 캐시를 읽지 못했으면 바깥이 빈 값이다. 요청 하나의 시세 읽기는 바깥이 비면 그 값을 두지 않고 cached로
+   * 읽는다(PM 총괄 12-07 S9a).
+   */
+  public Optional<Optional<Prices>> cachedUnlessError() {
     try {
-      return cache.findRefiningMaterials().map(RefiningMaterialPriceService::prices);
+      return Optional.of(cache.findRefiningMaterials().map(RefiningMaterialPriceService::prices));
     } catch (RuntimeException exception) {
       return Optional.empty();
     }

@@ -6,6 +6,7 @@ import static com.loakraken.character.domain.KrakenScoreEngine.truthy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,22 +36,130 @@ public final class KrakenScoreBracelet {
    * devilDamageEnabled): 켜면 진피 비에 팔찌 옵션의 악마 피해 배율을 더 곱한다. 점수(d6)는 늘 꺼진 값이다.
    */
   public static double total(JsonNode e, KrakenScoreEngine.Tables tables, boolean devil) {
+    return parts(e, tables, devil, null, null).total();
+  }
+
+  /**
+   * 팔찌 총배율의 여덟 값(곱하는 순서 그대로). one이면 팔찌가 없거나 티어·옵션이 없어 총배율이 1이다. total()은 예전 총배율과 같은 식·같은 순서로 곱한다.
+   */
+  public record Parts(
+      boolean one,
+      double g,
+      double p,
+      double r,
+      double w,
+      double speed,
+      double i,
+      double staggered,
+      double x) {
+    static final Parts ONE = new Parts(true, 1, 1, 1, 1, 1, 1, 1, 1);
+
+    public double total() {
+      return one ? 1 : g * p * r * w * speed * i * staggered * x;
+    }
+  }
+
+  /** 점수 입력의 팔찌 총배율 여덟 값(점수의 총배율, 악마 피해 끔). */
+  public static Parts parts(JsonNode e, KrakenScoreEngine.Tables tables) {
+    return parts(e, tables, false, null, null);
+  }
+
+  /**
+   * 바탕 입력의 값 before를 다시 쓰는 팔찌 총배율 여덟 값(PM 총괄 12-07 (5) 팔찌 먼저). written은 e가 바탕 입력에서 바뀐 곳(점수 입력 맨
+   * 위부터의 경로를 '.'으로 이은 것)이다. 바뀐 곳이 그 값이 읽는 곳({@link #READS})과 겹치지 않으면 before의 값을 그대로 쓰고, 겹치면 새로 잰다.
+   * 값은 입력과 표만으로 정해지므로 다시 쓴 값은 새로 잰 값과 비트까지 같고, 곱하는 순서도 같다.
+   *
+   * <p>닫힌 쪽으로 안전하게: before가 없거나, written이 비었거나, 모르는 곳({@link #SECTIONS} 밖, 팔찌 자신 포함)이 있으면 모두 새로 잰다.
+   */
+  public static Parts parts(
+      JsonNode e, KrakenScoreEngine.Tables tables, Parts before, Set<String> written) {
+    return parts(e, tables, false, reusable(before, written) ? before : null, written);
+  }
+
+  /** before를 다시 쓸 수 있는가: before가 있고, 바뀐 곳이 있으며 모두 아는 곳이다. */
+  static boolean reusable(Parts before, Set<String> written) {
+    return before != null && written != null && !written.isEmpty() && SECTIONS.containsAll(written);
+  }
+
+  /**
+   * 스펙업 줄이 점수 입력에서 바꾸는 곳(SpecUpKrakenScore.writes와 같은 경로). 팔찌(armory.accessory.bangle)와 그 밖의
+   * 곳(stats·profile· skills·arkPassive.evolution 등)은 줄이 바꾸지 않으므로 넣지 않는다 — 바뀌면 모르는 곳이라 모두 새로 잰다.
+   */
+  public static final Set<String> SECTIONS =
+      Set.of(
+          "gem",
+          "engraving",
+          "armory.equipment",
+          "armory.abilityStone",
+          "armory.accessory.necklace",
+          "armory.accessory.earing1",
+          "armory.accessory.earing2",
+          "armory.accessory.ring1",
+          "armory.accessory.ring2",
+          "arkGrid",
+          "arkPassive.enlightenment",
+          "avatar");
+
+  /**
+   * 값마다 읽는 곳(SECTIONS 가운데). 코드에서 읽는 경로를 따라 정했고, 망설여지면 읽는다고 둔다. g(공격력 비)는 거의 모든 곳을 읽어 늘 새로 잰다. r·i·
+   * staggered는 팔찌와 특성(stats)만 읽어 아는 곳을 읽지 않는다. 시험이 고정 자료마다 읽지 않는 곳을 다른 자료의 것·빈 값으로 바꿔도 값이 비트까지 같은지
+   * 모두 본다.
+   */
+  public static final Map<String, Set<String>> READS =
+      Map.of(
+          "g", SECTIONS,
+          "p", Set.of("armory.equipment", "armory.accessory.necklace", "arkGrid"),
+          "r", Set.of(),
+          "w",
+              Set.of(
+                  "armory.accessory.ring1",
+                  "armory.accessory.ring2",
+                  "arkGrid",
+                  "engraving",
+                  "arkPassive.enlightenment",
+                  "armory.abilityStone"),
+          "speed",
+              Set.of("arkGrid", "engraving", "arkPassive.enlightenment", "armory.abilityStone"),
+          "i", Set.of(),
+          "staggered", Set.of(),
+          "x", Set.of("engraving"));
+
+  /** before의 값 name을 다시 쓰는가(before가 null이면 아니다). */
+  private static boolean keep(Parts before, Set<String> written, String name) {
+    if (before == null) return false;
+    for (var section : READS.get(name)) if (written.contains(section)) return false;
+    return true;
+  }
+
+  private static Parts parts(
+      JsonNode e,
+      KrakenScoreEngine.Tables tables,
+      boolean devil,
+      Parts before,
+      Set<String> written) {
     var n = bangle(e);
     var l = n == null ? List.<String>of() : strings(n.path("option"));
-    if (n == null || !truthy(n.path("tier")) || l.isEmpty()) return 1;
+    if (n == null || !truthy(n.path("tier")) || l.isEmpty()) return Parts.ONE;
+    // 팔찌는 아는 곳이 아니라 다시 쓰는 줄에서 바뀌지 않는다: 바탕이 1이었으면 여기에 오지 않는다. 그래도 어긋나면 모두 새로 잰다.
+    if (before != null && before.one()) before = null;
     var tier = n.path("tier");
     var entries = new ArrayList<JsonNode>();
     for (var option : l) entries.add(entry(tables, tier, option));
-    var stats = optionStats(n);
-    double g = attackRatio(e, tables, l, tier);
-    double p = addDamageRatio(e, tables);
-    double r = statRatio(e, stats);
-    double w = critRatio(e, tables, entries);
-    double speed = speedRatio(e, tables, entries);
-    double i = finalDamage(e, tables, devil);
-    double staggered = 1 + (product(entries, "staggeredTargetDmg") - 1) * .25;
-    double x = fallbackRatio(e, tables, l, entries, tier);
-    return g * p * r * w * speed * i * staggered * x;
+    double g = keep(before, written, "g") ? before.g() : attackRatio(e, tables, l, tier);
+    double p = keep(before, written, "p") ? before.p() : addDamageRatio(e, tables);
+    double r = keep(before, written, "r") ? before.r() : statRatio(e, optionStats(n, tables));
+    // 속도(공격·이동)는 처음 필요할 때 한 번만 잰다(S5a, PM 총괄 12-07): 예전에는 치적, 질풍노도 치피, 공속 비가 각자 다시 쟀다. 같은 입력의
+    // 순수 계산이라 값은 같다.
+    var speeds = new SpeedsOnce(e, tables);
+    double w = keep(before, written, "w") ? before.w() : critRatio(e, tables, entries, speeds);
+    double speed = keep(before, written, "speed") ? before.speed() : speedRatio(entries, speeds);
+    double i = keep(before, written, "i") ? before.i() : finalDamage(e, tables, devil);
+    double staggered =
+        keep(before, written, "staggered")
+            ? before.staggered()
+            : 1 + (product(entries, "staggeredTargetDmg") - 1) * .25;
+    double x = keep(before, written, "x") ? before.x() : fallbackRatio(e, tables, l, entries, tier);
+    return new Parts(false, g, p, r, w, speed, i, staggered, x);
   }
 
   // ---------------------------------------------------------------- 공격력 비(85041 ZQ·Gg·kj)
@@ -74,13 +183,7 @@ public final class KrakenScoreBracelet {
         s += entry.get("weaponAtkPlus").asDouble();
     }
     double f = 0;
-    for (var option : v) {
-      var matcher = STAT_ANY.matcher(option);
-      while (matcher.find()) {
-        var number = PLUS_NUMBER.matcher(matcher.group());
-        if (number.find()) f += Double.parseDouble(number.group(1).replace(",", ""));
-      }
-    }
+    for (var option : v) f += tables.text().line(option).attackStatSum();
     if (s == 0) {
       double other = finalAttack(u, tables).finalAttack;
       return other != 0 ? other / c : 1;
@@ -100,10 +203,6 @@ public final class KrakenScoreBracelet {
       double attackPercentRatio,
       double attackFlat,
       double baseAttackFlat) {}
-
-  private static final Pattern STR = Pattern.compile("힘\\s*\\+(\\d+)");
-  private static final Pattern DEX = Pattern.compile("민첩\\s*\\+(\\d+)");
-  private static final Pattern INT = Pattern.compile("지능\\s*\\+(\\d+)");
 
   /** 85041 ZQ: 최종 공격력과 분해 값. */
   private static FinalAttack finalAttack(JsonNode e, KrakenScoreEngine.Tables tables) {
@@ -133,12 +232,10 @@ public final class KrakenScoreBracelet {
     double dex = 0;
     double intl = 0;
     for (var option : strings(e.path("armory").path("accessory").path("bangle").path("option"))) {
-      var a = STR.matcher(option);
-      if (a.find()) str += Double.parseDouble(a.group(1));
-      var b2 = DEX.matcher(option);
-      if (b2.find()) dex += Double.parseDouble(b2.group(1));
-      var c2 = INT.matcher(option);
-      if (c2.find()) intl += Double.parseDouble(c2.group(1));
+      var line = tables.text().line(option);
+      str += line.str();
+      dex += line.dex();
+      intl += line.intl();
     }
     double percent = v[1] + p + s[1];
     double base = weapon + v[0] + s[0] + y[0];
@@ -196,7 +293,7 @@ public final class KrakenScoreBracelet {
     Double ether = null;
     for (var item : engraving) {
       var raw = item.path("name").asString("");
-      var name = raw.replaceAll("\\s", "");
+      var name = tables.text().compactName(raw);
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
@@ -262,19 +359,16 @@ public final class KrakenScoreBracelet {
     return e / 100 * 4.1 / 100 + 1.3;
   }
 
-  private static final Pattern OPTION_STAT =
-      Pattern.compile("(치명|특화|신속|제압|인내|숙련)\\s*\\+(\\d[\\d,]*(?:\\.\\d+)?)");
-
   /** 35724 r: 팔찌 특성 [치명, 특화, 신속]. */
-  private static double[] optionStats(JsonNode bangle) {
+  private static double[] optionStats(JsonNode bangle, KrakenScoreEngine.Tables tables) {
     double critical = 0;
     double special = 0;
     double haste = 0;
     for (var option : strings(bangle.path("option"))) {
-      var m = OPTION_STAT.matcher(option);
-      if (!m.find()) continue;
-      double value = Double.parseDouble(m.group(2).replace(",", ""));
-      switch (m.group(1)) {
+      var line = tables.text().line(option);
+      if (line.optionStat() == null) continue;
+      double value = line.optionStatValue();
+      switch (line.optionStat()) {
         case "치명" -> critical += value;
         case "특화" -> special += value;
         case "신속" -> haste += value;
@@ -287,7 +381,7 @@ public final class KrakenScoreBracelet {
   // ---------------------------------------------------------------- 치명 비(32674·20084·17468)
 
   private static double critRatio(
-      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries) {
+      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries, SpeedsOnce speeds) {
     double o = sum(entries, "critRate");
     double c = sum(entries, "critDmg");
     double s = 1;
@@ -298,8 +392,8 @@ public final class KrakenScoreBracelet {
     }
     double f = product(entries, "atkBuffPlus");
     if (o == 0 && c == 0 && s == 1 && f == 1) return 1;
-    double m = critRate(e, tables);
-    double l = critDamage(e, tables);
+    double m = critRate(e, tables, speeds);
+    double l = critDamage(e, tables, speeds);
     double g = critFinalDamage(e, tables);
     double p = 0;
     for (var node : e.path("arkPassive").path("evolution").path("nodes"))
@@ -339,7 +433,7 @@ public final class KrakenScoreBracelet {
   private static final Pattern RING_CRIT = Pattern.compile("치명타 적중률\\s*\\+(\\d+(\\.\\d+)?)%");
 
   /** 32674 k: 최종 치적(팔찌 제외). */
-  private static double critRate(JsonNode e, KrakenScoreEngine.Tables tables) {
+  private static double critRate(JsonNode e, KrakenScoreEngine.Tables tables, SpeedsOnce speeds) {
     double k = e.path("stats").path("critical").asDouble(0);
     double p = ringSum(e, RING_CRIT);
     double r = Math.floor(k / .2794) / 100;
@@ -381,35 +475,39 @@ public final class KrakenScoreBracelet {
         default -> {}
       }
     }
-    double move = speeds(e, tables).withBraceletMove;
+    double move = speeds.get().withBraceletMove;
     double special = e.path("stats").path("special").asDouble(0);
     double stream = streamOfEdge(e) ? 27.6 : 0;
     double classRate = classCritRate(e, tables, move, special) + stream;
     double engraving = 0;
-    var adrenalineLegend = new double[] {0, 1.5, 3, 4.5};
-    var adrenalineRelic = new double[] {6, 7.5, 9, 10.5, 12};
-    var daggerLegend = new double[] {0, .75, 1.5, 2.25};
-    var daggerRelic = new double[] {3, 3.75, 4.5, 5.25, 6};
-    var stone = Map.of("1", 3.0, "2", 3.75, "3", 5.25, "4", 6.0);
     for (var item : e.path("engraving")) {
-      var name = item.path("name").asString("").replaceAll("\\s", "");
+      var name = tables.text().compactName(item.path("name").asString(""));
       var grade = item.path("grade").asString("");
       int level = item.path("level").asInt();
       if (name.equals("아드레날린")) {
         engraving += 8;
-        if (grade.equals("전설")) engraving += at(adrenalineLegend, level);
-        else if (grade.equals("유물")) engraving += at(adrenalineRelic, level);
+        if (grade.equals("전설")) engraving += at(ADRENALINE_LEGEND, level);
+        else if (grade.equals("유물")) engraving += at(ADRENALINE_RELIC, level);
       } else if (name.equals("정밀단도")) {
         engraving += 18;
-        if (grade.equals("전설")) engraving += at(daggerLegend, level);
-        else if (grade.equals("유물")) engraving += at(daggerRelic, level);
+        if (grade.equals("전설")) engraving += at(DAGGER_LEGEND, level);
+        else if (grade.equals("유물")) engraving += at(DAGGER_RELIC, level);
         if (truthy(item.path("stone")))
-          engraving += stone.getOrDefault(KrakenScoreEngine.jsString(item.path("stone")), 0.0);
+          engraving +=
+              DAGGER_STONE.getOrDefault(KrakenScoreEngine.jsString(item.path("stone")), 0.0);
       }
     }
     double total = r + p + f + h + enlightenment + classRate + engraving + 0 + 0;
     return jsRound(100 * total) / 100;
   }
+
+  // 치명타 적중 각인 표(호출마다 새로 만들지 않음, 정리 PR 12-07). 읽기만 한다.
+  private static final double[] ADRENALINE_LEGEND = {0, 1.5, 3, 4.5};
+  private static final double[] ADRENALINE_RELIC = {6, 7.5, 9, 10.5, 12};
+  private static final double[] DAGGER_LEGEND = {0, .75, 1.5, 2.25};
+  private static final double[] DAGGER_RELIC = {3, 3.75, 4.5, 5.25, 6};
+  private static final Map<String, Double> DAGGER_STONE =
+      Map.of("1", 3.0, "2", 3.75, "3", 5.25, "4", 6.0);
 
   private static double at(double[] values, int index) {
     return index >= 0 && index < values.length ? values[index] : 0;
@@ -452,7 +550,7 @@ public final class KrakenScoreBracelet {
   private static final Pattern RING_CRIT_DMG = Pattern.compile("치명타 피해\\s*\\+(\\d+(\\.\\d+)?)%");
 
   /** 20084 s: 팔찌 제외 치명타 피해. */
-  private static double critDamage(JsonNode e, KrakenScoreEngine.Tables tables) {
+  private static double critDamage(JsonNode e, KrakenScoreEngine.Tables tables, SpeedsOnce speeds) {
     double a = engravingCritDamage(e, tables);
     double c = 0;
     for (var node : e.path("arkPassive").path("enlightenment").path("nodes")) {
@@ -477,8 +575,7 @@ public final class KrakenScoreBracelet {
       m =
           secondClass.equals("질풍노도")
               ? base
-                  + Math.floor(
-                          1.2 * Math.min(Math.max(speeds(e, tables).withBraceletMove, 0), 40) * 100)
+                  + Math.floor(1.2 * Math.min(Math.max(speeds.get().withBraceletMove, 0), 40) * 100)
                       / 100
               : base;
     }
@@ -500,15 +597,17 @@ public final class KrakenScoreBracelet {
     return 200 + a + c + m + g + o + u;
   }
 
+  private static final Map<String, Double> BLUNT_STONE =
+      Map.of("1", 7.5, "2", 9.4, "3", 13.2, "4", 15.0);
+
   /** 71552 o: 치명타 피해량 각인합(예리한 둔기 + 스톤, 정밀 단도). */
   private static double engravingCritDamage(JsonNode e, KrakenScoreEngine.Tables tables) {
     if (!truthy(e.path("engraving"))) return 0;
-    var bluntStone = Map.of("1", 7.5, "2", 9.4, "3", 13.2, "4", 15.0);
     double u = 0;
     double f = 0;
     for (var item : e.path("engraving")) {
       var raw = item.path("name").asString("");
-      var name = raw.replaceAll("\\s", "");
+      var name = tables.text().compactName(raw);
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
@@ -516,7 +615,7 @@ public final class KrakenScoreBracelet {
         var value = s0Value(tables, "예리한 둔기", name, grade, level, "critDmg");
         double stone = 0;
         if (truthy(item.path("stone"))) {
-          var add = bluntStone.get(KrakenScoreEngine.jsString(item.path("stone")));
+          var add = BLUNT_STONE.get(KrakenScoreEngine.jsString(item.path("stone")));
           if (add != null) stone = add;
         }
         u += (value != null ? value : 0) + stone;
@@ -545,20 +644,36 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 속도 비(78512)
 
-  private static double speedRatio(
-      JsonNode e, KrakenScoreEngine.Tables tables, List<JsonNode> entries) {
+  private static double speedRatio(List<JsonNode> entries, SpeedsOnce speeds) {
     double r = sum(entries, "atkSpeed");
     if (r == 0) return 1;
-    double n = speeds(e, tables).withoutBraceletAttack;
+    double n = speeds.get().withoutBraceletAttack;
     double l = Math.max(0, Math.min(n + r, 140) - n);
     return l == 0 ? 1 : 1 + l / r * (1 + r * SPEED_UNIT - 1);
   }
 
   private record Speeds(double withoutBraceletAttack, double withBraceletMove) {}
 
+  /** 팔찌 합계 한 번 안에서 속도를 처음 쓸 때 재고 그 값을 다시 쓴다(그 호출 안에서만 씀, 함께 쓰지 않음). */
+  private static final class SpeedsOnce {
+    private final JsonNode e;
+    private final KrakenScoreEngine.Tables tables;
+    private Speeds value;
+
+    SpeedsOnce(JsonNode e, KrakenScoreEngine.Tables tables) {
+      this.e = e;
+      this.tables = tables;
+    }
+
+    Speeds get() {
+      if (value == null) value = speeds(e, tables);
+      return value;
+    }
+  }
+
   private static Speeds speeds(JsonNode e, KrakenScoreEngine.Tables tables) {
     double haste = e.path("stats").path("haste").asDouble(0);
-    var bangleStats = optionStats(e.path("armory").path("accessory").path("bangle"));
+    var bangleStats = optionStats(e.path("armory").path("accessory").path("bangle"), tables);
     double p = bangleStats[2];
     double k = e.path("stats").path("special").asDouble(0);
     double specialWith = e.path("stats").path("special").asDouble(0) + bangleStats[1];
@@ -632,7 +747,7 @@ public final class KrakenScoreBracelet {
       var grade = grade(item);
       if (grade == null) continue;
       var level = KrakenScoreEngine.jsString(item.path("level"));
-      var value = s0Value(tables, raw, raw.replaceAll("\\s", ""), grade, level, "atkSpeed");
+      var value = s0Value(tables, raw, tables.text().compactName(raw), grade, level, "atkSpeed");
       engravingAtk += value != null ? value : 0;
     }
     double bangleMove = 0;
@@ -693,7 +808,7 @@ public final class KrakenScoreBracelet {
     double finalDmg = 1;
     double devilDmg = 1;
     for (var option : strings(bangle.path("option"))) {
-      var i = row.path(option.replaceAll("\\s", ""));
+      var i = row.path(tables.text().line(option).compact());
       if (!truthy(i)) continue;
       if (truthy(i.path("devilDmg"))) devilDmg *= i.path("devilDmg").asDouble();
       if (truthy(i.path("finalDmg"))
@@ -715,19 +830,6 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 대체 비(12921 x)
 
-  private static final Pattern MAIN_STAT = Pattern.compile("(?:힘|민첩|지능)\\s*\\+[\\d,]+");
-  private static final Pattern SUB_STAT = Pattern.compile("(?:치명|특화|신속)\\s*\\+[\\d,]+");
-
-  /** 피해에 영향이 없는 스탯 줄(체력·제압·인내·숙련). 원본도 배율 1로 지나가며, 실제 원문 33명에서 알아보지 못한 줄은 체력 +N뿐이었다(10-25). */
-  private static final Pattern ZERO_EFFECT_STAT = Pattern.compile("(?:체력|제압|인내|숙련)\\s*\\+[\\d,]+");
-
-  /**
-   * 피해에 영향이 없는 팔찌 줄: 아직 효과를 부여하지 않은 빈 칸("효과 부여 가능")과 회복만 하는 T3 옵션([긴급수혈]). 원본도 배율 1로 지나간다. 저장된 요약
-   * 746명 가운데 빈 칸 7명, 긴급수혈 1명(계산 검증 10-25).
-   */
-  private static final Pattern ZERO_EFFECT_LINE =
-      Pattern.compile("^\\s*(?:효과\\s*부여\\s*가능\\s*$|\\[긴급수혈\\])");
-
   private static double fallbackRatio(
       JsonNode e,
       KrakenScoreEngine.Tables tables,
@@ -744,8 +846,9 @@ public final class KrakenScoreBracelet {
     for (int index = 0; index < options.size(); index++) {
       var option = options.get(index);
       var o = entries.get(index);
-      if (MAIN_STAT.matcher(option).find()
-          || SUB_STAT.matcher(option).find()
+      var line = tables.text().line(option);
+      if (line.mainStat()
+          || line.subStat()
           || o != null
               && (o.has("weaponAtkPlus")
                   || o.has("addDmg")
@@ -789,9 +892,6 @@ public final class KrakenScoreBracelet {
 
   // ---------------------------------------------------------------- 공통
 
-  private static final Pattern STAT_ANY = Pattern.compile("(?:힘|민첩|지능)\\s*\\+[\\d,]+");
-  private static final Pattern PLUS_NUMBER = Pattern.compile("\\+(\\d[\\d,]*)");
-
   private static JsonNode bangle(JsonNode e) {
     var b = e.path("armory").path("accessory").path("bangle");
     return b.isMissingNode() || b.isNull() ? null : b;
@@ -806,14 +906,16 @@ public final class KrakenScoreBracelet {
     if (bangle == null) return List.of();
     var tier = bangle.path("tier");
     var unparsed = new ArrayList<String>();
-    for (var option : strings(bangle.path("option")))
-      if (!MAIN_STAT.matcher(option).find()
-          && !SUB_STAT.matcher(option).find()
-          && !ZERO_EFFECT_STAT.matcher(option).find()
-          && !ZERO_EFFECT_LINE.matcher(option).find()
+    for (var option : strings(bangle.path("option"))) {
+      var line = tables.text().line(option);
+      if (!line.mainStat()
+          && !line.subStat()
+          && !line.zeroEffectStat()
+          && !line.zeroEffectLine()
           // 옵션 표(we)에 없어도 추가 공격 표에 있으면 총배율 계산식이 쓴다([반격]·[투자] 등, 계산 검증 10-25).
           && !tables.get("braceletAddonAttack").has(option)
           && entry(tables, tier, option) == null) unparsed.add(option);
+    }
     return List.copyOf(unparsed);
   }
 
@@ -824,14 +926,14 @@ public final class KrakenScoreBracelet {
     if (!truthy(row)) return null;
     var direct = row.path(option);
     if (!direct.isMissingNode() && !direct.isNull()) return direct;
-    var compact = row.path(option.replaceAll("\\s", ""));
+    var compact = row.path(tables.text().line(option).compact());
     return compact.isMissingNode() || compact.isNull() ? null : compact;
   }
 
   /** 원본 h: 힘민지 줄이거나 무기 공격력 옵션. */
   private static boolean isAttackOption(
       KrakenScoreEngine.Tables tables, JsonNode tier, String option) {
-    if (MAIN_STAT.matcher(option).find()) return true;
+    if (tables.text().line(option).mainStat()) return true;
     var entry = entry(tables, tier, option);
     return entry != null && entry.has("weaponAtkPlus");
   }

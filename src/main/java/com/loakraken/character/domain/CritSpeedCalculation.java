@@ -1302,9 +1302,10 @@ public final class CritSpeedCalculation {
     }
     String base = rule.node();
     if (rule.rate() == CritEffectTable.Decision.SKILL)
-      skillBonus(name, base, text, Axis.CRIT, input, skillBonuses, conditionalRate);
+      skillBonus(name, base, text, Axis.CRIT, input, skillBonuses, conditionalRate, toggles);
     if (rule.damage() == CritEffectTable.Decision.SKILL)
-      skillBonus(name, base, text, Axis.CRIT_DAMAGE, input, skillBonuses, conditionalDamage);
+      skillBonus(
+          name, base, text, Axis.CRIT_DAMAGE, input, skillBonuses, conditionalDamage, toggles);
     for (var toggle : CritEffectTable.toggles(base)) {
       var value = toggleValue(toggle, base, text);
       if (value == null) continue;
@@ -1429,7 +1430,10 @@ public final class CritSpeedCalculation {
     return speeds;
   }
 
-  /** 스킬 한정 노드: 값(공식 문구 첫 값 × 배수)을 대상 스킬에만 넘기고, 기본에서 뺀 항목으로 남긴다. */
+  /**
+   * 스킬 한정 노드: 값(공식 문구 첫 값 × 배수)을 대상 스킬에만 넘기고, 기본에서 뺀 항목으로 남긴다. 상황 조건 노드(SKILL_BONUS_TOGGLES, #206)는
+   * 토글(기본 끔)을 남기고 켰을 때만 그 스킬에 더한다. 합계에는 켜도 넣지 않는다.
+   */
   private static void skillBonus(
       String name,
       String base,
@@ -1437,13 +1441,21 @@ public final class CritSpeedCalculation {
       Axis axis,
       Assumptions input,
       List<NodeBonus> skillBonuses,
-      List<String> excluded) {
+      List<String> excluded,
+      List<ToggleState> toggles) {
     var bonus = CritEffectTable.skillBonus(base, axis);
     if (bonus == null) return;
     var value = axis == Axis.CRIT ? rateValue(base, text) : damageValue(base, text);
     if (value == null) return;
     value = value.multiply(BigDecimal.valueOf(bonus.multiplier()));
-    if (!bonus.classState() || input.classState())
+    var toggleLabel = CritEffectTable.SKILL_BONUS_TOGGLES.get(base);
+    if (toggleLabel != null) {
+      boolean on = input.on(base, false);
+      toggles.add(new ToggleState(base, toggleLabel, axis, false, on, scale(value), text));
+      if (on)
+        skillBonuses.add(
+            new NodeBonus(name, axis, bonus.target(), bonus.skill(), value, text, toggleLabel));
+    } else if (!bonus.classState() || input.classState())
       skillBonuses.add(new NodeBonus(name, axis, bonus.target(), bonus.skill(), value, text));
     excluded.add(
         name
@@ -1457,6 +1469,7 @@ public final class CritSpeedCalculation {
                     : bonus.skill())
             + "에만"
             + (bonus.basis() == null ? "" : ", " + bonus.basis())
+            + (toggleLabel == null ? "" : ", " + toggleLabel)
             + ")");
   }
 
@@ -1666,6 +1679,41 @@ public final class CritSpeedCalculation {
   }
 
   /**
+   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어(CORE_SKILL_TARGETS, #206): 달성 구간 문구에서 그 스킬 이름부터 그 문장 끝까지에 있는 "치명타
+   * 피해(량)이 X% 증가" 값만 그 스킬에 더한다(같은 문구의 다른 스킬 문장 값은 넣지 않음). 높은 구간에서 다시 나와도 한 번만(가장 큰 값).
+   */
+  static void targetCoreDamage(
+      CharacterLoadout.GridSlot slot, String target, List<NodeBonus> skillBonuses) {
+    NodeBonus best = null;
+    for (var option : slot.core().options()) {
+      if (option == null || option.text() == null || option.threshold() > slot.point()) continue;
+      var value = targetSentenceDamage(option.text(), target);
+      if (value == null || (best != null && best.value().compareTo(value) >= 0)) continue;
+      best =
+          new NodeBonus(
+              slot.name() + " " + option.threshold() + "P",
+              Axis.CRIT_DAMAGE,
+              CritEffectTable.Target.SKILL,
+              target,
+              value,
+              option.text(),
+              null);
+    }
+    if (best != null) skillBonuses.add(best);
+  }
+
+  /** 문구에서 대상 스킬 이름부터 그 문장 끝('다.')까지의 치명타 피해 값. 없으면 null. */
+  static BigDecimal targetSentenceDamage(String text, String target) {
+    for (int from = text.indexOf(target); from >= 0; from = text.indexOf(target, from + 1)) {
+      int end = text.indexOf("다.", from);
+      var sentence = text.substring(from, end < 0 ? text.length() : end + 2);
+      var matcher = DAMAGE_VALUE.matcher(sentence);
+      if (matcher.find()) return signed(matcher.group(1), matcher.group(2));
+    }
+    return null;
+  }
+
+  /**
    * 직업 코어의 스킬 이름이 붙은 치명타 피해는 그 스킬에만 더한다. 같은 '운명' 문구가 높은 구간에서 '효과가 강화되어'로 다시 나와도 한 번만(가장 큰 값, 계산 검증
    * 12-01: 회오리 +60). 중첩마다 붙는 문구는 상태 값이 없어 넣지 않는다.
    */
@@ -1713,7 +1761,8 @@ public final class CritSpeedCalculation {
       List<String> conditionalRate,
       List<NodeBonus> skillBonuses) {
     var rule = CritEffectTable.classCore(slot.name());
-    if (rule == null) {
+    // 치명 효과가 없는 코어(NO_CRIT, #206)도 달성 구간에 치명 문구가 다시 생기면 표에 없는 코어처럼 분류 중으로 남긴다.
+    if (rule == null || rule.decision() == CritEffectTable.CoreDecision.NO_CRIT) {
       boolean crit =
           slot.core().options().stream()
               .anyMatch(
@@ -1750,7 +1799,9 @@ public final class CritSpeedCalculation {
       return;
     }
     if (rule.decision() == CritEffectTable.CoreDecision.SKILL_ONLY) {
-      namedCoreDamage(slot, skillBonuses);
+      var target = CritEffectTable.CORE_SKILL_TARGETS.get(rule.core());
+      if (target != null) targetCoreDamage(slot, target, skillBonuses);
+      else namedCoreDamage(slot, skillBonuses);
       return;
     }
     if (rule.decision() != CritEffectTable.CoreDecision.INCLUDE) return;

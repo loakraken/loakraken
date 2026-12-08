@@ -70,6 +70,7 @@ class SpecUpAvatarGradeKrakenIntegrationTest {
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
   @Autowired ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
   @Autowired AvatarPriceStorePort avatarStore;
   @MockitoBean CharacterDetailsPort detailsPort;
   @MockitoBean MarketAuctionService auctions;
@@ -159,12 +160,14 @@ class SpecUpAvatarGradeKrakenIntegrationTest {
     // 아바타 줄을 끄면 다른 줄의 상대 순서가 같고, 순위 수는 시세 있는 아바타 줄 둘만큼 적다.
     var off = new MapPropertySource("avatar-off", Map.of("spec-up.avatar-grade.enabled", "false"));
     environment.getPropertySources().addFirst(off);
+    specUp.rebindSwitchesForTest();
     try {
       var offData = guide("KRAKEN");
       assertThat(ids(offData.path("candidates"))).isEqualTo(withoutAvatars(ids(on)));
       assertThat(offData.path("total").asInt()).isEqualTo(totalOn - 2);
     } finally {
       environment.getPropertySources().remove("avatar-off");
+      specUp.rebindSwitchesForTest();
     }
     org.mockito.Mockito.verifyNoInteractions(marketPrices);
   }

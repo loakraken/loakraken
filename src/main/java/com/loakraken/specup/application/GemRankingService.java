@@ -116,7 +116,7 @@ public class GemRankingService {
 
   static final List<String> ASSUMPTIONS =
       List.of(
-          "가공 횟수(영웅 9 · 희귀 7)와 1회 900골드: 공개 글과 게임 화면 기준 값이에요.",
+          "가공 횟수(영웅 9 · 희귀 7)와 1회 900골드: 공식 가이드 「아크 그리드」 기준 값이에요.",
           "확률: 공식 확률 정보 '젬 가공, 젬 융합'(2025-08-20) 기준이에요.",
           "정책은 '네 옵션 포인트 합이 목표 이상이 되면 완료'예요. 다른 항목 보기·완료·초기화는 그 목표로 가장 좋게 고르고, 효과 이름은 보지 않아요.",
           "성공은 정책의 효과 조건, 의지력, 이 칸에 넣었을 때 전투력 증가를 모두 만족한 젬이에요(지금 젬과 바꾼 값).",
@@ -539,7 +539,10 @@ public class GemRankingService {
         List.copyOf(missing));
   }
 
-  /** 순위: 비용이 있는 줄은 1% 골드 오름차순(같으면 확률 높은 쪽), 그 뒤 비용 없는 줄은 Δ% × 확률 내림차순. */
+  /**
+   * 순위: 비용이 있는 줄은 1% 골드 오름차순(같으면 확률 높은 쪽), 그 뒤 비용 없는 줄은 Δ% × 확률 내림차순. 그래도 같으면 코어 칸·젬 칸·젬 종류·정책·초기화
+   * (안 함 먼저)·목표 합 순서로 고정한다(PM 총괄 12-06): 같은 값의 줄 순서가 요청의 정책·초기화 순서나 캐시에 먼저 들어간 요청에 따라 바뀌지 않게.
+   */
   static final Comparator<Row> ORDER =
       Comparator.<Row, Boolean>comparing(row -> row.goldPerPercent() == null)
           .thenComparing(
@@ -551,7 +554,13 @@ public class GemRankingService {
                 var va = a.expectedGainPct().multiply(a.successProbability());
                 var vb = b.expectedGainPct().multiply(b.successProbability());
                 return vb.compareTo(va);
-              });
+              })
+          .thenComparingInt(Row::slotIndex)
+          .thenComparingInt(Row::gemIndex)
+          .thenComparing(Row::gemType)
+          .thenComparing(Row::policy)
+          .thenComparing(Row::reset)
+          .thenComparingInt(Row::targetTotal);
 
   private static Row withRank(Row row, int rank) {
     return new Row(

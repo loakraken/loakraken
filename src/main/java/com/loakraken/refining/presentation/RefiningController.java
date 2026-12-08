@@ -21,6 +21,10 @@ class RefiningController {
   /** 시세 예열 주기보다 짧게(다시 요청하면 그사이 채워졌을 수 있다). */
   static final java.time.Duration RETRY_AFTER = java.time.Duration.ofSeconds(60);
 
+  /** 네 작업의 422 설명(계약 2026-12-08, 웹 계약 파일과 같은 글자). */
+  static final String GAME_UPDATE_422 =
+      "GAME_UPDATE_UNSUPPORTED: 게임 업데이트로 재련 규칙이 바뀌어 계산하지 않음(2부 대비 스위치가 켜졌을 때만, 기본 꺼짐). 숫자를 내지 않는다";
+
   private final RefiningPlanService service;
   private final com.loakraken.market.application.RefiningMaterialPriceService materials;
   private final com.loakraken.market.application.MaterialUnitPriceService unitPrices;
@@ -44,6 +48,24 @@ class RefiningController {
     this.advancedRules = advancedRules;
     this.advancedCache = advancedCache;
     this.specialStones = specialStones;
+  }
+
+  private com.loakraken.common.gamedata.GameEra gameEra =
+      com.loakraken.common.gamedata.GameEra.FIRST;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gameEra(com.loakraken.common.gamedata.GameEra gameEra) {
+    this.gameEra = gameEra;
+  }
+
+  /**
+   * 2부 대비 막기(PM 총괄 12-08): 데이터 시기 2 이상이면 재련 방식이 바뀌어(공지 13608) 지금 규칙으로 계산하지 않는다. 요청 본문 검사(400) 다음,
+   * 다른 모든 검사·시세 읽기보다 먼저 422. 시기 1이면 아무것도 하지 않는다(오늘과 같음).
+   */
+  private void requireFirstEra() {
+    if (gameEra.current() >= 2)
+      throw new com.loakraken.common.api.BusinessException(
+          com.loakraken.refining.application.RefiningErrorCode.GAME_UPDATE_UNSUPPORTED);
   }
 
   /** 특수 재련 돌파석 가치 스위치(refining.special-stone.enabled, 기본 꺼짐 — 꺼져 있으면 404). 요청마다 읽는다. */
@@ -72,6 +94,10 @@ class RefiningController {
         description = "스위치가 꺼져 있음",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "422",
+        description = GAME_UPDATE_422,
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "409",
         description = "REFINING_PRICE_PENDING: 재련 재료 시세 캐시가 아직 없음(Retry-After 초)",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
@@ -82,6 +108,7 @@ class RefiningController {
   })
   public ApiResponse<SpecialStoneValuesResponse> specialStoneValues(
       @Valid @RequestBody SpecialStoneValuesRequest request) {
+    requireFirstEra();
     if (!specialStoneEnabled())
       throw new org.springframework.web.server.ResponseStatusException(
           org.springframework.http.HttpStatus.NOT_FOUND);
@@ -150,6 +177,10 @@ class RefiningController {
         description = "REFINING_PRICE_PENDING: 기본 재료 시세가 아직 없음(Retry-After 초). 일부만 계산하지 않는다",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "422",
+        description = GAME_UPDATE_422,
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "406",
         description = "NOT_ACCEPTABLE",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
@@ -164,6 +195,7 @@ class RefiningController {
   })
   public ApiResponse<AdvancedRefiningPlanResponse> advancedPlan(
       @Valid @RequestBody AdvancedRefiningPlanRequest request) {
+    requireFirstEra();
     if (!advancedEnabled())
       // 400 INVALID_REQUEST(OPTIMAL 스위치와 같은 처리)
       throw new org.springframework.web.server.ResponseStatusException(
@@ -229,6 +261,10 @@ class RefiningController {
             "REFINING_PRICE_PENDING: breath=OPTIMAL인데 필요한 재료 시세가 아직 없음(Retry-After 초). 다른 방식으로 대신 계산하지 않는다",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "422",
+        description = GAME_UPDATE_422,
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "429",
         description =
             "REFINING_SOLVE_BUSY: breath=OPTIMAL인데 서버의 최적 풀이 자리가 모두 차 있음(기다리지 않음, Retry-After 초 뒤 다시)",
@@ -247,6 +283,7 @@ class RefiningController {
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse")))
   })
   public ApiResponse<RefiningPlanResponse> plan(@Valid @RequestBody RefiningPlanRequest request) {
+    requireFirstEra();
     var prices =
         request.effectiveBreath() == RefiningPlanRequest.Breath.OPTIMAL ? requirePrices() : null;
     return ApiResponse.of(
@@ -274,6 +311,10 @@ class RefiningController {
         description = "REFINING_PRICE_PENDING: breath=OPTIMAL인데 재료 시세가 아직 없음(Retry-After 초)",
         content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
+        responseCode = "422",
+        description = GAME_UPDATE_422,
+        content = @Content(schema = @Schema(ref = "#/components/schemas/ErrorResponse"))),
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(
         responseCode = "429",
         description =
             "REFINING_SOLVE_BUSY: breath=OPTIMAL인데 최적 풀이 자리가 모두 차 있음(기다리지 않음, Retry-After 초 뒤 다시)",
@@ -281,6 +322,7 @@ class RefiningController {
   })
   public ApiResponse<RefiningPlanTotalResponse> total(
       @Valid @RequestBody RefiningPlanTotalRequest request) {
+    requireFirstEra();
     var optimal = request.effectiveBreath() == RefiningPlanRequest.Breath.OPTIMAL;
     var prices = optimal ? requirePrices() : null;
     var parts = new java.util.ArrayList<RefiningPlanTotalResponse.Solved>();

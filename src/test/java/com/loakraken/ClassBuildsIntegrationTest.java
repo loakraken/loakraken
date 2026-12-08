@@ -134,6 +134,9 @@ class ClassBuildsIntegrationTest {
     assertThat(data.path("minCell").asInt()).isEqualTo(5);
     assertThat(data.path("braceletItemLevelMin").decimalValue()).isEqualByComparingTo("1680");
     assertThat(data.path("classEngravingStatus").asText()).isEqualTo("READY");
+    // 2부 대비(PM 총괄 12-08): 쓰는 전투 특성 목록. 시기 1은 6개, 표시 순서.
+    assertThat(data.path("combatStats").toString())
+        .isEqualTo("[\"치명\",\"특화\",\"신속\",\"제압\",\"인내\",\"숙련\"]");
     assertThat(data.path("definitions").path("topStats").asText()).contains("따로 셈");
     assertThat(data.path("definitions").path("braceletStats").asText())
         .contains("기준 아이템 레벨 이상만")

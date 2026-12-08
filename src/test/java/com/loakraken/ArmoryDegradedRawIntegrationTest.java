@@ -60,7 +60,10 @@ class ArmoryDegradedRawIntegrationTest {
   @LocalServerPort int port;
   @Autowired JdbcClient jdbc;
   @Autowired StringRedisTemplate redis;
+  @Autowired org.springframework.core.env.ConfigurableEnvironment environment;
+  @Autowired com.loakraken.specup.application.SpecUpService specUp;
   @MockitoBean MarketAuctionService auctions;
+  private static final String SWITCHES = "armory-degraded-raw-test";
 
   @DynamicPropertySource
   static void properties(DynamicPropertyRegistry properties) {
@@ -77,6 +80,8 @@ class ArmoryDegradedRawIntegrationTest {
   @BeforeEach
   @AfterEach
   void 정리() {
+    environment.getPropertySources().remove(SWITCHES);
+    specUp.rebindSwitchesForTest();
     jdbc.sql("DELETE FROM characters WHERE server_name = :s").param("s", SERVER).update();
     var keys = redis.keys("*원문형태*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
@@ -258,6 +263,106 @@ class ArmoryDegradedRawIntegrationTest {
     assertThat(error.statusCode()).as(error.body()).isEqualTo(502);
     assertThat(MAPPER.readTree(error.body()).path("code").asString())
         .isEqualTo("LOST_ARK_API_ERROR");
+  }
+
+  /**
+   * 2부 대비(PM 총괄 12-08, 공지 13608): 2부에 없어지는 칸이 빠진 원문 — 장비 품질, 장신구 연마 효과, 어빌리티 스톤, 아크 패시브 랭크·레벨 설명.
+   * 룬·카드는 이 표본에 처음부터 없다. 표본의 보석·아크 그리드는 이미 판정(H6·H7)에 걸리므로 두 원문 모두에서 뺀다(없는 것은 오늘의 모양). 2부 날 켜는 막기
+   * 스위치를 켜 두고: 대조 원문은 막히지 않고, 2부 원문은 검색 200·프로필·장비 목록 그대로에 판정이 품질(H2)·연마(H3)뿐이며 모든 전투력 화면이 숫자 없이
+   * GAME_UPDATE_UNSUPPORTED다.
+   */
+  @Test
+  void 이부에_없어지는_칸이_빠진_원문도_검색은_200이고_막기를_켜면_모든_전투력_화면이_막힌다() throws Exception {
+    when(auctions.cachedGems()).thenReturn(List.of());
+    environment
+        .getPropertySources()
+        .addFirst(
+            new org.springframework.core.env.MapPropertySource(
+                SWITCHES, Map.of("combat-power.raw-shape-guard.enforce", "true")));
+    specUp.rebindSwitchesForTest();
+
+    var control = "원문형태이부대조";
+    serve(control, ArmoryDegradedRawIntegrationTest::withoutGemsAndGrid);
+    var controlCard = ok(get("/api/v1/characters/search?characterName=" + encode(control)));
+    assertThat(String.valueOf(storedEfficiency(control).get("shape_verdict")))
+        .doesNotContainPattern("H\\d");
+    assertThat(controlCard.toString()).doesNotContain(CODE);
+    var controlGuide =
+        ok(get("/api/v1/characters/spec-up?characterName=" + encode(control) + "&limit=5"));
+    assertThat(controlGuide.toString()).doesNotContain(CODE);
+
+    var name = "원문형태이부";
+    serve(
+        name,
+        raw -> {
+          withoutGemsAndGrid(raw);
+          withoutRemovedSystems(raw);
+        });
+    var card = ok(get("/api/v1/characters/search?characterName=" + encode(name)));
+    assertThat(card.at("/characterName").asString()).isEqualTo(name);
+    assertThat(card.at("/itemLevel").isNumber()).isTrue();
+    assertThat(card.at("/loadout/equipment").size())
+        .isEqualTo(controlCard.at("/loadout/equipment").size() - 1)
+        .isPositive();
+    var verdict = String.valueOf(storedEfficiency(name).get("shape_verdict"));
+    assertThat(verdict)
+        .contains(
+            com.loakraken.character.domain.RawShapeGuard.QUALITY,
+            com.loakraken.character.domain.RawShapeGuard.POLISH)
+        .doesNotContain("H6", "H7");
+    for (var path : List.of("/braceletEfficiency", "/arkGridEfficiency", "/krakenScore")) {
+      var section = card.at(path);
+      if (section.isMissingNode() || section.isNull()) continue;
+      assertThat(section.path("status").asString()).as(path).isEqualTo("UNSUPPORTED");
+      assertThat(section.path("reasonCode").asString()).as(path).isEqualTo(CODE);
+    }
+    assertThat(card.at("/krakenScore/score").isNull()).isTrue();
+    var contributions =
+        ok(get("/api/v1/characters/combat-power/contributions?characterName=" + encode(name)));
+    assertThat(contributions.path("items"))
+        .allMatch(row -> CODE.equals(row.path("reasonCode").asString()));
+    var guide = ok(get("/api/v1/characters/spec-up?characterName=" + encode(name) + "&limit=5"));
+    assertThat(guide.path("candidates").size()).isZero();
+    assertThat(guide.path("krakenSortUnavailableReason").asString()).isEqualTo(CODE);
+    var ranking =
+        ok(
+            post(
+                "/api/v1/characters/combat-power/gem-ranking",
+                "{\"characterName\":\"" + name + "\",\"grade\":\"HERO\"}"));
+    assertThat(ranking.path("reasonCode").asString()).isEqualTo(CODE);
+    assertThat(ranking.path("rows").size()).isZero();
+    var crit = post("/api/v1/characters/crit-speed", "{\"characterName\":\"" + name + "\"}");
+    assertThat(crit.statusCode()).as(crit.body()).isEqualTo(422);
+    assertThat(MAPPER.readTree(crit.body()).path("code").asString()).isEqualTo(CODE);
+  }
+
+  /** 표본의 보석·아크 그리드를 뺀다(그 칸이 없는 것은 오늘의 모양이라 판정에 걸리지 않는다). */
+  private static void withoutGemsAndGrid(ObjectNode raw) {
+    raw.remove("ArmoryGem");
+    raw.remove("ArkGrid");
+  }
+
+  /** 2부에 없어지는 칸을 뺀다: 품질 값, 장신구 연마 효과 칸, 어빌리티 스톤, 포인트의 랭크·레벨 설명. */
+  private static void withoutRemovedSystems(ObjectNode raw) {
+    var equipment = (tools.jackson.databind.node.ArrayNode) raw.path("ArmoryEquipment");
+    for (int i = equipment.size() - 1; i >= 0; i--) {
+      var item = (ObjectNode) equipment.get(i);
+      if ("어빌리티 스톤".equals(item.path("Type").asString(""))) {
+        equipment.remove(i);
+        continue;
+      }
+      var tooltip = (ObjectNode) MAPPER.readTree(item.path("Tooltip").asString("{}"));
+      var head = tooltip.path("Element_001").path("value");
+      if (head.isObject()) ((ObjectNode) head).remove("qualityValue");
+      var polish = new java.util.ArrayList<String>();
+      for (var e : tooltip.properties())
+        if (e.getValue().path("value").path("Element_000").asString("").contains("연마 효과"))
+          polish.add(e.getKey());
+      polish.forEach(tooltip::remove);
+      item.put("Tooltip", MAPPER.writeValueAsString(tooltip));
+    }
+    for (var point : raw.path("ArkPassive").path("Points"))
+      ((ObjectNode) point).put("Description", "");
   }
 
   /**

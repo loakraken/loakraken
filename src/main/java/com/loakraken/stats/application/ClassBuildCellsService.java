@@ -29,6 +29,15 @@ public class ClassBuildCellsService {
     this.clock = clock;
   }
 
+  private com.loakraken.common.gamedata.GameEra gameEra =
+      com.loakraken.common.gamedata.GameEra.FIRST;
+
+  /** 데이터 시기(2부 대비): 캐릭터 칸도 집계와 같은 시기의 전투 특성만 본다. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void gameEra(com.loakraken.common.gamedata.GameEra gameEra) {
+    this.gameEra = gameEra;
+  }
+
   /** 조건에 맞지 않는 까닭. 여러 개일 수 있다. */
   public enum Reason {
     OTHER_CLASS,
@@ -113,6 +122,6 @@ public class ClassBuildCellsService {
         conditions.itemLevelMax(),
         conditions.activeDays(),
         bracelet,
-        ClassBuilds.cellsOf(sample, bracelet));
+        ClassBuilds.cellsOf(sample, bracelet, gameEra.current()));
   }
 }

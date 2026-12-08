@@ -180,7 +180,7 @@ public class StatsQueryService {
               fix.isEmpty()
                   ? page.samples()
                   : page.samples().stream()
-                      .filter(sample -> fix.matches(sample, effectiveBracelet))
+                      .filter(sample -> fix.matches(sample, effectiveBracelet, gameEra.current()))
                       .toList();
           var samples =
               classEngraving == null
@@ -192,13 +192,14 @@ public class StatsQueryService {
           var allStatus = SampleStatus.of(all.size());
           var builds =
               status == SampleStatus.READY
-                  ? ClassBuilds.aggregate(all, samples, limit, effectiveBracelet)
+                  ? ClassBuilds.aggregate(all, samples, limit, effectiveBracelet, gameEra.current())
                   : ClassBuilds.Result.empty();
           if (allStatus == SampleStatus.READY && status != SampleStatus.READY)
             // 고른 직업 각인 표본이 작아도 직업 각인 비율은 직업 전체 표본으로 준다.
             builds =
                 withClassEngravings(
-                    builds, ClassBuilds.aggregate(all, all, limit, effectiveBracelet));
+                    builds,
+                    ClassBuilds.aggregate(all, all, limit, effectiveBracelet, gameEra.current()));
           return new ClassBuildsResult(
               new Meta(
                   samples.size(),
@@ -214,7 +215,7 @@ public class StatsQueryService {
               page.population(),
               effectiveBracelet,
               allStatus,
-              ClassBuilds.definitions(),
+              ClassBuilds.definitions(gameEra.current()),
               builds,
               ClassBuilds.details(samples, limit, detailMinSample));
         });
@@ -304,7 +305,7 @@ public class StatsQueryService {
           for (int i = 0; i < page.samples().size(); i++) {
             var sample = page.samples().get(i);
             if (classEngraving != null && !classEngraving.equals(sample.classEngraving())) continue;
-            if (!fix.matches(sample, effectiveBracelet)) continue;
+            if (!fix.matches(sample, effectiveBracelet, gameEra.current())) continue;
             matched.add(page.characters().get(i));
           }
           var status = SampleStatus.of(matched.size());

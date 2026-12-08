@@ -10,5 +10,14 @@ import java.util.function.Supplier;
 public interface OptimalStageCache {
   Optional<RefiningOptimal.Result> get(String key, Supplier<RefiningOptimal.Result> compute);
 
+  /**
+   * 요청 밖에서 미리 푸는 조회(단계 풀이 다시 채우기). 같은 키·같은 계산·같은 저장이지만 요청의 적중·계산 지표에는 세지 않는다(미리 푼 수는 그 일의 지표가 센다).
+   * 지표가 없는 구현은 {@link #get}과 같다.
+   */
+  default Optional<RefiningOptimal.Result> warm(
+      String key, Supplier<RefiningOptimal.Result> compute) {
+    return get(key, compute);
+  }
+
   OptimalStageCache NONE = (key, compute) -> Optional.ofNullable(compute.get());
 }

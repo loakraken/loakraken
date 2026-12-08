@@ -2358,7 +2358,7 @@ public class SpecUpService {
       if (stagePrices == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
       recordStage(StageRecipe.vambrace(stage), stagePrices);
-      var optimal = vambraceOptimal(rule, stagePrices, () -> {}).orElse(null);
+      var optimal = vambraceOptimal(rule, stagePrices, false, () -> {}).orElse(null);
       if (optimal == null)
         return new RefineBreakdown(null, false, unitPrices, SpecUpCost.REFINE_PRICE_PENDING);
       breath |= optimal.usesBreath();
@@ -2635,7 +2635,8 @@ public class SpecUpService {
       var stagePrices = stagePrices(rule, unitPrices);
       if (stagePrices == null) return pending(grade, type, refine, target, unitPrices);
       recordStage(new StageRecipe(grade, type, stage), stagePrices);
-      var optimal = refineOptimal(grade, type, rule, goldRate, stagePrices, () -> {}).orElse(null);
+      var optimal =
+          refineOptimal(grade, type, rule, goldRate, stagePrices, false, () -> {}).orElse(null);
       if (optimal == null) return pending(grade, type, refine, target, unitPrices);
       breath |= optimal.usesBreath();
       double attempts = optimal.expectedAttempts();
@@ -2688,36 +2689,54 @@ public class SpecUpService {
     return grade == RefiningRules.Grade.UPHWA && stage <= GROWTH_SUPPORT_MAX_STAGE ? 0.8 : 1;
   }
 
-  /** 일반 재련 단계 풀이. 목록·줄 상세와 다시 채우기가 같은 키·같은 계산을 쓴다. solving은 이 호출이 직접 풀 때만 부른다. */
+  /**
+   * 일반 재련 단계 풀이. 목록·줄 상세와 다시 채우기가 같은 키·같은 계산을 쓴다. solving은 이 호출이 직접 풀 때만 부른다. warm이면 다시 채우기의 조회라 요청
+   * 캐시 지표에 세지 않는다.
+   */
   private java.util.Optional<RefiningOptimal.Result> refineOptimal(
       RefiningRules.Grade grade,
       RefiningRules.EquipmentType type,
       RefiningRules.Stage rule,
       double goldRate,
       java.util.Map<String, BigDecimal> stagePrices,
+      boolean warm,
       Runnable solving) {
-    return stageCache(stagePrices)
-        .get(
-            optimalKey(grade, type, rule, goldRate, stagePrices),
-            () -> {
-              solving.run();
-              return RefiningOptimal.calculate(
-                  rule, goldRate, stagePrices, rule.breath() != null, rule.book() != null);
-            });
+    return lookup(
+        stageCache(stagePrices),
+        warm,
+        optimalKey(grade, type, rule, goldRate, stagePrices),
+        () -> {
+          solving.run();
+          return RefiningOptimal.calculate(
+              rule, goldRate, stagePrices, rule.breath() != null, rule.book() != null);
+        });
   }
 
-  /** 팔 보호구 단계 풀이(목록·줄 상세와 다시 채우기가 같이 쓴다). solving은 이 호출이 직접 풀 때만 부른다. */
+  /**
+   * 팔 보호구 단계 풀이(목록·줄 상세와 다시 채우기가 같이 쓴다). solving은 이 호출이 직접 풀 때만 부른다. warm이면 다시 채우기의 조회라 요청 캐시 지표에
+   * 세지 않는다.
+   */
   private java.util.Optional<RefiningOptimal.Result> vambraceOptimal(
       com.loakraken.refining.domain.VambraceRules.Stage rule,
       java.util.Map<String, BigDecimal> stagePrices,
+      boolean warm,
       Runnable solving) {
-    return stageCache(stagePrices)
-        .get(
-            vambraceKey(rule, stagePrices),
-            () -> {
-              solving.run();
-              return RefiningOptimal.calculate(rule, stagePrices);
-            });
+    return lookup(
+        stageCache(stagePrices),
+        warm,
+        vambraceKey(rule, stagePrices),
+        () -> {
+          solving.run();
+          return RefiningOptimal.calculate(rule, stagePrices);
+        });
+  }
+
+  private static java.util.Optional<RefiningOptimal.Result> lookup(
+      com.loakraken.refining.domain.OptimalStageCache cache,
+      boolean warm,
+      String key,
+      java.util.function.Supplier<RefiningOptimal.Result> compute) {
+    return warm ? cache.warm(key, compute) : cache.get(key, compute);
   }
 
   /**
@@ -2767,7 +2786,7 @@ public class SpecUpService {
       var rule = vambrace.stage(recipe.stage());
       var stagePrices = vambracePrices(rule, prices);
       if (stagePrices == null || stageCache(stagePrices) != optimalCache) return Rewarm.PENDING;
-      vambraceOptimal(rule, stagePrices, () -> solved.set(true));
+      vambraceOptimal(rule, stagePrices, true, () -> solved.set(true));
     } else {
       var rule = plans.rules().track(recipe.grade(), recipe.type()).stage(recipe.stage());
       var stagePrices = stagePrices(rule, prices);
@@ -2778,6 +2797,7 @@ public class SpecUpService {
           rule,
           goldRate(recipe.grade(), recipe.stage()),
           stagePrices,
+          true,
           () -> solved.set(true));
     }
     return solved.get() ? Rewarm.SOLVED : Rewarm.CACHED;

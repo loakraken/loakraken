@@ -728,18 +728,19 @@ class SpecUpMarketReadsIntegrationTest {
     saveBooks(at, withoutOne);
   }
 
-  /** 두 번 요청해 두 번 모두 새로 만들고 캐시에 두지 않음을 본다. 첫 답을 돌려준다. */
-  private SpecUpService.Guide neverCached(Supplier<SpecUpService.Guide> own) {
+  /** 두 번 요청해 두 번 모두 새로 만들고 캐시에 두지 않음을 본다. shape는 첫 답의 모양(시험 준비가 맞는지)을 먼저 본다. */
+  private void neverCached(
+      Supplier<SpecUpService.Guide> own, java.util.function.Consumer<SpecUpService.Guide> shape) {
     double computed = outcome("computed");
     double notCached = outcome("not_cached");
     double hits = outcome("cache_hit");
     var first = own.get();
+    shape.accept(first);
     assertThat(outcome("not_cached") - notCached).as("두지 않음").isEqualTo(1);
     assertThat(own.get()).isEqualTo(first);
     assertThat(outcome("computed") - computed).as("두 번 모두 새로 만듦").isEqualTo(2);
     assertThat(outcome("not_cached") - notCached).isEqualTo(2);
     assertThat(outcome("cache_hit") - hits).isZero();
-    return first;
   }
 
   @Test
@@ -748,38 +749,37 @@ class SpecUpMarketReadsIntegrationTest {
     // 스캔 자리에 다른 종류 값을 두어, 저장소 어댑터의 스캔 읽기(GET)가 실제 저장소 오류로 실패하게 한다.
     redis.delete("market:v1:relic-books");
     redis.opsForHash().put("market:v1:relic-books", "시험", "다른 종류 값");
-    var first =
-        neverCached(
-            () ->
-                specUp.guide(
-                    snapshot,
-                    SpecUpService.Sort.EFFICIENCY,
-                    Integer.MAX_VALUE,
-                    false,
-                    false,
-                    Set.of()));
-    assertThat(first.candidates())
-        .as("시세를 받지 못한 각인서 줄")
-        .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending);
+    neverCached(
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.EFFICIENCY, Integer.MAX_VALUE, false, false, Set.of()),
+        first ->
+            assertThat(first.candidates())
+                .as("시세를 받지 못한 각인서 줄")
+                .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending));
   }
 
   @Test
   void 매물_없는_각인서_줄에_다른_미확정_줄이_섞인_목록은_캐시하지_않는다() {
     seedMarket();
     saveBooksWithoutOneRelic(AT.plusSeconds(210));
-    // 재련 재료 시세를 지워 재련 줄도 미확정이 되게 한다(각인서 스캔은 읽힘).
-    redis.delete("market:v1:refining-materials");
-    var first =
-        neverCached(
-            () ->
-                specUp.guide(
-                    snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, false, true, Set.of()));
-    assertThat(first.candidates())
-        .as("매물 없는 각인서 줄")
-        .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending);
-    assertThat(first.candidates())
-        .as("각인서가 아닌 미확정 줄")
-        .anyMatch(c -> c.cost() != null && "PENDING".equals(c.cost().status()) && !bookPending(c));
+    // 보석 칸을 지워 보석 줄도 미확정이 되게 한다(각인서 스캔은 읽힘).
+    var cells = redis.keys("market:v1:auction-cell*");
+    assertThat(cells).as("보석 칸").isNotEmpty();
+    redis.delete(cells);
+    neverCached(
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, false, true, Set.of()),
+        first -> {
+          assertThat(first.candidates())
+              .as("매물 없는 각인서 줄")
+              .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending);
+          assertThat(first.candidates())
+              .as("각인서가 아닌 미확정 줄")
+              .anyMatch(
+                  c -> c.cost() != null && "PENDING".equals(c.cost().status()) && !bookPending(c));
+        });
   }
 
   private static MarketPrice material(long id, String name, int bundle, String currentMin) {

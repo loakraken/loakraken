@@ -176,6 +176,39 @@ class SpecUpGoalServiceTest {
   }
 
   /**
+   * 저장소가 멀쩡하면(실제 각인서 스냅샷이 스캔을 읽고 실패가 없음) 추천 순서·목표 경로는 지금처럼 캐시에 두고 두 번째 요청은 캐시에서 꺼낸다(#1450). 실패 조건이
+   * 멀쩡한 요청까지 막지 않는지 본다.
+   */
+  @Test
+  void 저장소가_멀쩡하면_추천_순서와_목표_경로는_두_번째_요청을_캐시에서_꺼낸다() {
+    var service = service(System::nanoTime);
+    var cache = mock(com.loakraken.market.application.MarketCache.class);
+    when(cache.findRelicBooks())
+        .thenReturn(
+            Optional.of(
+                new com.loakraken.market.application.RelicBookScan(
+                    Instant.parse("2026-10-17T09:00:00Z"), 1, List.of())));
+    when(cache.findRelicBookIcons()).thenReturn(Map.of());
+    when(books.snapshot())
+        .thenAnswer(
+            invocation -> com.loakraken.market.application.RelicBookSnapshots.reading(cache));
+    var first = service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3);
+    assertThat(service.path("목표테스트", SpecUpGoalService.Pick.EFFICIENCY, 3)).isEqualTo(first);
+    assertThat(meters.counter("loakraken.spec_up.path", "outcome", "computed").count())
+        .isEqualTo(1);
+    assertThat(meters.counter("loakraken.spec_up.path", "outcome", "cache_hit").count())
+        .isEqualTo(1);
+    var goal = service.goal("목표테스트", new BigDecimal("3010"));
+    assertThat(service.goal("목표테스트", new BigDecimal("3010"))).isEqualTo(goal);
+    assertThat(meters.counter("loakraken.spec_up.goal", "outcome", "computed").count())
+        .isEqualTo(1);
+    assertThat(meters.counter("loakraken.spec_up.goal", "outcome", "cache_hit").count())
+        .isEqualTo(1);
+    // 키의 각인서 관측 시각은 실제 스냅샷이 저장소에서 읽은 스캔에서 왔다.
+    assertThat(store.paths.keySet()).allMatch(key -> key.contains(":1792227600000:"));
+  }
+
+  /**
    * 요청의 각인서 스냅샷이 시세 스캔이나 아이콘을 읽다 실패했으면 추천 순서·목표 경로를 캐시하지 않는다. 다음 요청이 새로 읽는다(목록과 같음, #1450). 읽기가 다시
    * 되면 같은 요청을 캐시에 둔다.
    */

@@ -16,6 +16,11 @@ public final class RelicBookSnapshots {
     return delegating(books, true);
   }
 
+  /** 실제 요청 스냅샷: 시세 스캔과 아이콘을 cache에서 읽고, 읽다 실패했는지를 실제 코드대로 센다. */
+  public static RelicBookPriceService.Snapshot reading(MarketCache cache) {
+    return new RelicBookPriceService.Snapshot(cache) {};
+  }
+
   private static RelicBookPriceService.Snapshot delegating(
       RelicBookPriceService books, boolean failed) {
     return new RelicBookPriceService.Snapshot(null) {

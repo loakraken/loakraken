@@ -759,6 +759,37 @@ class SpecUpMarketReadsIntegrationTest {
                 .anyMatch(SpecUpMarketReadsIntegrationTest::bookPending));
   }
 
+  /**
+   * 저장소가 멀쩡하면(스캔·아이콘 읽기 모두 성공) 미확정 줄이 없는 목록은 지금처럼 캐시에 두고 두 번째 요청은 캐시에서 꺼낸다(#1450). 실패 조건이 멀쩡한 요청까지
+   * 막지 않는지 본다.
+   */
+  @Test
+  void 저장소가_멀쩡하면_목록은_두_번째_요청을_캐시에서_꺼낸다() {
+    seedMarket();
+    // 모든 각인서에 매물이 있는 스캔. 시험 스캔의 품목에는 아이콘이 없어 각인 줄은 아이콘 해시(멀쩡함)를 읽는다.
+    saveBooks(AT.plusSeconds(330), bookNames(false));
+    redis.opsForHash().put("market:v1:relic-book-icons", "시험", "https://example.invalid/icon.png");
+    double computed = outcome("computed");
+    double notCached = outcome("not_cached");
+    double hits = outcome("cache_hit");
+    Supplier<SpecUpService.Guide> own =
+        () ->
+            specUp.guide(
+                snapshot, SpecUpService.Sort.DELTA, Integer.MAX_VALUE, true, false, Set.of());
+    var first = own.get();
+    assertThat(first.candidates())
+        .as("아이콘을 읽는 각인 줄")
+        .anyMatch(c -> c.id().startsWith("ENGRAVING_LEVEL:"));
+    assertThat(first.candidates())
+        .as("미확정 줄 없음")
+        .noneMatch(c -> c.cost() != null && "PENDING".equals(c.cost().status()));
+    assertThat(outcome("computed") - computed).as("새로 만듦").isEqualTo(1);
+    assertThat(outcome("not_cached") - notCached).as("캐시에 둠").isZero();
+    assertThat(own.get()).isEqualTo(first);
+    assertThat(outcome("cache_hit") - hits).as("캐시에서 꺼냄").isEqualTo(1);
+    assertThat(outcome("computed") - computed).isEqualTo(1);
+  }
+
   /** 아이콘 해시 자리에 다른 종류 값을 두어, 저장소 어댑터의 아이콘 읽기(HGETALL)가 실제 저장소 오류로 실패하게 한다. */
   private void breakIcons() {
     redis.delete("market:v1:relic-book-icons");

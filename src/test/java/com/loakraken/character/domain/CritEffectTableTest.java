@@ -787,6 +787,9 @@ class CritEffectTableTest {
     assertThat(on.limitations())
         .anyMatch(line -> line.contains("암살자의 발자취 Lv.3 20%(백 어택 스킬에만)"))
         .noneMatch(line -> line.contains("분류 중"));
+    // 직업 상태 가정을 끄면 스킬별 값에도 넣지 않았다고 붙인다(계산 검증 #1485).
+    assertThat(off.limitations())
+        .anyMatch(line -> line.contains("암살자의 발자취 Lv.3 20%(백 어택 스킬에만, 직업 상태 가정을 꺼서 넣지 않음)"));
   }
 
   private static CritSpeedCalculation.SkillCrit skill(

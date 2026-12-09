@@ -1471,8 +1471,17 @@ public final class CritSpeedCalculation {
             + "에만"
             + (bonus.basis() == null ? "" : ", " + bonus.basis())
             + (toggleLabel == null ? "" : ", " + toggleLabel)
+            + (toggleLabel == null && bonus.classState() && !input.classState()
+                ? ", " + CLASS_STATE_OFF
+                : "")
             + ")");
   }
+
+  /**
+   * 직업 상태(혼돈·페르소나·환수 각성 등) 조건 효과를 가정을 꺼서 스킬별 값에도 넣지 않았을 때 넣지 않은 효과 줄 끝에 붙이는 말(줄 머리말의 "스킬별 치명타 적중률에
+   * 반영"이 이 줄에는 맞지 않음을 알린다, 계산 검증 #1485).
+   */
+  static final String CLASS_STATE_OFF = "직업 상태 가정을 꺼서 넣지 않음";
 
   /** PM 총괄 12-01 문장 모양: '<줄 이름>의 <분류> 치명타 피해 +N%는 …'(화면에 그대로 보인다). */
   static String unconfirmedGroupSentence(String name, String group, BigDecimal value) {
@@ -1711,7 +1720,15 @@ public final class CritSpeedCalculation {
     if (best == null) return;
     if (!target.classState() || input.classState()) skillBonuses.add(best);
     if (target.axis() == Axis.CRIT)
-      conditionalRate.add(best.name() + " " + plain(best.value()) + "%(" + target.skill() + "에만)");
+      conditionalRate.add(
+          best.name()
+              + " "
+              + plain(best.value())
+              + "%("
+              + target.skill()
+              + "에만"
+              + (target.classState() && !input.classState() ? ", " + CLASS_STATE_OFF : "")
+              + ")");
   }
 
   /** 문구에서 대상 스킬 이름부터 그 문장 끝('다.')까지의 치명타 피해 값. 없으면 null. */

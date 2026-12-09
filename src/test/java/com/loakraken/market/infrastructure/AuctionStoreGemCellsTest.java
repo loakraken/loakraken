@@ -64,6 +64,7 @@ class AuctionStoreGemCellsTest {
 
   private final Map<String, String> lasts = new HashMap<>();
   private boolean down;
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   /** 마지막 값 한 번에 읽기(스크립트)만 실패한다(칸마다 HGET은 된다). */
   private boolean batchDown;
@@ -150,6 +151,43 @@ class AuctionStoreGemCellsTest {
     assertThat(gems.stream().filter(MarketAuctionService.GemCell::stale)).hasSize(7);
     verify(hashes, times(13)).get(anyString(), eq("v"));
     assertThat(gems).isEqualTo(service(perKey(), AuctionSwitch.ON).cachedGems());
+  }
+
+  /**
+   * PM 총괄 12-09: 표 읽기마다 3분 칸 상태를 센다(full·empty·read_error). empty면 빈 칸 수를 남긴다. 스위치가 꺼지면 읽지 않으니 세지
+   * 않는다. 태그는 outcome 하나다.
+   */
+  @Test
+  void 보석_표_읽기마다_빈_칸_상태와_빈_칸_수를_센다() throws Exception {
+    for (var key : gemKeys()) putCell(key, 1_000L);
+    service(store, AuctionSwitch.ON).cachedGems();
+    cells.clear();
+    mixed();
+    service(store, AuctionSwitch.ON).cachedGemsUnlessError().orElseThrow();
+    service(store, AuctionSwitch.ON).cachedGems();
+    down = true;
+    assertThat(service(store, AuctionSwitch.ON).cachedGemsUnlessError()).isEmpty();
+    service(store, AuctionSwitch.ON).cachedGems();
+    service(store, AuctionSwitch.OFF).cachedGems();
+
+    assertThat(
+            meters.get("loakraken.market.gem_cells.read").tag("outcome", "full").counter().count())
+        .isEqualTo(1.0);
+    assertThat(
+            meters.get("loakraken.market.gem_cells.read").tag("outcome", "empty").counter().count())
+        .isEqualTo(2.0);
+    assertThat(
+            meters
+                .get("loakraken.market.gem_cells.read")
+                .tag("outcome", "read_error")
+                .counter()
+                .count())
+        .isEqualTo(2.0);
+    var empty = meters.get("loakraken.market.gem_cells.empty").summary();
+    assertThat(empty.count()).isEqualTo(2);
+    assertThat(empty.totalAmount()).isEqualTo(26.0);
+    assertThat(meters.get("loakraken.market.gem_cells.read").counters())
+        .allMatch(counter -> counter.getId().getTags().size() == 1);
   }
 
   /** 7칸은 3분 칸, 7칸은 마지막 값만, 6칸은 아무것도 없음(PENDING). 빈 칸은 13칸. */
@@ -293,7 +331,7 @@ class AuctionStoreGemCellsTest {
         mock(AuctionSearchPort.class),
         mock(LostArkRequestGate.class),
         clock,
-        new MarketMetrics(new SimpleMeterRegistry()),
+        new MarketMetrics(meters),
         auctionSwitch);
   }
 

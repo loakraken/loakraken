@@ -261,7 +261,8 @@ public class CharacterQueryService {
                               arkGridReal(fetched),
                               fetched.shapeVerdict());
                       if (!shared()) return result;
-                      cache.saveArmory(name, result);
+                      // 저장한 글을 푼 값(다음 읽기가 메모에서 돌려줄 바로 그 객체)으로 답해, 채운 요청과 다음 요청이 같은 객체를 본다(#1478).
+                      var stored = cache.saveArmoryAndRead(name, result);
                       var profile = fetched.details().profile();
                       if (searchWritesAsync) {
                         // 처리정지 확인·관측 이력·카드를 작업자의 작업 하나로 넘긴다(응답은 기다리지 않음). 순서는 요청 스레드에서와 같다.
@@ -273,7 +274,7 @@ public class CharacterQueryService {
                             fetched.krakenScoreInput(),
                             fetched.shapeVerdict(),
                             now);
-                        return result;
+                        return stored;
                       }
                       if (stopList.recordable(profile.characterName(), profile.serverName())) {
                         history.record(profile, now);
@@ -283,7 +284,7 @@ public class CharacterQueryService {
                             fetched.shapeVerdict(),
                             now);
                       }
-                      return result;
+                      return stored;
                     }));
   }
 

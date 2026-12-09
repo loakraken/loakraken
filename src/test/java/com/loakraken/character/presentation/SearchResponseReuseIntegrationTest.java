@@ -142,6 +142,30 @@ class SearchResponseReuseIntegrationTest {
   }
 
   @Test
+  void 새로_받아_채운_다음_두_번째_검색부터_다시_쓴다() throws Exception {
+    // 채운 요청이 저장한 글을 푼 값(메모에 든 객체)으로 답하므로 두 번째 검색이 같은 객체를 받는다(계산 검증 #1478 1회차: 예전엔 세 번째부터 맞음).
+    var name = PREFIX + "채움";
+    when(details.fetchArmory(name))
+        .thenReturn(
+            character(
+                name,
+                new CharacterLoadout(List.of(), null, null, null, null, null),
+                null,
+                null,
+                null));
+    double hits = count("hit", "none");
+    double absent = count("miss", "absent");
+    double fresh = count("miss", "new_object");
+    var first = get(name, false);
+    var second = get(name, false);
+    assertThat(first.status()).isEqualTo(200);
+    second.assertSameAs(first, "채운 다음 두 번째 검색");
+    assertThat(count("miss", "absent") - absent).isEqualTo(1);
+    assertThat(count("hit", "none") - hits).isEqualTo(1);
+    assertThat(count("miss", "new_object") - fresh).isZero();
+  }
+
+  @Test
   void 바이트는_JSON_변환기와_같은_JsonMapper로_만든다() {
     // 지금 앱 설정은 쓰기 쪽이 기본값과 같아 다른 JsonMapper로 만들어도 바이트가 같다. 변환기와 같은 것을 쓰는지를 따로 묶어 둔다.
     var converter =

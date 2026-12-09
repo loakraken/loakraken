@@ -89,6 +89,23 @@ class ValkeyCharacterCacheBytesTest {
   }
 
   @Test
+  void 저장한_글을_메모에_넣어_다음_읽기와_같은_객체를_돌려준다() {
+    // 채운 요청과 다음 요청이 같은 객체를 보게 한다(#1478: 검색 응답 다시 쓰기가 두 번째 검색부터 맞음).
+    var value = armory(Instant.EPOCH);
+    var text = MAPPER.writeValueAsString(value);
+    var path = new Path(true, text.getBytes(StandardCharsets.UTF_8));
+    var stored = path.cache.saveArmoryAndRead("모험가", value);
+    assertThat(stored).as("저장한 글을 푼 값").isNotSameAs(value).isEqualTo(value);
+    verify(path.values).set(KEY, text, PROPERTIES.summaryTtl());
+    assertThat(path.cache.findArmory("모험가").orElseThrow()).as("다음 읽기는 메모에서 같은 객체").isSameAs(stored);
+    assertThat(path.counts()).containsEntry("armory/hit", 1.0);
+
+    // 메모가 꺼지면 예전처럼 넣은 값을 그대로 쓴다.
+    var off = new Path(false, text.getBytes(StandardCharsets.UTF_8));
+    assertThat(off.cache.saveArmoryAndRead("모험가", value)).isSameAs(value);
+  }
+
+  @Test
   void 원정대_목록과_메모_꺼짐은_예전처럼_글로_읽는다() {
     var bytes = MAPPER.writeValueAsString(armory(Instant.EPOCH)).getBytes(StandardCharsets.UTF_8);
     var off = new Path(false, bytes);

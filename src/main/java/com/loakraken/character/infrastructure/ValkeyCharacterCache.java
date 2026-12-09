@@ -8,6 +8,7 @@ import com.loakraken.character.application.CharacterMetrics.CacheOutcome;
 import com.loakraken.character.application.CharacterResult;
 import com.loakraken.character.application.CharacterSiblingsResult;
 import com.loakraken.common.lostark.LostArkProperties;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -196,6 +197,33 @@ class ValkeyCharacterCache implements CharacterCache {
     write(armoryKey(name), result);
   }
 
+  /**
+   * 저장한 글을 같은 바이트로 메모에 넣고(그 글을 푼 값), 그 값을 돌려준다(#1478). 다음 읽기는 바이트가 같으면 메모에서 이 객체를 돌려주므로 채운 요청과 다음
+   * 요청이 같은 객체를 본다(검색 응답 다시 쓰기가 두 번째 검색부터 맞는다). 이 요청이 쓰는 값은 예전에 다음 읽기가 돌려주던 값(저장한 글을 푼 값)과 같다. 메모가
+   * 꺼져 있거나, 풀지 못하거나, 전투정보 결과로 모자라면 넣은 값을 그대로 돌려준다(예전과 같음). 지표는 저장 하나만 센다(예전과 같음).
+   */
+  @Override
+  public CharacterResult saveArmoryAndRead(String name, CharacterResult result) {
+    var key = armoryKey(name);
+    var text = write(key, result);
+    if (!snapshots.enabled()) return result;
+    try {
+      var stored =
+          snapshots
+              .parse(
+                  key,
+                  text.getBytes(StandardCharsets.UTF_8),
+                  CharacterResult.class,
+                  json -> mapper.readValue(json, CharacterResult.class))
+              .value();
+      if (stored != null && completeArmory(stored)) return stored;
+    } catch (JacksonException ignored) {
+      // 풀지 못한 글은 다음 읽기가 예전처럼 지우고 다시 받는다. 이 요청은 넣은 값을 쓴다.
+    }
+    snapshots.drop(key);
+    return result;
+  }
+
   @Override
   public Optional<CharacterSiblingsResult> findSiblings(String name) {
     return read(siblingsKey(name), CharacterSiblingsResult.class, result -> true, null);
@@ -280,11 +308,14 @@ class ValkeyCharacterCache implements CharacterCache {
         (RedisCallback<byte[]>) connection -> connection.stringCommands().get(rawKey));
   }
 
-  private void write(String key, Object result) {
+  /** 저장하고 저장한 글을 돌려준다. */
+  private String write(String key, Object result) {
     var kind = kind(key);
     try {
-      redis.opsForValue().set(key, mapper.writeValueAsString(result), properties.summaryTtl());
+      var text = mapper.writeValueAsString(result);
+      redis.opsForValue().set(key, text, properties.summaryTtl());
       metrics.cache(kind, CacheOutcome.WRITE_SUCCESS);
+      return text;
     } catch (DataAccessException | JacksonException exception) {
       metrics.cache(kind, CacheOutcome.WRITE_ERROR);
       throw new CharacterException(CharacterErrorCode.CHARACTER_CACHE_UNAVAILABLE);

@@ -106,6 +106,10 @@ character:
   # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(S6). 기본 켬, false·off면 예전처럼 매번 푼다(되돌리기 스위치).
   snapshot-memo:
     enabled: ${CHARACTER_SNAPSHOT_MEMO_ENABLED:true}
+  # 원정대 없는 검색 응답 다시 쓰기(PM 총괄 12-09 (B)). 같은 캐시 결과·같은 막기 판정이면 응답 값과 JSON 바이트를 다시 쓴다. 기본 켬,
+  # false·off면 예전처럼 매번 만든다(되돌리기 스위치, api 재시작).
+  search-response-reuse:
+    enabled: ${CHARACTER_SEARCH_RESPONSE_REUSE_ENABLED:true}
 
 market:
   cache:

@@ -109,6 +109,24 @@ class StopListLookupsHideIntegrationTest {
     assertThat(code(summaryStopped)).isEqualTo(code(summaryUnknown));
   }
 
+  @Test
+  void 응답을_다시_쓰는_검색도_제외_목록에_들면_바로_없는_캐릭터와_같다() throws Exception {
+    when(detailsPort.fetchArmory(anyString()))
+        .thenAnswer(invocation -> character(invocation.getArgument(0)));
+    var path = "/api/v1/characters/search?includeSiblings=false&characterName=" + encode(NORMAL);
+    assertThat(get(path).statusCode()).isEqualTo(200);
+    // 두 번째는 들고 있는 응답을 다시 쓴다(검색 응답 다시 쓰기). 처리정지 확인은 그 앞에서 요청마다 한다.
+    assertThat(get(path).statusCode()).isEqualTo(200);
+    jdbc.sql(
+            "INSERT INTO public_exclusion (character_name, server_name, reason_code) VALUES (:n, :s, 'PRIVACY_STOP')")
+        .param("n", NORMAL)
+        .param("s", SERVER)
+        .update();
+    var hidden = get(path);
+    assertThat(hidden.statusCode()).isEqualTo(404);
+    assertThat(hidden.body()).doesNotContain(NORMAL);
+  }
+
   private String code(HttpResponse<String> response) throws Exception {
     return mapper.readTree(response.body()).path("code").asText();
   }

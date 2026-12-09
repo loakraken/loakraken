@@ -40,6 +40,7 @@ public class CharacterController {
   private final com.loakraken.character.application.KrakenScoreService scores;
   private final com.loakraken.character.application.BraceletRealService braceletReals;
   private final CombatPowerGuard guard;
+  private final SearchResponseReuse responses;
   private static final org.slf4j.Logger log =
       org.slf4j.LoggerFactory.getLogger(CharacterController.class);
 
@@ -57,8 +58,10 @@ public class CharacterController {
       ArkGridEfficiencyService arkGrids,
       com.loakraken.character.application.KrakenScoreService scores,
       com.loakraken.character.application.BraceletRealService braceletReals,
-      CombatPowerGuard guard) {
+      CombatPowerGuard guard,
+      SearchResponseReuse responses) {
     this.guard = guard;
+    this.responses = responses;
     this.queryService = queryService;
     this.views = views;
     this.cards = cards;
@@ -179,7 +182,8 @@ public class CharacterController {
       @Valid @ModelAttribute @ParameterObject CharacterSearchRequest request,
       HttpServletRequest http) {
     // 사용자 공식 API 키(BYOK)가 있으면 이 조회의 공식 호출에만 쓴다(응답은 공용 캐시·DB에 남기지 않음). 기능이 꺼져 있으면 키가 없다.
-    var result = UserKeyContext.apply(() -> queryService.search(request.toCommand()));
+    var command = request.toCommand();
+    var result = UserKeyContext.apply(() -> queryService.search(command));
     var profile = result.details().profile();
     // 사용자 키를 가져온 요청은 조회 기록(조회수·인기 검색)도 남기지 않는다(그 요청의 응답만, 보안 R6).
     if (!UserKeyContext.present()) {
@@ -190,7 +194,22 @@ public class CharacterController {
     }
     // 2부 대비 막기(계약 2026-11-28): 스위치는 요청마다 읽는다. 막으면 카드의 효율·실 효율·크라켄 점수가 숫자 없이 같은 이유 코드를 낸다.
     // 프로필·장비 목록은 그대로다. DB 저장용 계산은 막지 않은 값과 판정을 남기고, 랭킹이 읽을 때 거른다.
-    if (guard.blocks(result, CombatPowerGuard.Surface.CARD)) {
+    boolean blocked = guard.blocks(result, CombatPowerGuard.Surface.CARD);
+    // 원정대 없는 검색(웹이 부르는 모양)은 같은 캐시 결과·같은 막기 판정이면 응답을 다시 쓴다(PM 총괄 12-09 (B)). 원정대 검색은 요청마다 역할을 붙여
+    // 다시 쓰지 않는다. 위의 캐시 읽기·처리정지 확인·조회 기록·막기 지표는 다시 쓸 때도 요청마다 그대로다.
+    if (!command.includeSiblings()) {
+      boolean byok = UserKeyContext.present();
+      var reused = responses.reuse(command.characterName(), result, blocked, byok, http);
+      if (reused != null) return reused;
+      return responses.keep(
+          command.characterName(), result, blocked, byok, searchBody(result, blocked), http);
+    }
+    return searchBody(result, blocked);
+  }
+
+  /** 검색 응답 본문. 막혔으면(blocked) 효율·실 효율·크라켄 점수가 숫자 없이 같은 이유 코드를 낸다. */
+  private ApiResponse<CharacterResponse> searchBody(CharacterResult result, boolean blocked) {
+    if (blocked) {
       var why = CombatPowerGuard.sentence();
       var shown =
           new CharacterResult(

@@ -92,7 +92,10 @@ final class SpecUpMarketReads {
   synchronized List<MarketAuctionService.GemCell> gems() {
     if (gems != null) return gems;
     if (!gemsUncached) {
-      var read = auctions.cachedGemsUnlessError();
+      // 보석 칸은 이 한 벌의 시세 스냅숏 묶음과 같은 저장소 왕복에 읽는다(묶음의 첫 읽기일 때, (3a)).
+      var batch = snapshots();
+      var read =
+          batch == null ? auctions.cachedGemsUnlessError() : auctions.cachedGemsUnlessError(batch);
       if (read.isPresent()) return gems = read.get();
       gemsUncached = true;
     }

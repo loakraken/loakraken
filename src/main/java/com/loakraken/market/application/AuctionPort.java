@@ -33,6 +33,15 @@ public interface AuctionPort {
     return Optional.of(findCells(keys));
   }
 
+  /**
+   * {@link #findCellsUnlessError(List)}와 같은 값·실패이고, 요청 하나의 시세 스냅숏 묶음 batch를 아직 읽지 않았으면 칸들을 스냅숏 세 키와
+   * 같은 저장소 왕복에 읽는다(요청 하나의 저장소 왕복 줄이기 (3a)). 기본은 batch를 쓰지 않는다.
+   */
+  default Optional<Map<String, AuctionCell>> findCellsUnlessError(
+      List<String> keys, MarketSnapshotSource batch) {
+    return findCellsUnlessError(keys);
+  }
+
   void saveCell(String key, AuctionCell cell);
 
   /**

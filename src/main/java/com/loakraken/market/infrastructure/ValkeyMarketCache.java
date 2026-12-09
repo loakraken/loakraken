@@ -222,27 +222,49 @@ class ValkeyMarketCache implements MarketCache {
    * 더 하지 않음). MGET은 글이 아닌 다른 종류 값도 빈 값으로 주지만(GET이면 오류), 세 키는 이 클래스가 SET으로만 쓰므로 그런 값은 생기지 않는다. 생기더라도
    * 없는 키로 읽혀 스냅숏 없음과 같은 답이다.
    */
-  private final class SnapshotBatch implements MarketSnapshotSource {
+  private final class SnapshotBatch implements MarketSnapshotSource, SnapshotBatchCells {
     private boolean read;
     private boolean failed;
     private Map<String, Raw> raws;
 
     private synchronized Raw take(String key) {
       if (!read) {
-        read = true;
         try {
-          var values = redis.opsForValue().multiGet(SNAPSHOT_KEYS);
-          if (values != null && values.size() == SNAPSHOT_KEYS.size()) {
-            raws = new java.util.HashMap<>();
-            for (int i = 0; i < SNAPSHOT_KEYS.size(); i++)
-              raws.put(SNAPSHOT_KEYS.get(i), new Raw(values.get(i)));
-          }
+          readAll(List.of());
         } catch (DataAccessException exception) {
           // 키마다 지금처럼 GET한다.
-          failed = true;
         }
       }
       return raws == null ? null : raws.remove(key);
+    }
+
+    @Override
+    public synchronized List<String> takeWith(List<String> keys) {
+      if (read) return null;
+      var values = readAll(keys);
+      return values == null ? null : values.subList(SNAPSHOT_KEYS.size(), values.size());
+    }
+
+    /**
+     * 세 키와 extra를 MGET 한 번으로 받는다. 세 키의 글은 raws에 두고, 받은 글 전체(세 키 다음 extra 차례)를 준다. 받은 수가 다르면 아무것도 두지
+     * 않고 null. MGET이 실패하면 failed로 두고 그 예외를 다시 던진다.
+     */
+    private List<String> readAll(List<String> extra) {
+      read = true;
+      var keys = new java.util.ArrayList<String>(SNAPSHOT_KEYS);
+      keys.addAll(extra);
+      List<String> values;
+      try {
+        values = redis.opsForValue().multiGet(keys);
+      } catch (DataAccessException exception) {
+        failed = true;
+        throw exception;
+      }
+      if (values == null || values.size() != keys.size()) return null;
+      raws = new java.util.HashMap<>();
+      for (int i = 0; i < SNAPSHOT_KEYS.size(); i++)
+        raws.put(SNAPSHOT_KEYS.get(i), new Raw(values.get(i)));
+      return values;
     }
 
     @Override

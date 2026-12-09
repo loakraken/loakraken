@@ -170,7 +170,15 @@ public class MarketAuctionService {
    * 주지 않는다(null).
    */
   public List<GemCell> cachedGems() {
-    return readGems(false).orElseThrow();
+    return readGems(false, null).orElseThrow();
+  }
+
+  /**
+   * {@link #cachedGems}와 같은 표이고, 칸 20개를 요청의 시세 스냅숏 묶음 batch와 같은 저장소 왕복에 읽는다(묶음의 첫 읽기일 때, (3a)).
+   * batch가 null이면 cachedGems와 같다.
+   */
+  public List<GemCell> cachedGems(MarketSnapshotSource batch) {
+    return readGems(false, batch).orElseThrow();
   }
 
   /**
@@ -178,11 +186,22 @@ public class MarketAuctionService {
    * cachedGems로 읽는다(PM 총괄 12-07 S9a).
    */
   public Optional<List<GemCell>> cachedGemsUnlessError() {
-    return readGems(true);
+    return readGems(true, null);
   }
 
-  /** checked면 저장소 실패에서 빈 값, 아니면 지금처럼 실패한 칸을 비운 표(빈 값이 되지 않음). */
-  private Optional<List<GemCell>> readGems(boolean checked) {
+  /**
+   * {@link #cachedGemsUnlessError()}와 같고, 칸은 {@link #cachedGems(MarketSnapshotSource)}처럼 묶음과 같이
+   * 읽는다.
+   */
+  public Optional<List<GemCell>> cachedGemsUnlessError(MarketSnapshotSource batch) {
+    return readGems(true, batch);
+  }
+
+  /**
+   * checked면 저장소 실패에서 빈 값, 아니면 지금처럼 실패한 칸을 비운 표(빈 값이 되지 않음). batch가 있으면 칸 읽기를 그 묶음과 같은 왕복에
+   * 싣는다(값·실패는 같음).
+   */
+  private Optional<List<GemCell>> readGems(boolean checked, MarketSnapshotSource batch) {
     if (!auctionSwitch.on()) return Optional.of(pendingGems());
     // 20칸을 왕복 한 번으로 읽는다(칸마다 GET이면 목록 하나에 왕복 60번, PM 총괄 12-07). 값은 칸마다 읽던 것과 같다.
     var keys = new ArrayList<String>();
@@ -190,7 +209,10 @@ public class MarketAuctionService {
       for (int level = AuctionCatalog.MAX_GEM_LEVEL; level >= 1; level--)
         keys.add(gemQuery(kind, level, 1).key());
     // 칸 읽기(MGET)가 실패하면 checked는 빈 값, 아니면 빈 표(findCells와 같음).
-    var read = auctions.findCellsUnlessError(keys);
+    var read =
+        batch == null
+            ? auctions.findCellsUnlessError(keys)
+            : auctions.findCellsUnlessError(keys, batch);
     if (checked && read.isEmpty()) return Optional.empty();
     Map<String, AuctionCell> cells = read.orElseGet(LinkedHashMap::new);
     // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25). 빈 칸들의 마지막 값은

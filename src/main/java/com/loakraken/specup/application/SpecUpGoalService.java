@@ -512,8 +512,9 @@ public class SpecUpGoalService {
         profile.combatPower() == null
             ? null
             : profile.combatPower().setScale(2, RoundingMode.HALF_UP);
-    var gems = gemPrices();
-    var prices = pathPrices(sw);
+    var batch = materials.snapshotBatch();
+    var gems = gemPrices(batch);
+    var prices = pathPrices(sw, batch);
     var refinePrices = SpecUpService.withFree(prices.refine(), free);
     // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
     var bookPrices = prices.books();
@@ -1171,8 +1172,9 @@ public class SpecUpGoalService {
     }
     if (before != null && goal.compareTo(before.multiply(BigDecimal.TWO)) > 0)
       throw new BusinessException(SpecUpErrorCode.SPEC_UP_GOAL_OUT_OF_RANGE);
-    var gems = gemPrices();
-    var prices = pathPrices(sw);
+    var batch = materials.snapshotBatch();
+    var gems = gemPrices(batch);
+    var prices = pathPrices(sw, batch);
     var refinePrices = SpecUpService.withFree(prices.refine(), free);
     // 각인서 시세는 요청 처음에 한 번 읽어 결과 캐시 키와 계산이 같은 값을 쓴다(후보를 만들 때마다 다시 읽지 않음).
     var bookPrices = prices.books();
@@ -2089,8 +2091,8 @@ public class SpecUpGoalService {
    * RefiningMaterialPriceService#snapshotBatch})으로 처음 쓸 때 저장소 왕복 한 번에 읽고, 코어 교체 단계 읽기도 같은 묶음을
    * 쓴다([B2], #1418 뒤). 값·읽는 차례·지표·실패는 키마다 읽을 때와 같다. 묶음을 주지 않으면(캐시 없음·시험 객체) 지금처럼 키마다 읽는다.
    */
-  private PathPrices pathPrices(SpecUpSwitches sw) {
-    var batch = materials.snapshotBatch();
+  private PathPrices pathPrices(
+      SpecUpSwitches sw, com.loakraken.market.application.MarketSnapshotSource batch) {
     if (batch == null)
       return new PathPrices(
           materials.cached(), books.snapshot(), sw.corePath() ? specUp.marketReads() : null);
@@ -2688,8 +2690,18 @@ public class SpecUpGoalService {
   }
 
   private Map<String, MarketAuctionService.GemCell> gemPrices() {
+    return gemPrices(null);
+  }
+
+  /**
+   * 보석 시세 표. batch(요청의 시세 스냅숏 묶음)가 있으면 칸 20개를 그 묶음의 스냅숏 세 키와 같은 저장소 왕복에 읽는다(경로·목표는 보석 칸을 먼저 읽음,
+   * (3a)). 값은 같다.
+   */
+  private Map<String, MarketAuctionService.GemCell> gemPrices(
+      com.loakraken.market.application.MarketSnapshotSource batch) {
     var prices = new HashMap<String, MarketAuctionService.GemCell>();
-    for (var cell : auctions.cachedGems()) prices.put(cell.kind() + ":" + cell.level(), cell);
+    var cells = batch == null ? auctions.cachedGems() : auctions.cachedGems(batch);
+    for (var cell : cells) prices.put(cell.kind() + ":" + cell.level(), cell);
     return prices;
   }
 

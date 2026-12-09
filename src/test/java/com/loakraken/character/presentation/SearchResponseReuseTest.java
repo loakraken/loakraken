@@ -137,6 +137,32 @@ class SearchResponseReuseTest {
   }
 
   @Test
+  void 캐시_결과는_약하게만_들어_메모가_버린_결과를_붙잡지_않는다() throws Exception {
+    // 메모가 이름을 버리면 그 결과로는 다시 맞을 수 없다. 여기서 강하게 들면 결과가 묶여 남는다(코드 리뷰 #1478 P3).
+    var probe = keepAndForget("모험가");
+    for (int i = 0; i < 50 && probe.get() != null; i++) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    assertThat(probe.get()).as("들고 있는 벌이 결과를 붙잡으면 지워지지 않는다").isNull();
+    assertThat(reuse.size()).isEqualTo(1);
+    // 그 이름의 새 결과는 새 객체로 놓치고 바꿔 든다.
+    var fresh = result("모험가", 0);
+    var request = new MockHttpServletRequest();
+    assertThat(reuse.reuse("모험가", fresh, false, false, request)).isNull();
+    reuse.keep("모험가", fresh, false, false, body(fresh), request);
+    assertThat(reuse.reuse("모험가", fresh, false, false, new MockHttpServletRequest())).isNotNull();
+    assertThat(counts()).containsEntry("miss/new_object", 1.0);
+  }
+
+  /** 결과를 넣고 강한 참조를 모두 버린 뒤, 그 결과를 가리키는 약한 참조만 돌려준다. */
+  private java.lang.ref.WeakReference<CharacterResult> keepAndForget(String name) {
+    var result = result(name, 0);
+    keep(name, result, false);
+    return new java.lang.ref.WeakReference<>(result);
+  }
+
+  @Test
   void 지표_태그에는_이름이_없다() {
     keep("모험가", result("모험가", 0), false);
     for (var meter : registry.getMeters())

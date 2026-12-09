@@ -207,7 +207,12 @@ public class CharacterController {
     return searchBody(result, blocked);
   }
 
-  /** 검색 응답 본문. 막혔으면(blocked) 효율·실 효율·크라켄 점수가 숫자 없이 같은 이유 코드를 낸다. */
+  /**
+   * 검색 응답 본문. 막혔으면(blocked) 효율·실 효율·크라켄 점수가 숫자 없이 같은 이유 코드를 낸다.
+   *
+   * <p>원정대 없는 검색은 이 본문을 다시 쓴다({@link SearchResponseReuse}): 들어가는 값은 캐시 결과, 시작 때 정해지는 설정, 막기 판정뿐이어야
+   * 한다. 요청마다 바뀌는 스위치·시계·실시간 표를 쓰게 되면 그 값을 다시 쓰기 비교에 더해야 한다(코드 리뷰 #1478 참고).
+   */
   private ApiResponse<CharacterResponse> searchBody(CharacterResult result, boolean blocked) {
     if (blocked) {
       var why = CombatPowerGuard.sentence();

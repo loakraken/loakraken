@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
+import java.lang.ref.WeakReference;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -27,6 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>요청마다 그대로인 일: 캐시 읽기·처리정지 확인·조회수·인기 기록·막기 지표(컨트롤러가 이 앞에서 한다). 사용자 키 요청은 읽지도 쓰지도 않는다.
  *   <li>한도: {@link #MAX_ENTRIES}벌(캐릭터 캐시 메모와 같은 수. 그보다 많으면 메모가 같은 객체를 돌려주지 못한다), 바이트 합 {@link
  *       #MAX_BYTES}, 한 벌 {@link #MAX_ENTRY_BYTES}. 넘으면 가장 오래 안 쓴 것부터 버린다.
+ *   <li>메모리: JSON 바이트 합은 위 한도 안이고, 그 밖에 응답 값 객체를 벌마다 하나 든다(최대 {@link #MAX_ENTRIES}벌, 따로 세지 않음). 캐시
+ *       결과는 약하게만 든다(WeakReference): 메모가 그 이름을 버리면 다시 맞을 수 없으므로 결과가 여기에 묶여 남지 않는다(코드 리뷰 #1478 P3).
  *   <li>스위치 {@code character.search-response-reuse.enabled}(기본 켬, 시작 때 읽음): false·off면 들지 않고 매번 만들어
  *       예전과 똑같다.
  *   <li>지표 {@code loakraken.character.search_response_reuse{outcome, reason}}: hit(none),
@@ -53,7 +56,10 @@ public class SearchResponseReuse {
   record Prepared(Object body, byte[] json) {}
 
   private record Entry(
-      CharacterResult source, boolean blocked, ApiResponse<CharacterResponse> body, byte[] json) {}
+      WeakReference<CharacterResult> source,
+      boolean blocked,
+      ApiResponse<CharacterResponse> body,
+      byte[] json) {}
 
   private final JsonMapper mapper;
   private final MeterRegistry registry;
@@ -110,7 +116,7 @@ public class SearchResponseReuse {
     }
     String reason;
     if (entry == null) reason = "absent";
-    else if (entry.source() != source) reason = "new_object";
+    else if (entry.source().get() != source) reason = "new_object";
     else if (entry.blocked() != blocked) reason = "switch";
     else {
       count("hit", "none");
@@ -149,7 +155,7 @@ public class SearchResponseReuse {
     }
     count("miss", reason);
     synchronized (this) {
-      var old = entries.put(name, new Entry(source, blocked, body, json));
+      var old = entries.put(name, new Entry(new WeakReference<>(source), blocked, body, json));
       if (old != null) bytes -= old.json().length;
       bytes += json.length;
       Iterator<Map.Entry<String, Entry>> eldest = entries.entrySet().iterator();

@@ -175,7 +175,8 @@ public class MarketAuctionService {
 
   /**
    * {@link #cachedGems}와 같은 표이고, 칸 20개를 요청의 시세 스냅숏 묶음 batch와 같은 저장소 왕복에 읽는다(묶음의 첫 읽기일 때, (3a)).
-   * batch가 null이면 cachedGems와 같다.
+   * batch가 null이면 cachedGems와 같다. 시험의 이 서비스 가짜(@MockitoBean)는 이 읽기에 {@link #cachedGems()}의 답을 준다(시험
+   * 쪽 GemBatchMockListener): 이 읽기의 뜻을 바꾸면 그 시험 도우미도 같이 본다.
    */
   public List<GemCell> cachedGems(MarketSnapshotSource batch) {
     return readGems(false, batch).orElseThrow();
@@ -191,7 +192,7 @@ public class MarketAuctionService {
 
   /**
    * {@link #cachedGemsUnlessError()}와 같고, 칸은 {@link #cachedGems(MarketSnapshotSource)}처럼 묶음과 같이
-   * 읽는다.
+   * 읽는다. 시험의 이 서비스 가짜는 이 읽기에 {@link #cachedGemsUnlessError()}의 답을 준다(시험 쪽 GemBatchMockListener).
    */
   public Optional<List<GemCell>> cachedGemsUnlessError(MarketSnapshotSource batch) {
     return readGems(true, batch);

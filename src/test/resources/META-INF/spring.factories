@@ -1,0 +1,2 @@
+# MarketAuctionService 가짜의 보석 표 묶음 읽기가 묶음 없는 읽기의 답을 따르게 한다(GemBatchMockListener, GemBatchMockListenerTest가 확인).
+org.springframework.test.context.TestExecutionListener=com.loakraken.market.application.GemBatchMockListener

@@ -32,14 +32,23 @@ class SearchResponseReuseTest {
     assertThat(reuse.reuse("모험가", result, false, false, first)).isNull();
     var body = body(result);
     assertThat(reuse.keep("모험가", result, false, false, body, first)).isSameAs(body);
-    var stored = prepared(first);
-    assertThat(stored.body()).isSameAs(body);
-    assertThat(stored.json()).isEqualTo(mapper.writeValueAsBytes(body));
+    // 놓친 요청은 바이트를 만들지 않는다(예전처럼 변환기가 쓴다).
+    assertThat(first.getAttribute(SearchResponseReuse.PREPARED)).isNull();
+    assertThat(reuse.bytes()).isZero();
 
+    // 처음 맞은 요청이 바이트로 바꿔 쓰고 든다.
     var second = new MockHttpServletRequest();
     assertThat(reuse.reuse("모험가", result, false, false, second)).isSameAs(body);
-    assertThat(prepared(second).json()).isSameAs(stored.json());
-    assertThat(counts()).isEqualTo(Map.of("hit/none", 1.0, "miss/absent", 1.0));
+    var stored = prepared(second);
+    assertThat(stored.body()).isSameAs(body);
+    assertThat(stored.json()).isEqualTo(mapper.writeValueAsBytes(body));
+    assertThat(reuse.bytes()).isEqualTo(stored.json().length);
+
+    // 그다음부터는 든 바이트를 그대로 쓴다.
+    var third = new MockHttpServletRequest();
+    assertThat(reuse.reuse("모험가", result, false, false, third)).isSameAs(body);
+    assertThat(prepared(third).json()).isSameAs(stored.json());
+    assertThat(counts()).isEqualTo(Map.of("hit/none", 2.0, "miss/absent", 1.0));
     assertThat(reuse.size()).isEqualTo(1);
     assertThat(reuse.bytes()).isEqualTo(stored.json().length);
   }
@@ -96,14 +105,22 @@ class SearchResponseReuseTest {
   }
 
   @Test
-  void 한_벌이_너무_크면_이번_응답만_바이트로_쓰고_들지_않는다() {
+  void 한_벌이_너무_크면_처음_맞은_응답만_바이트로_쓰고_버린다() {
     var big = result("모험가", SearchResponseReuse.MAX_ENTRY_BYTES / 3 + 1);
+    var body = body(big);
     var request = new MockHttpServletRequest();
     reuse.reuse("모험가", big, false, false, request);
-    reuse.keep("모험가", big, false, false, body(big), request);
-    assertThat(prepared(request).json().length).isGreaterThan(SearchResponseReuse.MAX_ENTRY_BYTES);
+    reuse.keep("모험가", big, false, false, body, request);
+    assertThat(reuse.size()).isEqualTo(1);
+    var hit = new MockHttpServletRequest();
+    assertThat(reuse.reuse("모험가", big, false, false, hit)).isSameAs(body);
+    assertThat(prepared(hit).json()).isEqualTo(mapper.writeValueAsBytes(body));
+    assertThat(prepared(hit).json().length).isGreaterThan(SearchResponseReuse.MAX_ENTRY_BYTES);
     assertThat(reuse.size()).isZero();
-    assertThat(counts()).isEqualTo(Map.of("miss/too_large", 1.0));
+    assertThat(reuse.bytes()).isZero();
+    assertThat(reuse.reuse("모험가", big, false, false, new MockHttpServletRequest())).isNull();
+    assertThat(counts())
+        .isEqualTo(Map.of("miss/absent", 1.0, "hit/none", 1.0, "evict/too_large", 1.0));
   }
 
   @Test
@@ -119,18 +136,13 @@ class SearchResponseReuseTest {
     var bytes = new SearchResponseReuse(mapper, registry, null);
     // 한 벌 약 300KB(한글 10만 자): 14벌째에 4MB를 넘는다.
     int n = 0;
-    while (bytes.bytes() + 300_000 <= SearchResponseReuse.MAX_BYTES) {
-      var r = result("큰" + n, 100_000);
-      var request = new MockHttpServletRequest();
-      bytes.reuse("큰" + n, r, false, false, request);
-      bytes.keep("큰" + n, r, false, false, body(r), request);
+    // 바이트 합이 늘지 않는 고장에서도 끝나게 벌 수를 묶는다(14벌이면 4MB에 닿는다).
+    while (bytes.bytes() + 300_000 <= SearchResponseReuse.MAX_BYTES && n < 20) {
+      keepAndHit(bytes, "큰" + n, result("큰" + n, 100_000));
       n++;
     }
     int before = bytes.size();
-    var r = result("큰" + n, 100_000);
-    var request = new MockHttpServletRequest();
-    bytes.reuse("큰" + n, r, false, false, request);
-    bytes.keep("큰" + n, r, false, false, body(r), request);
+    keepAndHit(bytes, "큰" + n, result("큰" + n, 100_000));
     assertThat(bytes.size()).isEqualTo(before);
     assertThat(bytes.bytes()).isLessThanOrEqualTo(SearchResponseReuse.MAX_BYTES);
     assertThat(counts()).containsEntry("evict/bytes", 1.0);
@@ -168,6 +180,16 @@ class SearchResponseReuseTest {
     for (var meter : registry.getMeters())
       if (meter.getId().getName().startsWith("loakraken.character.search_response_reuse"))
         for (var tag : meter.getId().getTags()) assertThat(tag.getKey()).isIn("outcome", "reason");
+  }
+
+  /** 놓쳐서 들고, 한 번 맞혀 바이트를 만든다(바이트 합은 맞은 뒤에만 는다). */
+  private static void keepAndHit(SearchResponseReuse into, String name, CharacterResult result) {
+    var request = new MockHttpServletRequest();
+    into.reuse(name, result, false, false, request);
+    into.keep(name, result, false, false, body(result), request);
+    var hit = new MockHttpServletRequest();
+    assertThat(into.reuse(name, result, false, false, hit)).isNotNull();
+    assertThat(prepared(hit)).isNotNull();
   }
 
   private void keep(String name, CharacterResult result, boolean blocked) {

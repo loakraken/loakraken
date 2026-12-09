@@ -32,8 +32,11 @@ import tools.jackson.databind.json.JsonMapper;
  *       결과는 약하게만 든다(WeakReference): 메모가 그 이름을 버리면 다시 맞을 수 없으므로 결과가 여기에 묶여 남지 않는다(코드 리뷰 #1478 P3).
  *   <li>스위치 {@code character.search-response-reuse.enabled}(기본 켬, 시작 때 읽음): false·off면 들지 않고 매번 만들어
  *       예전과 똑같다.
+ *   <li>바이트는 처음 맞을 때 만든다: 놓친 요청은 예전처럼 변환기가 바로 쓰고 본문 값만 든다(놓친 요청에 바이트 만들기를 얹으면 A/B에서 약 1ms 늘었다). 처음
+ *       맞은 요청이 한 번 바이트로 바꿔 쓰고 들며, 그다음부터는 든 바이트를 그대로 쓴다. 한 벌이 {@link #MAX_ENTRY_BYTES}를 넘으면 그 요청은 만든
+ *       바이트로 쓰고 그 벌은 버린다.
  *   <li>지표 {@code loakraken.character.search_response_reuse{outcome, reason}}: hit(none),
- *       miss(absent·new_object·switch·byok·too_large), evict(entries·bytes). 이름 태그는 없다.
+ *       miss(absent·new_object·switch·byok), evict(entries·bytes·too_large). 이름 태그는 없다.
  * </ul>
  *
  * <p>응답 바이트는 {@link SearchResponseRawAdvice}가 쓴다. 선언한 반환 형(OpenAPI)과 메시지 변환기·헤더는 예전과 같다.
@@ -55,11 +58,16 @@ public class SearchResponseReuse {
 
   record Prepared(Object body, byte[] json) {}
 
+  /** json은 처음 맞기 전까지 null이다. */
   private record Entry(
       WeakReference<CharacterResult> source,
       boolean blocked,
       ApiResponse<CharacterResponse> body,
-      byte[] json) {}
+      byte[] json) {
+    long size() {
+      return json == null ? 0 : json.length;
+    }
+  }
 
   private final JsonMapper mapper;
   private final MeterRegistry registry;
@@ -120,17 +128,15 @@ public class SearchResponseReuse {
     else if (entry.blocked() != blocked) reason = "switch";
     else {
       count("hit", "none");
-      http.setAttribute(PREPARED, new Prepared(entry.body(), entry.json()));
+      var json = entry.json() != null ? entry.json() : serialize(name, entry);
+      if (json != null) http.setAttribute(PREPARED, new Prepared(entry.body(), json));
       return entry.body();
     }
     http.setAttribute(MISS_REASON, reason);
     return null;
   }
 
-  /**
-   * 새로 만든 본문을 바이트로 바꿔 들고(한도 안이면), 이 요청도 그 바이트로 쓰게 건다. 바꾸지 못하면 들지 않고 예전처럼 변환기가 쓴다. 꺼짐·사용자 키면 그대로
-   * 돌려준다.
-   */
+  /** 새로 만든 본문을 든다(바이트는 아직 만들지 않는다). 이 요청은 예전처럼 변환기가 쓴다. 꺼짐·사용자 키면 들지 않고 그대로 돌려준다. */
   ApiResponse<CharacterResponse> keep(
       String name,
       CharacterResult source,
@@ -140,34 +146,53 @@ public class SearchResponseReuse {
       HttpServletRequest http) {
     if (!enabled || byok) return body;
     var reason = http.getAttribute(MISS_REASON) instanceof String value ? value : "absent";
-    byte[] json;
-    try {
-      json = mapper.writeValueAsBytes(body);
-    } catch (JacksonException exception) {
-      // 바꾸지 못한 본문은 변환기에 맡긴다(같은 예외가 나면 예전과 같은 오류 응답).
-      count("miss", reason);
-      return body;
-    }
-    http.setAttribute(PREPARED, new Prepared(body, json));
-    if (json.length > MAX_ENTRY_BYTES) {
-      count("miss", "too_large");
-      return body;
-    }
     count("miss", reason);
     synchronized (this) {
-      var old = entries.put(name, new Entry(new WeakReference<>(source), blocked, body, json));
-      if (old != null) bytes -= old.json().length;
-      bytes += json.length;
-      Iterator<Map.Entry<String, Entry>> eldest = entries.entrySet().iterator();
-      while (entries.size() > MAX_ENTRIES || bytes > MAX_BYTES) {
-        var drop = eldest.next();
-        String why = entries.size() > MAX_ENTRIES ? "entries" : "bytes";
-        bytes -= drop.getValue().json().length;
-        eldest.remove();
-        count("evict", why);
-      }
+      var old = entries.put(name, new Entry(new WeakReference<>(source), blocked, body, null));
+      if (old != null) bytes -= old.size();
+      trim();
     }
     return body;
+  }
+
+  /**
+   * 처음 맞은 벌을 바이트로 바꿔 든다. 이 요청은 만든 바이트로 쓴다(한도를 넘어 버린 벌도). 바꾸지 못하면 그 벌을 버리고 null(이 요청은 변환기가 쓴다. 같은
+   * 예외면 예전과 같은 오류 응답). 같이 처음 맞은 요청이 둘이면 둘 다 만들고, 먼저 든 쪽만 남는다.
+   */
+  private byte[] serialize(String name, Entry entry) {
+    byte[] json;
+    try {
+      json = mapper.writeValueAsBytes(entry.body());
+    } catch (JacksonException exception) {
+      synchronized (this) {
+        if (entries.get(name) == entry) entries.remove(name);
+      }
+      return null;
+    }
+    synchronized (this) {
+      if (entries.get(name) != entry) return json;
+      if (json.length > MAX_ENTRY_BYTES) {
+        entries.remove(name);
+        count("evict", "too_large");
+        return json;
+      }
+      entries.put(name, new Entry(entry.source(), entry.blocked(), entry.body(), json));
+      bytes += json.length;
+      trim();
+    }
+    return json;
+  }
+
+  /** 벌 수·바이트 합 한도를 넘으면 가장 오래 안 쓴 것부터 버린다. this를 잡은 채 부른다. */
+  private void trim() {
+    Iterator<Map.Entry<String, Entry>> eldest = entries.entrySet().iterator();
+    while (entries.size() > MAX_ENTRIES || bytes > MAX_BYTES) {
+      var drop = eldest.next();
+      String why = entries.size() > MAX_ENTRIES ? "entries" : "bytes";
+      bytes -= drop.getValue().size();
+      eldest.remove();
+      count("evict", why);
+    }
   }
 
   synchronized int size() {

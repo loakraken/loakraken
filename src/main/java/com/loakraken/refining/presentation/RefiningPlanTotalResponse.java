@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * 여러 부위 재련 계획 합계(#764). 화면 합계와 같은 규칙: 재료마다 모든 부위·단계의 기대 수량(단계 값, 소수 둘째 자리)을 더해 한 번 올리고, 가진 수량을 뺀
- * 나머지를 통째 매물로 산다. 가진 재료는 계획(숨결·책 선택)을 바꾸지 않는다.
+ * 나머지를 통째 매물로 산다. 가진 재료는 계획(숨결·책 선택)을 바꾸지 않는다(가진 숨결·책 반영은 {@link OwnedPlan}).
  */
 public record RefiningPlanTotalResponse(
     @Schema(example = "refining-plan-total-v1") String totalRuleVersion,
@@ -45,9 +45,43 @@ public record RefiningPlanTotalResponse(
         Long expectedCostGold,
     @Schema(description = "쓴 재료 값 가운데 가장 오래된 관측 시각. 시세가 하나도 없으면 null") @NullableResponse
         Instant pricesObservedAt,
-    @Schema(description = "계산 가정") List<String> assumptions) {
+    @Schema(description = "계산 가정") List<String> assumptions,
+    @Schema(
+            description =
+                "가진 숨결·책을 반영한 계획(#799). breath=OPTIMAL이고 가진 재료에 이 부위들이 쓰는 숨결·책이 있으며 서버 스위치가 켜져 있을 때만 온다. 그 밖에는 칸이 빠진다(스위치가 꺼져 있으면 응답 바이트가 전과 같음)")
+        @NullableResponse
+        @com.loakraken.common.api.OptionalResponse
+        @com.fasterxml.jackson.annotation.JsonInclude(
+            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        OwnedPlan ownedPlan) {
 
   public static final String RULE_VERSION = "refining-plan-total-v1";
+
+  /**
+   * 가진 숨결·책을 반영한 계획(#799). 무기·방어구는 가진 숨결·책을 반영해 다시 고르고, 팔 보호구는 아직 지금 계획 그대로다(같은 숨결을 쓰는 수는 함께 센다).
+   * parts·materials·합계는 고른 계획 기준이다.
+   */
+  public record OwnedPlan(
+      @Schema(description = "가진 숨결·책을 반영해 계획을 다시 골랐는지(반영할 무기·방어구 부위가 없으면 false)") boolean applied,
+      @Schema(description = "부위별로 반영했는지(요청 parts 순서). 팔 보호구는 false") List<Boolean> appliedTo,
+      @Schema(
+              description =
+                  "고른 계획의 기대 비용 = ⌈Σ 단계 기대 골드(숨결·책 제외) + Σ 숨결·책 1개 값 × E[max(0, 쓰는 수 − 가진 수)]⌉. 다른 가진 재료는 빼지 않음. applied가 false면 null")
+          @NullableResponse
+          Long costGold,
+      @Schema(description = "지금 계획(가진 숨결·책을 보지 않고 고른 계획)을 같은 방법으로 센 기대 비용. applied가 false면 null")
+          @NullableResponse
+          Long todayCostGold,
+      @Schema(description = "줄어든 기대 비용 = todayCostGold − costGold(0 이상). applied가 false면 null")
+          @NullableResponse
+          Long savedGold,
+      @Schema(description = "고른 계획이 지금 계획과 다른지") boolean changed,
+      @Schema(description = "시간 한도로 찾기를 일찍 멈췄는지(그때까지 가장 싼 계획)") boolean cutShort) {
+    public OwnedPlan {
+      appliedTo = List.copyOf(appliedTo);
+    }
+  }
+
   private static final BigDecimal EPSILON = new BigDecimal("1e-9");
 
   public record MaterialLine(
@@ -87,6 +121,17 @@ public record RefiningPlanTotalResponse(
       List<Solved> parts,
       List<RefiningPlanTotalRequest.Owned> ownedList,
       java.util.function.Function<List<String>, List<UnitPrice>> prices) {
+    return of(breath, basis, parts, ownedList, prices, null);
+  }
+
+  /** ownedPlan이 반영된 것이면(applied) 가정 첫 줄을 가진 숨결·책 반영으로 바꾼다. */
+  static RefiningPlanTotalResponse of(
+      RefiningPlanRequest.Breath breath,
+      MaterialPriceBasis basis,
+      List<Solved> parts,
+      List<RefiningPlanTotalRequest.Owned> ownedList,
+      java.util.function.Function<List<String>, List<UnitPrice>> prices,
+      OwnedPlan ownedPlan) {
     var expected = new LinkedHashMap<String, BigDecimal>();
     BigDecimal stageGold = BigDecimal.ZERO;
     double optimalCost = 0;
@@ -159,10 +204,13 @@ public record RefiningPlanTotalResponse(
         breath == RefiningPlanRequest.Breath.OPTIMAL ? (long) Math.ceil(optimalCost) : null,
         observedAt,
         List.of(
-            "보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.",
+            ownedPlan != null && ownedPlan.applied()
+                ? "가진 숨결·책을 반영해 무기·방어구 계획을 다시 골랐어요(팔 보호구는 지금 계획 그대로). 다른 가진 재료는 구매량에서만 빼요."
+                : "보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.",
             "재료마다 모든 부위·단계 기대 수량을 더해 한 번 올린 수량에서 가진 수량을 빼고, 남은 수량은 재료 시세 API와 같은 매물(1개 값으로 따져 가장 싼 것)을 통째로 산다고 봐요.",
             "재료 값은 서버 캐시만 읽어요. 캐시에 없는 재료는 시세 없음으로 둬요.",
-            "재련 골드는 모든 단계 골드를 더해 한 번 올려요."));
+            "재련 골드는 모든 단계 골드를 더해 한 번 올려요."),
+        ownedPlan);
   }
 
   /** ⌈value − 1e-9⌉(화면과 같은 올림: 부동소수 찌꺼기로 한 단위 올라가지 않게). */

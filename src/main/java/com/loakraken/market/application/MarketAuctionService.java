@@ -214,11 +214,13 @@ public class MarketAuctionService {
         batch == null
             ? auctions.findCellsUnlessError(keys)
             : auctions.findCellsUnlessError(keys, batch);
+    if (read.isEmpty()) metrics.gemCellsReadError();
     if (checked && read.isEmpty()) return Optional.empty();
     Map<String, AuctionCell> cells = read.orElseGet(LinkedHashMap::new);
     // 3분 칸이 없으면 마지막 관측 값을 stale로(그 관측 시각과 함께 — 지금 시세처럼 보이지 않게, PM 총괄 10-25). 빈 칸들의 마지막 값은
     // 왕복 한 번으로 읽는다(빈 칸마다 HGET이면 요청 하나에 왕복 14번 안팎, 속도 조사 12-08). 값은 칸마다 읽던 것과 같다.
     var empty = keys.stream().filter(key -> !cells.containsKey(key)).toList();
+    if (read.isPresent()) metrics.gemCellsRead(empty.size());
     var lasts = lastCells(empty, checked, read.isEmpty());
     if (lasts.isEmpty()) return Optional.empty();
     var result = new ArrayList<GemCell>();

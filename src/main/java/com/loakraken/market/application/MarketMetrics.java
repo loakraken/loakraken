@@ -1,6 +1,7 @@
 package com.loakraken.market.application;
 
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -135,6 +136,45 @@ public class MarketMetrics {
     registry
         .counter("loakraken.market.range_read", "target", target, "outcome", outcome)
         .increment();
+  }
+
+  /**
+   * 보석 표(20칸) 읽기 한 번의 3분 칸 상태(PM 총괄 12-09, 빈 칸 마지막 값 읽기를 묶을지 정할 자료). outcome = full(빈 칸 없음, 저장소 왕복
+   * 한 번)·empty(빈 칸이 있어 마지막 값을 한 번 더 읽음)·read_error(칸 읽기 실패). 값은 이 셋뿐이다. empty일 때는 빈 칸 수(1~20)를
+   * {@code loakraken.market.gem_cells.empty}에 남긴다. 요청 하나가 표를 여러 번 읽으면 읽을 때마다 센다. empty 비율에 운영 저장소
+   * 왕복 시간을 곱하면 두 읽기를 묶을 때 아끼는 시간이 나온다.
+   */
+  public void gemCellsRead(int empty) {
+    gemCells(empty > 0 ? 1 : 0).increment();
+    if (empty > 0) {
+      var summary = gemEmpty;
+      if (summary == null)
+        gemEmpty =
+            summary =
+                DistributionSummary.builder("loakraken.market.gem_cells.empty")
+                    .baseUnit("cells")
+                    .serviceLevelObjectives(1, 2, 3, 5, 10, 15, 20)
+                    .register(registry);
+      summary.record(empty);
+    }
+  }
+
+  /** 보석 표 칸 읽기가 저장소 실패로 끝났다({@link #gemCellsRead}의 read_error). */
+  public void gemCellsReadError() {
+    gemCells(2).increment();
+  }
+
+  private static final String[] GEM_OUTCOMES = {"full", "empty", "read_error"};
+  private final AtomicReferenceArray<Counter> gemCounters = new AtomicReferenceArray<>(3);
+  private volatile DistributionSummary gemEmpty;
+
+  private Counter gemCells(int index) {
+    var counter = gemCounters.get(index);
+    if (counter == null) {
+      counter = registry.counter("loakraken.market.gem_cells.read", "outcome", GEM_OUTCOMES[index]);
+      gemCounters.set(index, counter);
+    }
+    return counter;
   }
 
   public void volumeWarmup(String event) {

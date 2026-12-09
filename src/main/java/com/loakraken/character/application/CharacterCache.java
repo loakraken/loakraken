@@ -26,6 +26,9 @@ public interface CharacterCache {
   /**
    * 전투정보 결과를 저장하고, 이 요청이 쓸 값을 돌려준다. 기본은 {@link #saveArmory} 뒤 넣은 값 그대로다. Valkey 구현은 메모가 켜져 있으면 저장한
    * 글을 바로 푼 값(다음 읽기가 메모에서 돌려줄 바로 그 객체)을 돌려준다(#1478).
+   *
+   * <p>시험 주의: Mockito {@code mock(CharacterCache.class)}는 기본 메서드도 null을 돌려준다. 채우는 길을 목으로 시험하면 이
+   * 메서드를 따로 정하거나 {@code CALLS_REAL_METHODS}를 써야 한다. 아니면 조회 서비스가 null을 받는다.
    */
   default CharacterResult saveArmoryAndRead(String characterName, CharacterResult result) {
     saveArmory(characterName, result);

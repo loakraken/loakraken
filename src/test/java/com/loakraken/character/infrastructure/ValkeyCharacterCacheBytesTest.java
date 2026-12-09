@@ -106,6 +106,21 @@ class ValkeyCharacterCacheBytesTest {
   }
 
   @Test
+  void 메모가_들지_않을_글은_저장할_때_풀지_않고_넣은_값을_쓴다() {
+    // 바이트 한도(30만)를 넘는 글과 글 한도(15만 자)를 넘는 글. 메모가 들지 않으니 미리 풀어도 다음 읽기와 같은 객체가 되지 않는다.
+    var overBytes = armory(Instant.EPOCH, "가".repeat(100_001));
+    var overChars = armory(Instant.EPOCH, "a".repeat(CharacterSnapshotMemo.MAX_CHARS + 1));
+    for (var value : List.of(overBytes, overChars)) {
+      var text = MAPPER.writeValueAsString(value);
+      var path = new Path(true, text.getBytes(StandardCharsets.UTF_8));
+      assertThat(path.cache.saveArmoryAndRead("모험가", value)).as("풀지 않고 넣은 값").isSameAs(value);
+      verify(path.values).set(KEY, text, PROPERTIES.summaryTtl());
+      // 다음 읽기는 예전처럼 새로 풀어 같은 값을 돌려준다.
+      assertThat(path.cache.findArmory("모험가").orElseThrow()).isEqualTo(value).isNotSameAs(value);
+    }
+  }
+
+  @Test
   void 원정대_목록과_메모_꺼짐은_예전처럼_글로_읽는다() {
     var bytes = MAPPER.writeValueAsString(armory(Instant.EPOCH)).getBytes(StandardCharsets.UTF_8);
     var off = new Path(false, bytes);

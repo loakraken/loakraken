@@ -17,7 +17,10 @@ class RefiningOptimalGridTest {
       read("/refining/t4-vambrace-rules.json", VambraceRules.class);
 
   /** 시작 상태(실패 횟수, 기운 0.001%p 단위). 12,345는 10의 배수가 아니라 간격 5로 푼다. */
-  private static final int[][] STARTS = {{0, 0}, {3, 12_340}, {10, 50_000}, {2, 12_345}};
+  // 시작 상태(실패 횟수, 기운). 경계: 기운 100%에서 시작, 100% 바로 아래, 100%를 넘는 값(100%로 자른다).
+  private static final int[][] STARTS = {
+    {0, 0}, {3, 12_340}, {10, 50_000}, {2, 12_345}, {0, 100_000}, {10, 99_990}, {4, 123_456}
+  };
 
   @Test
   void 모든_단계에서_줄인_격자와_모든_칸의_결과가_같다() {

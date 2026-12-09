@@ -315,7 +315,7 @@ public final class RefiningOptimal {
       for (var row : increment) for (int c = 0; c < size; c++) row[c] /= step;
       startAt /= step;
     }
-    // 두 줄과 선택표는 풀에서 빌려 다시 쓴다(#287 P1·#292). 매번 모든 칸을 새로 채운다.
+    // 두 줄과 선택표는 풀에서 빌려 다시 쓴다(#287 P1·#292). 매번 앞쪽 cells+1칸까지 새로 채우고 그 뒤 칸은 읽지 않는다.
     var buffers = borrow();
     var picks = buffers.picks();
     var rowA = buffers.rowA();

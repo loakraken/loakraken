@@ -3,6 +3,7 @@ package com.loakraken;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.loakraken.character.application.CharacterCache;
 import com.loakraken.common.lostark.LeaderLease;
 import com.loakraken.common.lostark.LostArkRequestGate;
 import java.io.IOException;
@@ -34,6 +35,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -137,6 +140,7 @@ class ValkeyAclIntegrationTest {
   @Autowired LostArkRequestGate gate;
   @Autowired LeaderLease lease;
   @Autowired StringRedisTemplate redis;
+  @Autowired CharacterCache characters;
   private final HttpClient http = HttpClient.newHttpClient();
 
   private HttpResponse<String> get(int target, String path, String forwardedFor) throws Exception {
@@ -277,6 +281,43 @@ class ValkeyAclIntegrationTest {
       assertThat(dryRun(command.toArray(String[]::new)))
           .as(String.join(" ", command))
           .contains("no permissions");
+  }
+
+  @Test
+  @Order(5)
+  void 캐릭터_캐시의_요약_또는_전투정보_스크립트가_앱_사용자로_처음_싣기와_EVALSHA_모두_된다() throws Exception {
+    // 스프링 스크립트 실행기가 실제로 보내는 길: 저장소에 스크립트가 없으면 EVALSHA가 NOSCRIPT로 실패하고 EVAL로 실어 보낸다. 다음부터는 EVALSHA만
+    // 보낸다.
+    var script =
+        (RedisScript<?>)
+            ReflectionTestUtils.getField(
+                org.springframework.aop.support.AopUtils.getTargetClass(characters),
+                "SUMMARY_OR_ARMORY");
+    assertThat(script).isNotNull();
+    String sha = script.getSha1();
+    // 앞 테스트(위험 명령 확인)의 거부 기록을 비우고, 스크립트 저장소를 비운다(새 서버와 같음).
+    assertThat(inspect("ACL", "LOG", "RESET")).isEqualTo("OK");
+    assertThat(inspect("SCRIPT", "FLUSH")).isEqualTo("OK");
+    assertThat(inspect("SCRIPT", "EXISTS", sha)).isEqualTo("0");
+    assertThat(inspect("CONFIG", "RESETSTAT")).isEqualTo("OK");
+
+    // 두 키가 다 없는 이름: 스크립트가 두 키를 모두 GET한다. 거부되면 저장소 장애 예외(503)가 난다.
+    assertThat(characters.findSummaryOrArmory("acl-test-character")).isEmpty();
+    // 첫 호출이 EVAL로 실었다(스크립트 저장소에 생김).
+    assertThat(inspect("SCRIPT", "EXISTS", sha)).isEqualTo("1");
+    assertThat(characters.findSummaryOrArmory("acl-test-character")).isEmpty();
+
+    var stats = inspect("INFO", "commandstats");
+    assertThat(calls(stats, "eval")).as(stats).isPositive();
+    assertThat(calls(stats, "evalsha")).as(stats).isGreaterThanOrEqualTo(2);
+    // 그동안 앱 사용자 명령이 하나도 거부되지 않았다.
+    assertThat(inspect("ACL", "LOG")).isEmpty();
+  }
+
+  /** INFO commandstats 글에서 명령 하나의 부른 수(없으면 0). */
+  private static long calls(String stats, String command) {
+    var matcher = Pattern.compile("(?m)^cmdstat_" + command + ":calls=(\\d+)").matcher(stats);
+    return matcher.find() ? Long.parseLong(matcher.group(1)) : 0;
   }
 
   @Test

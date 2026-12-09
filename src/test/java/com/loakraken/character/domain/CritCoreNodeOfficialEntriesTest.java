@@ -271,6 +271,31 @@ class CritCoreNodeOfficialEntriesTest {
     assertThat(skill(off, "피니쉬 스텝").total())
         .isEqualByComparingTo(skill(offWithout, "피니쉬 스텝").total());
     assertThat(off.limitations()).noneMatch(line -> line.contains("분류 중"));
+    // 가정을 켜도 꺼도 기본에 넣지 않은 효과 줄에 스킬 한정 노드와 같은 말로 남는다(코드 리뷰 #1485).
+    for (var result : List.of(with, off))
+      assertThat(result.limitations())
+          .anyMatch(
+              line ->
+                  line.startsWith("기본 치명타 적중률에 넣지 않은 효과")
+                      && line.contains("질서의 별 코어 : 암살자의 그림자 10P -10%(피니쉬 스텝에만)"));
+  }
+
+  @Test
+  void 암살자의_그림자로_피니쉬_스텝_치명타_적중률이_0보다_작아지면_적용_값은_0이다() {
+    var skills = List.of(skill("피니쉬 스텝"));
+    var grid = grid(core("질서의 별 코어 : 암살자의 그림자", 20, SHADOW));
+    var crit = "치명타 적중률이 4.00% 증가합니다.";
+    var with = calculate("리퍼", List.of(), skills, grid, Assumptions.NONE, crit);
+    var without = calculate("리퍼", List.of(), skills, null, Assumptions.NONE, crit);
+
+    var before = skill(without, "피니쉬 스텝");
+    assertThat(before.total()).isLessThan(new BigDecimal("10")).isPositive();
+    // 합은 그대로 더한 값(음수)이고, 적용 값만 0에서 멈춘다.
+    assertThat(skill(with, "피니쉬 스텝").total())
+        .isEqualByComparingTo(before.total().subtract(new BigDecimal("10")))
+        .isNegative();
+    assertThat(skill(with, "피니쉬 스텝").effective()).isEqualByComparingTo("0");
+    assertSameTotals(with, without);
   }
 
   @Test
@@ -351,6 +376,16 @@ class CritCoreNodeOfficialEntriesTest {
       List<CharacterLoadout.Skill> skills,
       CharacterLoadout.ArkGrid grid,
       Assumptions assumptions) {
+    return calculate(className, nodes, skills, grid, assumptions, "치명타 적중률이 20.61% 증가합니다.");
+  }
+
+  private static CritSpeedCalculation.Result calculate(
+      String className,
+      List<CharacterLoadout.PassiveEffect> nodes,
+      List<CharacterLoadout.Skill> skills,
+      CharacterLoadout.ArkGrid grid,
+      Assumptions assumptions,
+      String critLine) {
     var profile =
         new CharacterProfile(
             "표본",
@@ -364,7 +399,7 @@ class CritCoreNodeOfficialEntriesTest {
             null,
             null,
             List.of(
-                new CharacterProfile.Stat("치명", "576", List.of("치명타 적중률이 20.61% 증가합니다.")),
+                new CharacterProfile.Stat("치명", "576", List.of(critLine)),
                 new CharacterProfile.Stat(
                     "신속", "77", List.of("공격 속도가 1.32% 증가합니다.", "이동 속도가 1.32% 증가합니다."))));
     var loadout =

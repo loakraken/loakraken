@@ -331,6 +331,9 @@ services:
       MARKET_AUCTION_ENABLED: ${MARKET_AUCTION_ENABLED:-true}
       # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(최근 32벌, 최대 약 22MB). 기본 켬. false·off면 매번 풀어 예전과 똑같다(되돌리기 스위치, api 재시작). 지표 loakraken.character.snapshot_memo.
       CHARACTER_SNAPSHOT_MEMO_ENABLED: ${CHARACTER_SNAPSHOT_MEMO_ENABLED:-true}
+      # 원정대 없는 검색 응답을 같은 캐시 결과면 다시 쓴다(최근 32벌, JSON 바이트 최대 4MB와 응답 값 32벌). 기본 켬. false·off면 매번 만들어 예전과 똑같다(되돌리기 스위치, api 재시작).
+      # 지표 loakraken.character.search_response_reuse{outcome, reason}.
+      CHARACTER_SEARCH_RESPONSE_REUSE_ENABLED: ${CHARACTER_SEARCH_RESPONSE_REUSE_ENABLED:-true}
       # 거래소 일별 시세 표 보관 기간(#1337). 기본 off(정확히 true·on일 때만 켜짐). 켜면 하루 한 번 days일보다 오래된 날짜를 지운다. days는 366 이상.
       MARKET_PRICE_RETENTION_ENABLED: ${MARKET_PRICE_RETENTION_ENABLED:-off}
       MARKET_PRICE_RETENTION_DAYS: ${MARKET_PRICE_RETENTION_DAYS:-400}

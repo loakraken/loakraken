@@ -58,6 +58,7 @@ class ByokIntegrationTest {
   @Autowired StringRedisTemplate redis;
   @Autowired JdbcClient jdbc;
   @MockitoBean CharacterDetailsPort detailsPort;
+  @Autowired io.micrometer.core.instrument.MeterRegistry registry;
   private final List<String> seenBearers = new ArrayList<>();
 
   @BeforeEach
@@ -98,6 +99,45 @@ class ByokIntegrationTest {
     assertThat(rows()).isZero();
     assertThat(views()).as("조회 기록도 남기지 않는다").isZero();
     assertThat(output.getAll()).doesNotContain(MARKER).doesNotContain("U0VDUkVUTUFSS0VSOTk");
+  }
+
+  @Test
+  void 사용자_키_검색은_검색_응답_다시_쓰기에도_들지_않는다() throws Exception {
+    when(detailsPort.fetchArmory(NAME)).thenAnswer(invocation -> character());
+    double byokBefore = reuseCount("miss", "byok");
+    double entriesBefore = reuseEntries();
+    // 원정대 없는 검색(웹이 부르는 모양)만 다시 쓰기를 거친다.
+    try (var client = HttpClient.newHttpClient()) {
+      var response =
+          client.send(
+              HttpRequest.newBuilder(
+                      URI.create(
+                          "http://127.0.0.1:"
+                              + port
+                              + "/api/v1/characters/search?includeSiblings=false&characterName="
+                              + URLEncoder.encode(NAME, StandardCharsets.UTF_8)))
+                  .header(HEADER, MARKER)
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+    assertThat(reuseCount("miss", "byok") - byokBefore).isEqualTo(1);
+    assertThat(reuseEntries()).isEqualTo(entriesBefore);
+  }
+
+  private double reuseCount(String outcome, String reason) {
+    var counter =
+        registry
+            .find("loakraken.character.search_response_reuse")
+            .tag("outcome", outcome)
+            .tag("reason", reason)
+            .counter();
+    return counter == null ? 0 : counter.count();
+  }
+
+  private double reuseEntries() {
+    return registry.get("loakraken.character.search_response_reuse.entries").gauge().value();
   }
 
   @Test

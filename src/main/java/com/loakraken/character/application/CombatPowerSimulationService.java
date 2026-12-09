@@ -423,7 +423,7 @@ public class CombatPowerSimulationService {
     var name = new SearchCharacterCommand(characterName).characterName();
     CharacterResult result;
     try {
-      result = cache.find(name).or(() -> cache.findArmory(name)).orElse(null);
+      result = cache.findSummaryOrArmory(name).orElse(null);
     } catch (CharacterException exception) {
       result = null;
     }

@@ -619,13 +619,29 @@ public final class CritEffectTable {
           new ClassCore("섬호뇌격", CoreDecision.SKILL_ONLY, null),
           // #206: 저장한 공식 Tooltip(2026-11-29) 창술사 질서의 해 "연가 창식" 10~20P에는 치명 문구가 없다(피해량·집중 스킬·난무 스킬
           // 피해만).
-          new ClassCore("연가 창식", CoreDecision.NO_CRIT, null));
+          new ClassCore("연가 창식", CoreDecision.NO_CRIT, null),
+          // #206: 공식 공지 13472(2026-06-24 업데이트 내역) 기공사 질서의 별 "축기탄공" 14P "기공장 스킬의 치명타 피해량이 20.0%
+          // 증가한다." 기공장은 스킬 하나의 이름이다(공식 스킬 분류는 기공 스킬·무공 스킬). 13496(07-22)은 10P만 바꿨다(치명 문구 없음).
+          new ClassCore("축기탄공", CoreDecision.SKILL_ONLY, null),
+          // #206: 공식 공지 13472 리퍼 질서의 별 "암살자의 그림자" 10P "페르소나 상태에서 피니쉬 스텝의 치명타 적중률이 10.0% 감소하는 대신
+          // 피해량이 10.0% 증가한다." 그 스킬에만, 직업 상태(페르소나) 가정과 함께. 13496(07-22)은 14P만 바꿨다(치명 문구 없음).
+          new ClassCore("암살자의 그림자", CoreDecision.SKILL_ONLY, null));
 
   /**
-   * 스킬 이름을 문구에서 가려 읽을 수 없는 SKILL_ONLY 코어(#206): 코어 이름 → 대상 스킬(공식 스킬 이름 그대로). 달성 구간 문구 가운데 그 스킬 이름과
-   * 치명타 피해 값이 함께 있는 문장만 그 스킬에 더한다.
+   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어의 대상(#206). skill은 공식 스킬 이름 그대로, axis는 읽을 값(치명타 적중률·치명타 피해),
+   * classState면 직업 핵심 상태(혼돈·페르소나·환수 각성) 조건이라 직업 상태 가정(요청 classState)이 켜져 있을 때만 더한다.
    */
-  public static final Map<String, String> CORE_SKILL_TARGETS = Map.of("섬호뇌격", "오의 : 뇌호격");
+  public record CoreTarget(String skill, CritSpeedCalculation.Axis axis, boolean classState) {}
+
+  /**
+   * 스킬 이름을 문구에서 가려 읽을 수 없는 SKILL_ONLY 코어(#206): 코어 이름 → 대상. 달성 구간 문구 가운데 그 스킬 이름과 그 값(감소면 음수)이 함께
+   * 있는 문장만 그 스킬에 더한다.
+   */
+  public static final Map<String, CoreTarget> CORE_SKILL_TARGETS =
+      Map.of(
+          "섬호뇌격", new CoreTarget("오의 : 뇌호격", CritSpeedCalculation.Axis.CRIT_DAMAGE, false),
+          "축기탄공", new CoreTarget("기공장", CritSpeedCalculation.Axis.CRIT_DAMAGE, false),
+          "암살자의 그림자", new CoreTarget("피니쉬 스텝", CritSpeedCalculation.Axis.CRIT, true));
 
   static ClassCore classCore(String slotName) {
     if (slotName == null) return null;

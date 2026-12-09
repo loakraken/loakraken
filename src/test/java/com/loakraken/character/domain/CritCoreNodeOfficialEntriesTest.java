@@ -202,6 +202,99 @@ class CritCoreNodeOfficialEntriesTest {
         .anyMatch(line -> line.contains("분류 중") && line.contains("질서의 해 코어 : 연가 창식"));
   }
 
+  /** 기공사 질서의 별 "축기탄공" 공식 공지 13472(2026-06-24) 문구, 10P는 13496(2026-07-22)에서 바뀐 문구. */
+  private static final List<CharacterLoadout.CoreOption> CHUK =
+      List.of(
+          new CharacterLoadout.CoreOption(
+              10,
+              "무공탄 '무아지경' 트라이포드 적용 시 무공탄 사용 중 경직 면역이 적용되고, 무공탄이 스택이 가능하게 변경되며, 최대 2회 까지 충전된다. 무공탄의 피해량이 20.0% 증가한다."),
+          new CharacterLoadout.CoreOption(14, "기공장 스킬의 치명타 피해량이 20.0% 증가한다."),
+          new CharacterLoadout.CoreOption(17, "기공장 스킬의 피해량이 10.0%/14.0% 증가한다."),
+          new CharacterLoadout.CoreOption(18, "기공장 스킬의 피해량이 0.6% 증가한다."),
+          new CharacterLoadout.CoreOption(19, "기공장 스킬의 피해량이 0.6% 증가한다."),
+          new CharacterLoadout.CoreOption(20, "기공장 스킬의 피해량이 0.6% 증가한다."));
+
+  /** 리퍼 질서의 별 "암살자의 그림자" 공식 공지 13472 문구, 14P는 13496에서 바뀐 문구. */
+  private static final List<CharacterLoadout.CoreOption> SHADOW =
+      List.of(
+          new CharacterLoadout.CoreOption(
+              10, "페르소나 상태에서 피니쉬 스텝의 치명타 적중률이 10.0% 감소하는 대신 피해량이 10.0% 증가한다."),
+          new CharacterLoadout.CoreOption(
+              14, "사일런트 스매셔의 '그림자 잔상' 트라이포드 적용 시 스킬 사용 중 피격이상에 면역이 되고, 피해량이 10.0% 증가한다."),
+          new CharacterLoadout.CoreOption(17, "라스트 그래피티의 피해량이 10.0/13.0% 증가한다."),
+          new CharacterLoadout.CoreOption(18, "페르소나 상태에서 적에게 주는 피해가 0.17% 증가한다."));
+
+  @Test
+  void 축기탄공_14P_치명타_피해는_기공장에만_더하고_합계는_그대로다() {
+    var skills = List.of(skill("기공장"), skill("무공탄"));
+    var with =
+        calculate(
+            "기공사", List.of(), skills, grid(core("질서의 별 코어 : 축기탄공", 20, CHUK)), Assumptions.NONE);
+    var without = calculate("기공사", List.of(), skills, null, Assumptions.NONE);
+
+    assertThat(skill(with, "기공장").damage())
+        .isEqualByComparingTo(skill(without, "기공장").damage().add(new BigDecimal("20")));
+    assertThat(skill(with, "기공장").damageNodes())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("질서의 별 코어 : 축기탄공 14P");
+    assertThat(skill(with, "무공탄").damage()).isEqualByComparingTo(skill(without, "무공탄").damage());
+    assertSameTotals(with, without);
+    assertThat(with.limitations()).noneMatch(line -> line.contains("분류 중"));
+
+    var low =
+        calculate(
+            "기공사", List.of(), skills, grid(core("질서의 별 코어 : 축기탄공", 13, CHUK)), Assumptions.NONE);
+    assertThat(skill(low, "기공장").damage()).isEqualByComparingTo(skill(without, "기공장").damage());
+  }
+
+  @Test
+  void 암살자의_그림자_10P는_페르소나_가정일_때_피니쉬_스텝_치명타_적중률만_10_뺀다() {
+    var skills = List.of(skill("피니쉬 스텝"), skill("라스트 그래피티"));
+    var grid = grid(core("질서의 별 코어 : 암살자의 그림자", 20, SHADOW));
+    var with = calculate("리퍼", List.of(), skills, grid, Assumptions.NONE);
+    var without = calculate("리퍼", List.of(), skills, null, Assumptions.NONE);
+
+    assertThat(skill(with, "피니쉬 스텝").total())
+        .isEqualByComparingTo(skill(without, "피니쉬 스텝").total().subtract(new BigDecimal("10")));
+    assertThat(skill(with, "피니쉬 스텝").nodes())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("질서의 별 코어 : 암살자의 그림자 10P");
+    assertThat(skill(with, "라스트 그래피티").total())
+        .isEqualByComparingTo(skill(without, "라스트 그래피티").total());
+    assertSameTotals(with, without);
+    assertThat(with.limitations()).noneMatch(line -> line.contains("분류 중"));
+
+    // 직업 상태(페르소나) 가정을 끄면 빼지 않는다.
+    var stateOff = new Assumptions(false, false, 0, null, null, null, null, null, false);
+    var off = calculate("리퍼", List.of(), skills, grid, stateOff);
+    var offWithout = calculate("리퍼", List.of(), skills, null, stateOff);
+    assertThat(skill(off, "피니쉬 스텝").total())
+        .isEqualByComparingTo(skill(offWithout, "피니쉬 스텝").total());
+    assertThat(off.limitations()).noneMatch(line -> line.contains("분류 중"));
+  }
+
+  @Test
+  void 암살자의_그림자_높은_구간에서_더_크게_감소하면_그_값_한_번만_뺀다() {
+    // 가정 문구(공식 문구 아님): 17P에서 같은 효과가 더 큰 감소로 다시 나온다.
+    var options = new java.util.ArrayList<>(SHADOW);
+    options.add(new CharacterLoadout.CoreOption(17, "피니쉬 스텝의 치명타 적중률이 15.0% 감소한다."));
+    var skills = List.of(skill("피니쉬 스텝"));
+    var with =
+        calculate(
+            "리퍼",
+            List.of(),
+            skills,
+            grid(core("질서의 별 코어 : 암살자의 그림자", 20, options)),
+            Assumptions.NONE);
+    var without = calculate("리퍼", List.of(), skills, null, Assumptions.NONE);
+
+    assertThat(skill(with, "피니쉬 스텝").total())
+        .isEqualByComparingTo(skill(without, "피니쉬 스텝").total().subtract(new BigDecimal("15")));
+    assertThat(skill(with, "피니쉬 스텝").nodes())
+        .extracting(CritSpeedCalculation.SkillTripod::name)
+        .containsExactly("질서의 별 코어 : 암살자의 그림자 17P");
+  }
+
   private static void assertSameTotals(
       CritSpeedCalculation.Result actual, CritSpeedCalculation.Result expected) {
     assertThat(actual.crit().totalRate()).isEqualByComparingTo(expected.crit().totalRate());

@@ -1163,7 +1163,8 @@ public final class CritSpeedCalculation {
               back == null ? null : scale(back),
               tripodSum == null ? null : scale(tripodSum),
               total == null ? null : scale(total),
-              total == null ? null : scale(total.min(cap)),
+              // 스킬 한정 감소(예: 암살자의 그림자 -10, #206)로 합이 0보다 작아져도 적용 값은 0에서 멈춘다.
+              total == null ? null : scale(total.min(cap).max(BigDecimal.ZERO)),
               List.copyOf(counted),
               List.copyOf(conditional),
               scale(nodeSum),
@@ -1679,35 +1680,51 @@ public final class CritSpeedCalculation {
   }
 
   /**
-   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어(CORE_SKILL_TARGETS, #206): 달성 구간 문구에서 그 스킬 이름부터 그 문장 끝까지에 있는 "치명타
-   * 피해(량)이 X% 증가" 값만 그 스킬에 더한다(같은 문구의 다른 스킬 문장 값은 넣지 않음). 높은 구간에서 다시 나와도 한 번만(가장 큰 값).
+   * 대상 스킬을 표에서 정한 SKILL_ONLY 코어(CORE_SKILL_TARGETS, #206): 달성 구간 문구에서 그 스킬 이름부터 그 문장 끝까지에 있는 대상 축의
+   * 값 ("치명타 피해(량)이 X% 증가" 또는 "치명타 적중률이 X% 감소" 등, 감소면 음수)만 그 스킬에 더한다(같은 문구의 다른 스킬 문장 값은 넣지 않음). 높은
+   * 구간에서 다시 나와도 한 번만(절댓값이 가장 큰 값). classState 대상은 직업 상태 가정이 꺼져 있으면 더하지 않는다. 치명타 적중률 대상은 스킬 한정 노드와
+   * 같은 말로 기본에 넣지 않은 효과 줄(conditionalRate)에 늘 남긴다(가정이 꺼져 있어도 보이게, 코드 리뷰 #1485).
    */
-  static void targetCoreDamage(
-      CharacterLoadout.GridSlot slot, String target, List<NodeBonus> skillBonuses) {
+  static void targetCoreBonus(
+      CharacterLoadout.GridSlot slot,
+      CritEffectTable.CoreTarget target,
+      Assumptions input,
+      List<NodeBonus> skillBonuses,
+      List<String> conditionalRate) {
+    var pattern = target.axis() == Axis.CRIT ? RATE_VALUE : DAMAGE_VALUE;
     NodeBonus best = null;
     for (var option : slot.core().options()) {
       if (option == null || option.text() == null || option.threshold() > slot.point()) continue;
-      var value = targetSentenceDamage(option.text(), target);
-      if (value == null || (best != null && best.value().compareTo(value) >= 0)) continue;
+      var value = targetSentenceValue(option.text(), target.skill(), pattern);
+      if (value == null || (best != null && best.value().abs().compareTo(value.abs()) >= 0))
+        continue;
       best =
           new NodeBonus(
               slot.name() + " " + option.threshold() + "P",
-              Axis.CRIT_DAMAGE,
+              target.axis(),
               CritEffectTable.Target.SKILL,
-              target,
+              target.skill(),
               value,
               option.text(),
               null);
     }
-    if (best != null) skillBonuses.add(best);
+    if (best == null) return;
+    if (!target.classState() || input.classState()) skillBonuses.add(best);
+    if (target.axis() == Axis.CRIT)
+      conditionalRate.add(best.name() + " " + plain(best.value()) + "%(" + target.skill() + "에만)");
   }
 
   /** 문구에서 대상 스킬 이름부터 그 문장 끝('다.')까지의 치명타 피해 값. 없으면 null. */
   static BigDecimal targetSentenceDamage(String text, String target) {
+    return targetSentenceValue(text, target, DAMAGE_VALUE);
+  }
+
+  /** 문구에서 대상 스킬 이름부터 그 문장 끝('다.')까지에 있는 pattern 값(감소면 음수). 없으면 null. */
+  static BigDecimal targetSentenceValue(String text, String target, Pattern pattern) {
     for (int from = text.indexOf(target); from >= 0; from = text.indexOf(target, from + 1)) {
       int end = text.indexOf("다.", from);
       var sentence = text.substring(from, end < 0 ? text.length() : end + 2);
-      var matcher = DAMAGE_VALUE.matcher(sentence);
+      var matcher = pattern.matcher(sentence);
       if (matcher.find()) return signed(matcher.group(1), matcher.group(2));
     }
     return null;
@@ -1800,7 +1817,7 @@ public final class CritSpeedCalculation {
     }
     if (rule.decision() == CritEffectTable.CoreDecision.SKILL_ONLY) {
       var target = CritEffectTable.CORE_SKILL_TARGETS.get(rule.core());
-      if (target != null) targetCoreDamage(slot, target, skillBonuses);
+      if (target != null) targetCoreBonus(slot, target, input, skillBonuses, conditionalRate);
       else namedCoreDamage(slot, skillBonuses);
       return;
     }

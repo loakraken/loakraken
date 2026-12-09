@@ -127,11 +127,19 @@ class CharacterSnapshotMemo {
     T value = parser.apply(text);
     synchronized (entries) {
       entries.values().removeIf(e -> expired(e, now));
-      if (value != null && raw.length <= MAX_BYTES && text.length() <= MAX_CHARS)
-        entries.put(key, new Entry(raw, value, now));
+      if (value != null && fits(raw, text)) entries.put(key, new Entry(raw, value, now));
       else entries.remove(key);
     }
     return new Parsed<>(value, false);
+  }
+
+  /** 이 글을 들 수 있는지(켜져 있고 한도 안). 들 수 없는 글은 미리 풀어도 다음 읽기가 같은 객체를 받지 못한다. */
+  boolean keeps(byte[] raw, String text) {
+    return enabled && fits(raw, text);
+  }
+
+  private static boolean fits(byte[] raw, String text) {
+    return raw.length <= MAX_BYTES && text.length() <= MAX_CHARS;
   }
 
   /** Valkey 글 읽기(StringRedisSerializer)와 같은 바꾸기: UTF-8, 잘못된 바이트는 대체 문자. */

@@ -206,13 +206,18 @@ class ValkeyCharacterCache implements CharacterCache {
   public CharacterResult saveArmoryAndRead(String name, CharacterResult result) {
     var key = armoryKey(name);
     var text = write(key, result);
-    if (!snapshots.enabled()) return result;
+    var bytes = text.getBytes(StandardCharsets.UTF_8);
+    // 메모가 꺼졌거나 한도를 넘는 글은 들지 않는다. 미리 풀어도 다음 읽기가 같은 객체를 받지 못하므로 풀지 않고 넣은 값을 쓴다(코드 리뷰 #1478 참고).
+    if (!snapshots.keeps(bytes, text)) {
+      snapshots.drop(key);
+      return result;
+    }
     try {
       var stored =
           snapshots
               .parse(
                   key,
-                  text.getBytes(StandardCharsets.UTF_8),
+                  bytes,
                   CharacterResult.class,
                   json -> mapper.readValue(json, CharacterResult.class))
               .value();

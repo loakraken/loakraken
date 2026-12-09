@@ -13,6 +13,14 @@ public interface CharacterCache {
 
   Optional<CharacterResult> findArmory(String characterName);
 
+  /**
+   * 요약이 있으면 요약, 없으면 전투정보 결과({@code find(name).or(() -> findArmory(name))}와 같은 값·지표·지우기·예외). Valkey
+   * 캐시는 두 키를 저장소 왕복 한 번에 읽는다.
+   */
+  default Optional<CharacterResult> findSummaryOrArmory(String characterName) {
+    return find(characterName).or(() -> findArmory(characterName));
+  }
+
   void saveArmory(String characterName, CharacterResult result);
 
   Optional<CharacterSiblingsResult> findSiblings(String characterName);

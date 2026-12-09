@@ -615,6 +615,106 @@ class RefiningPlanIntegrationTest {
       assertThat(total(bad).statusCode()).as(bad).isEqualTo(400);
   }
 
+  /**
+   * 가진 숨결·책 반영(#799): 스위치가 정확히 "on"이고 breath=OPTIMAL이며 가진 재료에 부위가 쓰는 숨결·책이 있을 때만 무기·방어구 계획을 다시 고른다.
+   * 팔 보호구는 반영하지 않았다고 부위별로 알린다. 그 밖에는 ownedPlan이 null이고 응답은 지금과 같다.
+   */
+  @Test
+  void 가진_숨결_책_반영은_스위치가_on이고_OPTIMAL일_때만_무기_방어구_계획을_다시_고른다() throws Exception {
+    marketCache.saveRefiningMaterials(
+        new com.loakraken.market.application.RefiningMaterialScan(
+            java.time.Instant.parse("2026-12-10T01:00:00Z"),
+            java.util.List.of(
+                material(1, "운명의 수호석", 100, "32"),
+                material(2, "운명의 돌파석", 1, "5"),
+                material(3, "아비도스 융화 재료", 1, "197"),
+                material(4, "운명의 파편 주머니(소)", 1, "92"),
+                material(5, "빙하의 숨결", 1, "430"),
+                material(6, "재봉술 : 업화 [11-14]", 1, "2000"),
+                material(8, "용암의 숨결", 1, "476"),
+                material(9, "운명의 파괴석 결정", 100, "892"),
+                material(10, "운명의 수호석 결정", 100, "177"),
+                material(11, "위대한 운명의 돌파석", 1, "18"),
+                material(12, "상급 아비도스 융화 재료", 1, "268"))),
+        java.time.Duration.ofMinutes(5));
+    var armor = "{\"grade\":\"UPHWA\",\"equipmentType\":\"ARMOR\",\"fromStage\":10,\"toStage\":12}";
+    var guard = "{\"equipmentType\":\"ARM_GUARD\",\"fromStage\":0,\"toStage\":2}";
+    var glacier = "[{\"name\":\"빙하의 숨결\",\"amount\":50},{\"name\":\"운명의 수호석\",\"amount\":100}]";
+    java.util.function.BiFunction<String, String, String> body =
+        (parts, owned) ->
+            "{\"breath\":\"OPTIMAL\",\"parts\":[" + parts + "],\"owned\":" + owned + "}";
+    var twoArmor = body.apply(armor + "," + armor, glacier);
+    // 스위치가 없거나(운영 기본) "on"이 아니면 ownedPlan은 null이고 가정 첫 줄은 지금과 같다.
+    var off = mapper.readTree(total(twoArmor).body()).path("data");
+    assertThat(off.has("ownedPlan")).isTrue();
+    assertThat(off.path("ownedPlan").isNull()).isTrue();
+    assertThat(off.at("/assumptions/0").asText()).isEqualTo("보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.");
+    for (var value : java.util.List.of("true", "ON", " on", "1"))
+      withOwnedSwitch(
+          value,
+          () ->
+              assertThat(mapper.readTree(total(twoArmor).body()).at("/data/ownedPlan").isNull())
+                  .as(value)
+                  .isTrue());
+    withOwnedSwitch(
+        "on",
+        () -> {
+          var response = total(twoArmor);
+          assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+          var data = mapper.readTree(response.body()).path("data");
+          var owned = data.path("ownedPlan");
+          assertThat(owned.path("applied").asBoolean()).isTrue();
+          assertThat(owned.path("appliedTo").toString()).isEqualTo("[true,true]");
+          long cost = owned.path("costGold").asLong();
+          long today = owned.path("todayCostGold").asLong();
+          assertThat(cost).isPositive().isLessThanOrEqualTo(today);
+          assertThat(owned.path("savedGold").asLong()).isEqualTo(today - cost);
+          assertThat(owned.path("cutShort").asBoolean()).isFalse();
+          assertThat(data.at("/assumptions/0").asText()).startsWith("가진 숨결·책을 반영해");
+          // 가진 수량은 계획과 상관없이 구매량에서 뺀다(지금과 같음).
+          for (var line : data.path("materials"))
+            if ("빙하의 숨결".equals(line.path("name").asText()))
+              assertThat(line.path("owned").asLong()).isEqualTo(50);
+
+          // 방어구 + 팔 보호구: 팔 보호구는 반영하지 않았다고 부위별로 알린다.
+          var mixed = mapper.readTree(total(body.apply(armor + "," + guard, glacier)).body());
+          assertThat(mixed.at("/data/ownedPlan/applied").asBoolean()).as(mixed.toString()).isTrue();
+          assertThat(mixed.at("/data/ownedPlan/appliedTo").toString()).isEqualTo("[true,false]");
+
+          // 팔 보호구만: 다시 고를 부위가 없다(applied false, 비용 칸 null).
+          var only = mapper.readTree(total(body.apply(guard, glacier)).body());
+          assertThat(only.at("/data/ownedPlan/applied").asBoolean()).as(only.toString()).isFalse();
+          assertThat(only.at("/data/ownedPlan/appliedTo").toString()).isEqualTo("[false]");
+          assertThat(only.at("/data/ownedPlan/costGold").isNull()).isTrue();
+          assertThat(only.at("/data/assumptions/0").asText())
+              .isEqualTo("보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.");
+
+          // 숨결·책이 아닌 가진 재료뿐이거나 OPTIMAL이 아니면 반영하지 않는다(ownedPlan null).
+          var stones = body.apply(armor, "[{\"name\":\"운명의 수호석\",\"amount\":100}]");
+          assertThat(mapper.readTree(total(stones).body()).at("/data/ownedPlan").isNull()).isTrue();
+          var max = twoArmor.replace("\"OPTIMAL\"", "\"MAX\"");
+          assertThat(mapper.readTree(total(max).body()).at("/data/ownedPlan").isNull()).isTrue();
+        });
+  }
+
+  @FunctionalInterface
+  private interface Check {
+    void run() throws Exception;
+  }
+
+  private void withOwnedSwitch(String value, Check check) throws Exception {
+    environment
+        .getPropertySources()
+        .addFirst(
+            new org.springframework.core.env.MapPropertySource(
+                "owned-switch", java.util.Map.of("refining.optimal.owned.enabled", value)));
+    try {
+      check.run();
+    } finally {
+      environment.getPropertySources().remove("owned-switch");
+    }
+  }
+
   private HttpResponse<String> total(String body) throws Exception {
     return HttpClient.newHttpClient()
         .send(

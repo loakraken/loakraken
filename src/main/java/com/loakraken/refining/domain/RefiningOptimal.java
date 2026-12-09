@@ -63,9 +63,15 @@ public final class RefiningOptimal {
 
   /**
    * 실패 경로의 회차 하나: 쓰는 숨결 개수·책 사용, 그 회차 최종 성공 확률(만분율, 숨결·책·실패 보너스 포함). 장인의 기운 100%로 확정되는 마지막 회차는 넣지
-   * 않는다(그 회차는 숨결·책 없이 성공).
+   * 않는다(그 회차는 숨결·책 없이 성공). rateBp는 0.01%p로 반올림한 값이고, success는 반올림하지 않은 성공 확률(0~1)이다(쓰는 수 분포를 정확히 셀
+   * 때, #799).
    */
-  public record Step(int breaths, boolean book, int rateBp) {}
+  public record Step(int breaths, boolean book, int rateBp, double success) {
+    /** 반올림한 성공 확률만 아는 경우(시험 등): success = rateBp ÷ 10,000. */
+    public Step(int breaths, boolean book, int rateBp) {
+      this(breaths, book, rateBp, rateBp / 10_000.0);
+    }
+  }
 
   /** second: 두 번째(비싼) 숨결 개수 — 팔 보호구처럼 숨결이 두 가지일 때만, 아니면 0. */
   private record Choice(int breaths, boolean book, double bonusBp, double extraGold, int second) {
@@ -223,13 +229,7 @@ public final class RefiningOptimal {
       if (price == null) return null;
       base += rule.shard() * price.doubleValue();
     }
-    var priced =
-        rule.breaths().stream()
-            .filter(breath -> prices.get(breath.name()) != null)
-            .sorted(
-                java.util.Comparator.comparingDouble(
-                    (VambraceRules.Breath breath) -> prices.get(breath.name()).doubleValue()))
-            .toList();
+    var priced = vambraceOrder(rule, prices);
     for (var breath : priced)
       if (breath.rateBp() != priced.get(0).rateBp())
         throw new IllegalArgumentException("증가량이 다른 숨결이 섞인 단계는 지원하지 않습니다.");
@@ -252,6 +252,33 @@ public final class RefiningOptimal {
     }
     return solve(
         rule.baseRateBp(), base, choices, startFailures, startEnergy, fullGrid, ENERGY_GAIN);
+  }
+
+  /** 팔 보호구 단계에서 숨결을 채우는 순서: 시세가 있는 숨결만, 싼 것부터(값이 같으면 단계표 순서). */
+  static List<VambraceRules.Breath> vambraceOrder(
+      VambraceRules.Stage rule, Map<String, ? extends Number> prices) {
+    return rule.breaths().stream()
+        .filter(breath -> prices.get(breath.name()) != null)
+        .sorted(
+            java.util.Comparator.comparingDouble(
+                (VambraceRules.Breath breath) -> prices.get(breath.name()).doubleValue()))
+        .toList();
+  }
+
+  /**
+   * 팔 보호구 회차 하나에 쓰는 숨결 개수(breaths, {@link Step#breaths()})를 숨결 이름별로 나눈다. 풀이와 같이 싼 숨결부터 그 숨결 최대 개수까지
+   * 채운다.
+   */
+  public static Map<String, Integer> vambraceBreaths(
+      VambraceRules.Stage rule, Map<String, ? extends Number> prices, int breaths) {
+    var counts = new java.util.LinkedHashMap<String, Integer>();
+    int left = breaths;
+    for (var breath : vambraceOrder(rule, prices)) {
+      int used = Math.min(left, breath.maxCount());
+      counts.put(breath.name(), used);
+      left -= used;
+    }
+    return counts;
   }
 
   /**
@@ -399,7 +426,11 @@ public final class RefiningOptimal {
       var choice = choices.get(c);
       path.add(choice.label());
       steps.add(
-          new Step(choice.breaths(), choice.book(), (int) Math.round((1 - fail[n][c]) * 10_000)));
+          new Step(
+              choice.breaths(),
+              choice.book(),
+              (int) Math.round((1 - fail[n][c]) * 10_000),
+              1 - fail[n][c]));
       usesBreath |= choice.breaths() > 0;
       usesBook |= choice.book();
       if (path.size() == 1) firstRateBp = (int) Math.round((1 - fail[n][c]) * 10_000);

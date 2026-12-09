@@ -3,6 +3,7 @@ package com.loakraken.refining.application;
 import com.loakraken.common.api.BusinessException;
 import com.loakraken.refining.domain.GrowthCosts;
 import com.loakraken.refining.domain.OptimalStageCache;
+import com.loakraken.refining.domain.OwnedPlanSearch;
 import com.loakraken.refining.domain.RefiningOptimal;
 import com.loakraken.refining.domain.RefiningPlan;
 import com.loakraken.refining.domain.RefiningRules;
@@ -47,6 +48,19 @@ public class RefiningPlanService {
   private final Counter rejected;
 
   private final Timer solveTime;
+
+  /**
+   * 가진 숨결·책 반영 찾기(#799) 한 번에 걸린 시간 {@code
+   * loakraken.refining.optimal.owned.search{outcome=changed|unchanged|cut_short}}. 운영에서 물을 것: 찾기가
+   * 300ms(p95) 안에 끝나나, 시간 한도로 멈추는 경우가 있나, 가진 숨결·책이 계획을 얼마나 자주 바꾸나. 라벨은 세 값뿐이고 가진 수량은 남기지 않는다.
+   */
+  private final Timer ownedChanged;
+
+  private final Timer ownedUnchanged;
+  private final Timer ownedCutShort;
+
+  /** 가진 숨결·책 반영 찾기의 시간 한도(PM 총괄 12-09: p95 300ms, 최대 500ms). 넘기면 그때까지 가장 싼 계획. */
+  static final Duration OWNED_BUDGET = Duration.ofMillis(500);
 
   /**
    * 현재 성공 확률로 첫 단계 실패 횟수를 정한 결과 수 {@code
@@ -95,11 +109,22 @@ public class RefiningPlanService {
             // 히스토그램 버킷(서버에서 기간 p95·p99를 정확히, PM 총괄 12-01).
             .publishPercentileHistogram()
             .register(registry);
+    this.ownedChanged = ownedTimer(registry, "changed");
+    this.ownedUnchanged = ownedTimer(registry, "unchanged");
+    this.ownedCutShort = ownedTimer(registry, "cut_short");
     Gauge.builder("loakraken.refining.optimal.solving", this, RefiningPlanService::solving)
         .description("지금 진행 중인 OPTIMAL 단계 풀이 수")
         .register(registry);
     Gauge.builder("loakraken.refining.optimal.solving.max", this, service -> service.maxSolves)
         .description("동시에 할 수 있는 OPTIMAL 단계 풀이 수(refining.optimal.max-concurrent-solves)")
+        .register(registry);
+  }
+
+  private static Timer ownedTimer(MeterRegistry registry, String outcome) {
+    return Timer.builder("loakraken.refining.optimal.owned.search")
+        .description("가진 숨결·책을 반영한 계획 찾기 한 번에 걸린 시간(changed·unchanged·cut_short)")
+        .tag("outcome", outcome)
+        .publishPercentileHistogram()
         .register(registry);
   }
 
@@ -208,6 +233,64 @@ public class RefiningPlanService {
       return RefiningPlan.optimal(vambrace, options, prices, solver);
     return RefiningPlan.optimal(
         rules.track(grade, equipmentType), grade, options, growthCosts, prices, solver);
+  }
+
+  /** 가진 숨결·책 반영 찾기에 넣는 부위 하나(요청 순서). */
+  public record OwnedPart(
+      RefiningRules.Grade grade,
+      RefiningRules.EquipmentType equipmentType,
+      RefiningPlan.Options options) {}
+
+  /**
+   * 가진 숨결·책을 반영한 여러 부위 회차별 최적 계획(#799, {@link OwnedPlanSearch}). 무기·방어구는 다시 풀고, 팔 보호구는 지금 계획 그대로 두되
+   * 같은 숨결을 쓰는 수는 함께 센다. 요청 하나에 풀이 자리 하나를 잡고(없으면 기다리지 않고 429), 단계 풀이는 요청 안에서만 다시 쓴다(공유 캐시에 그림자 값 풀이를
+   * 넣지 않음). prices는 OPTIMAL과 같은 즉시 구매 최저가, owned는 숨결·책 가진 수. 값이 모자라면 null.
+   */
+  public OwnedPlanSearch.Outcome ownedOptimal(
+      java.util.List<OwnedPart> parts,
+      java.util.Map<String, ? extends Number> prices,
+      java.util.Map<String, Long> owned) {
+    var search = new java.util.ArrayList<OwnedPlanSearch.Part>();
+    for (var part : parts) {
+      var options = part.options();
+      var uses = new java.util.ArrayList<OwnedPlanSearch.StageUse>();
+      if (part.equipmentType() == RefiningRules.EquipmentType.ARM_GUARD) {
+        for (int target = options.fromStage() + 1; target <= options.toStage(); target++)
+          uses.add(OwnedPlanSearch.StageUse.of(vambrace.stage(target), prices));
+        search.add(
+            new OwnedPlanSearch.Part(
+                (shadow, stageCache) -> RefiningPlan.optimal(vambrace, options, shadow, stageCache),
+                uses,
+                false));
+        continue;
+      }
+      var track = rules.track(part.grade(), part.equipmentType());
+      for (int target = options.fromStage() + 1; target <= options.toStage(); target++)
+        uses.add(OwnedPlanSearch.StageUse.of(track.stage(target), options.useBook()));
+      search.add(
+          new OwnedPlanSearch.Part(
+              (shadow, stageCache) ->
+                  RefiningPlan.optimal(
+                      track, part.grade(), options, growthCosts, shadow, stageCache),
+              uses,
+              true));
+    }
+    if (!solves.tryAcquire()) {
+      rejected.increment();
+      throw new BusinessException(RefiningErrorCode.REFINING_SOLVE_BUSY, RETRY_AFTER);
+    }
+    long started = System.nanoTime();
+    OwnedPlanSearch.Outcome outcome;
+    try {
+      outcome =
+          OwnedPlanSearch.search(search, prices, owned, System::nanoTime, OWNED_BUDGET.toNanos());
+    } finally {
+      solves.release();
+    }
+    if (outcome != null)
+      (outcome.cutShort() ? ownedCutShort : outcome.changed() ? ownedChanged : ownedUnchanged)
+          .record(Duration.ofNanos(System.nanoTime() - started));
+    return outcome;
   }
 
   /** 캐시에 없는 단계 풀이만 자리를 받는다. 빈 자리가 없으면 기다리지 않고 429 REFINING_SOLVE_BUSY(Retry-After). */

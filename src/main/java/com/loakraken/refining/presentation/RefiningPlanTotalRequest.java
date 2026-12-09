@@ -39,7 +39,8 @@ public record RefiningPlanTotalRequest(
         List<@Valid @NotNull Part> parts,
     @Size(max = 30)
         @Schema(
-            description = "가진 재료(선택). 이름은 expectedMaterials[].name과 같게. 계획은 바꾸지 않고 사야 할 수량에서만 뺀다")
+            description =
+                "가진 재료(선택). 이름은 expectedMaterials[].name과 같게. 사야 할 수량에서 뺀다. 계획은 바꾸지 않는다(가진 숨결·책 반영 스위치가 켜져 있고 breath=OPTIMAL이면 무기·방어구 계획을 가진 숨결·책을 반영해 다시 고른다)")
         List<@Valid @NotNull Owned> owned) {
 
   public record Part(

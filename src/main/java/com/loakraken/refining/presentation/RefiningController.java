@@ -295,7 +295,7 @@ class RefiningController {
       summary = "티어 4 재련 여러 부위 합계(가진 재료 빼기)",
       description =
           "부위(1~6개)마다 /plans와 같은 계획을 만들고 화면 합계 한 줄을 준다. 재료마다 모든 부위·단계 기대 수량을 더해 한 번 올린 뒤 가진 수량을 빼고, 남은 수량은 재료 시세 API와 같은 매물·값(priceBasis 기준)으로 통째로 산다고 보고 골드로 바꾼다. "
-              + "재련 골드는 모든 단계 골드를 더해 한 번 올린다. 가진 재료는 계획(숨결·책 선택)을 바꾸지 않는다. "
+              + "재련 골드는 모든 단계 골드를 더해 한 번 올린다. 가진 재료는 계획(숨결·책 선택)을 바꾸지 않는다(가진 숨결·책 반영 스위치가 켜져 있으면 OPTIMAL의 무기·방어구 계획은 가진 숨결·책을 반영해 다시 고른다, 응답 ownedPlan). "
               + "재료 값은 서버 캐시만 읽는다(공식 호출 없음, 캐시에 없는 재료는 unpricedMaterials). NONE·MAX는 시세가 없어도 200(골드 칸 null), OPTIMAL 계획 풀이는 /plans와 같이 즉시 구매 최저가로 하고 409·429·400.")
   @ApiResponses({
     @io.swagger.v3.oas.annotations.responses.ApiResponse(
@@ -325,8 +325,28 @@ class RefiningController {
     requireFirstEra();
     var optimal = request.effectiveBreath() == RefiningPlanRequest.Breath.OPTIMAL;
     var prices = optimal ? requirePrices() : null;
+    var owned =
+        optimal && ownedPlanEnabled()
+            ? ownedBreathsAndBooks(request)
+            : java.util.Map.<String, Long>of();
     var parts = new java.util.ArrayList<RefiningPlanTotalResponse.Solved>();
-    for (var part : request.parts()) parts.add(solve(request.toPlanRequest(part), prices));
+    RefiningPlanTotalResponse.OwnedPlan ownedPlan = null;
+    if (!owned.isEmpty() && searchable(request, owned))
+      ownedPlan = solveOwned(request, prices, owned, parts);
+    else {
+      for (var part : request.parts()) parts.add(solve(request.toPlanRequest(part), prices));
+      if (!owned.isEmpty())
+        // 가진 숨결·책을 쓰는 부위가 팔 보호구뿐: 지금 계획 그대로, 반영하지 않았다고 알린다.
+        ownedPlan =
+            new RefiningPlanTotalResponse.OwnedPlan(
+                false,
+                request.parts().stream().map(part -> false).toList(),
+                null,
+                null,
+                null,
+                false,
+                false);
+    }
     var basis = request.effectivePriceBasis();
     // 사야 할 골드는 화면과 같은 재료 시세 경로로(캐시만, 검색·공식 호출 없음).
     return ApiResponse.of(
@@ -336,7 +356,118 @@ class RefiningController {
             basis,
             parts,
             request.owned(),
-            names -> unitPrices.cachedPrices(basis, names)));
+            names -> unitPrices.cachedPrices(basis, names),
+            ownedPlan));
+  }
+
+  /**
+   * 가진 숨결·책 반영 스위치(refining.optimal.owned.enabled, #799). 정확히 "on"일 때만 켠다(값이 없거나 다른 값이면 꺼짐, 새 계산
+   * 화면은 닫힌 채로 시작). 요청마다 읽는다.
+   */
+  private boolean ownedPlanEnabled() {
+    return "on".equals(environment.getProperty("refining.optimal.owned.enabled"));
+  }
+
+  /** 가진 재료 가운데 이 요청의 부위·단계가 쓸 수 있는 숨결·책(0보다 많은 것만, 이름 앞뒤 공백 무시, 같은 이름은 더함). */
+  private java.util.Map<String, Long> ownedBreathsAndBooks(RefiningPlanTotalRequest request) {
+    if (request.owned() == null || request.owned().isEmpty()) return java.util.Map.of();
+    var names = new java.util.HashSet<String>();
+    for (var part : request.parts()) names.addAll(breathAndBookNames(request, part));
+    var owned = new java.util.LinkedHashMap<String, Long>();
+    for (var item : request.owned()) {
+      var name = item.name().strip();
+      if (item.amount() > 0 && names.contains(name)) owned.merge(name, item.amount(), Long::sum);
+    }
+    return owned;
+  }
+
+  /** 부위 하나가 쓸 수 있는 숨결·책 이름(책은 useBook일 때만). */
+  private java.util.Set<String> breathAndBookNames(
+      RefiningPlanTotalRequest request, RefiningPlanTotalRequest.Part part) {
+    var names = new java.util.HashSet<String>();
+    if (part.equipmentType()
+        == com.loakraken.refining.domain.RefiningRules.EquipmentType.ARM_GUARD) {
+      if (service.vambrace() == null) return names;
+      for (int target = part.fromStage() + 1; target <= part.toStage(); target++)
+        for (var breath : service.vambrace().stage(target).breaths()) names.add(breath.name());
+      return names;
+    }
+    var track = service.rules().track(part.grade(), part.equipmentType());
+    boolean useBook = request.useBook() == null || request.useBook();
+    for (int target = part.fromStage() + 1; target <= part.toStage(); target++) {
+      var rule = track.stage(target);
+      if (rule.breath() != null) names.add(rule.breath().name());
+      if (useBook && rule.book() != null) names.add(rule.book().name());
+    }
+    return names;
+  }
+
+  /** 다시 고를 무기·방어구 부위가 가진 숨결·책을 하나라도 쓰는지. */
+  private boolean searchable(RefiningPlanTotalRequest request, java.util.Map<String, Long> owned) {
+    for (var part : request.parts())
+      if (part.equipmentType()
+              != com.loakraken.refining.domain.RefiningRules.EquipmentType.ARM_GUARD
+          && breathAndBookNames(request, part).stream().anyMatch(owned::containsKey)) return true;
+    return false;
+  }
+
+  /** 가진 숨결·책을 반영해 모든 부위를 함께 푼다(#799). 값이 모자라면 409. parts에 부위별 풀이를 채우고 응답의 ownedPlan을 준다. */
+  private RefiningPlanTotalResponse.OwnedPlan solveOwned(
+      RefiningPlanTotalRequest request,
+      com.loakraken.market.application.RefiningMaterialPriceService.Prices prices,
+      java.util.Map<String, Long> owned,
+      java.util.List<RefiningPlanTotalResponse.Solved> parts) {
+    var requests = new java.util.ArrayList<RefiningPlanRequest>();
+    var starts = new java.util.ArrayList<RefiningPlanResponse.StartFailures>();
+    var search = new java.util.ArrayList<RefiningPlanService.OwnedPart>();
+    for (var part : request.parts()) {
+      var planRequest = request.toPlanRequest(part);
+      var start = startFailures(planRequest);
+      requests.add(planRequest);
+      starts.add(start);
+      search.add(
+          new RefiningPlanService.OwnedPart(
+              planRequest.grade(),
+              planRequest.equipmentType(),
+              planRequest.toOptions(start.count())));
+    }
+    var outcome = service.ownedOptimal(search, prices.unitPrices(), owned);
+    if (outcome == null)
+      throw new com.loakraken.common.api.BusinessException(
+          com.loakraken.refining.application.RefiningErrorCode.REFINING_PRICE_PENDING, RETRY_AFTER);
+    var appliedTo = new java.util.ArrayList<Boolean>();
+    for (int i = 0; i < requests.size(); i++) {
+      var planRequest = requests.get(i);
+      var optimal = outcome.plans().get(i);
+      appliedTo.add(
+          planRequest.equipmentType()
+              != com.loakraken.refining.domain.RefiningRules.EquipmentType.ARM_GUARD);
+      parts.add(
+          new RefiningPlanTotalResponse.Solved(
+              RefiningPlanResponse.from(
+                  service.rules(),
+                  service.growthCosts(),
+                  service.vambrace(),
+                  planRequest.grade(),
+                  planRequest.equipmentType(),
+                  planRequest,
+                  optimal.plan(),
+                  optimal.stages(),
+                  prices.observedAt(),
+                  starts.get(i)),
+              optimal.plan(),
+              optimal.stages()));
+    }
+    long cost = (long) Math.ceil(outcome.costGold() - 1e-9);
+    long today = (long) Math.ceil(outcome.todayCostGold() - 1e-9);
+    return new RefiningPlanTotalResponse.OwnedPlan(
+        true,
+        appliedTo,
+        cost,
+        today,
+        Math.max(0, today - cost),
+        outcome.changed(),
+        outcome.cutShort());
   }
 
   /** OPTIMAL에 쓸 시세. 스위치가 꺼져 있으면 400, 시세가 없으면 409(다른 방식으로 바꿔 계산하지 않는다). */

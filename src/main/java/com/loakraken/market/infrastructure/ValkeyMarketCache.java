@@ -238,6 +238,15 @@ class ValkeyMarketCache implements MarketCache {
       return raws == null ? null : raws.remove(key);
     }
 
+    /**
+     * 묶음을 아직 읽지 않았으면 세 키와 keys를 MGET 한 번으로 받고 keys의 글(keys 차례, 없는 키는 null)을 준다. 세 키의 글은 묶음에 남아 뒤의
+     * 스냅숏 찾기가 쓴다.
+     *
+     * <p>null은 두 경우다: 묶음을 이미 읽었거나(스냅숏을 먼저 찾은 요청), 받은 수가 달랐다. 두 경우 모두 부르는 쪽은 keys를 따로 읽으면 된다(뒤의 경우 세
+     * 키도 키마다 GET). MGET이 실패하면 예외를 그대로 던지고 묶음을 실패로 둔다: 부르는 쪽은 그 읽기의 실패로 다루고, 세 키는 키마다 GET한다. 저장소가 잠깐
+     * 흔들려 이 MGET 하나만 실패하면, 따로 읽던 때(칸 MGET만 실패하고 세 키 MGET은 됨)보다 왕복이 두 번 는다(세 키 MGET 하나 대신 GET 셋). 값은
+     * 같다.
+     */
     @Override
     public synchronized List<String> takeWith(List<String> keys) {
       if (read) return null;

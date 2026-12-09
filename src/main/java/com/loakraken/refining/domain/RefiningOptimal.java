@@ -14,6 +14,9 @@ import java.util.Map;
  *
  * <p>메모리(PM-백엔드 #287 P1): 기대값은 현재·다음 실패 행 두 줄만 두고, 회차별 선택은 byte 표(실패 11 × 기운 100000, 약 1.1MB)로 저장해
  * 경로를 복원한다.
+ *
+ * <p>격자(#799): 시작 기운과 모든 기운 증가량의 최대공약수({@link #gridStep})마다 한 칸만 푼다. 닿을 수 있는 기운은 모두 그 배수라 같은 값·같은
+ * 선택을 그대로 얻는다(지금 규칙에서는 증가량이 0.01%p 단위라 10칸마다 한 칸, 약 7.6배 빠름). 최대공약수가 1이면 지금처럼 모든 칸을 푼다.
  */
 public final class RefiningOptimal {
   private static final int FULL = 100_000;
@@ -121,6 +124,32 @@ public final class RefiningOptimal {
       boolean bookAllowed,
       int startFailures,
       int startEnergy) {
+    return calculate(
+        rule,
+        goldRate,
+        prices,
+        breathAllowed,
+        bookAllowed,
+        startFailures,
+        startEnergy,
+        false,
+        ENERGY_GAIN);
+  }
+
+  /**
+   * 시험용: fullGrid면 격자를 줄이지 않는다(줄인 격자와 대조). gain은 성공 확률(만분율) → 기운 증가량({@link #FULL_ENERGY} 단위)이다. 규칙
+   * 자료가 바뀌어 증가량이 10의 배수가 아닐 때도 결과가 같은지 볼 때 바꿔 넣는다.
+   */
+  static Result calculate(
+      RefiningRules.Stage rule,
+      double goldRate,
+      Map<String, ? extends Number> prices,
+      boolean breathAllowed,
+      boolean bookAllowed,
+      int startFailures,
+      int startEnergy,
+      boolean fullGrid,
+      java.util.function.DoubleToIntFunction gain) {
     double base = rule.gold() * goldRate;
     for (var material : rule.materials()) {
       var price = prices.get(material.name());
@@ -152,7 +181,7 @@ public final class RefiningOptimal {
                     + (useBook ? book.rateBp() : 0),
                 (breaths == 0 ? 0 : breaths * breathPrice.doubleValue())
                     + (useBook ? bookPrice.doubleValue() : 0)));
-    return solve(rule.baseRateBp(), base, choices, startFailures, startEnergy);
+    return solve(rule.baseRateBp(), base, choices, startFailures, startEnergy, fullGrid, gain);
   }
 
   /**
@@ -170,6 +199,16 @@ public final class RefiningOptimal {
       Map<String, ? extends Number> prices,
       int startFailures,
       int startEnergy) {
+    return calculate(rule, prices, startFailures, startEnergy, false);
+  }
+
+  /** fullGrid면 격자를 줄이지 않는다(시험에서 줄인 격자와 대조). */
+  static Result calculate(
+      VambraceRules.Stage rule,
+      Map<String, ? extends Number> prices,
+      int startFailures,
+      int startEnergy,
+      boolean fullGrid) {
     double base = rule.gold();
     for (var material : rule.materials()) {
       var price = prices.get(material.name());
@@ -211,12 +250,47 @@ public final class RefiningOptimal {
           new Choice(
               breaths, false, breaths == 0 ? 0 : priced.get(0).rateBp() * breaths, extra, second));
     }
-    return solve(rule.baseRateBp(), base, choices, startFailures, startEnergy);
+    return solve(
+        rule.baseRateBp(), base, choices, startFailures, startEnergy, fullGrid, ENERGY_GAIN);
   }
 
-  /** 선택지 목록으로 회차별 최적을 푼다. 선택지는 127개까지(선택표가 byte). */
+  /**
+   * 푸는 격자 간격(0.001%p 단위): {@link #FULL_ENERGY}, 시작 기운, 모든 증가량의 최대공약수. 닿을 수 있는 기운(시작 + 증가량들의 합,
+   * 100%에서 멈춤)은 모두 이 간격의 배수다. 1이면 모든 칸을 푼다.
+   */
+  static int gridStep(int startEnergy, int[][] increments) {
+    int step = gcd(FULL, startEnergy);
+    for (var row : increments) for (int value : row) step = gcd(step, value);
+    return step;
+  }
+
+  private static int gcd(int a, int b) {
+    a = Math.abs(a);
+    b = Math.abs(b);
+    while (b != 0) {
+      int t = a % b;
+      a = b;
+      b = t;
+    }
+    return a;
+  }
+
+  /** 성공 확률(만분율) → 기운 증가량({@link #FULL_ENERGY} 단위): 0.01%p에서 버린 값(게임과 같음). */
+  static final java.util.function.DoubleToIntFunction ENERGY_GAIN =
+      rateBp -> RefiningPlan.artisanGainHundredths(rateBp) * (FULL / 10_000);
+
+  /**
+   * 선택지 목록으로 회차별 최적을 푼다. 선택지는 127개까지(선택표가 byte). fullGrid면 격자를 줄이지 않고 모든 칸을 푼다(시험에서 줄인 격자와 같은 결과인지
+   * 대조할 때).
+   */
   private static Result solve(
-      double baseRateBp, double base, List<Choice> choices, int startFailures, int startEnergy) {
+      double baseRateBp,
+      double base,
+      List<Choice> choices,
+      int startFailures,
+      int startEnergy,
+      boolean fullGrid,
+      java.util.function.DoubleToIntFunction gain) {
     int startRow = Math.min(Math.max(0, startFailures), BONUS_FAILURES);
     int startAt = Math.min(Math.max(0, startEnergy), FULL);
     double startValue = base;
@@ -232,10 +306,16 @@ public final class RefiningOptimal {
         double rateBp = baseRateBp * (1 + 0.1 * n) + choices.get(c).bonusBp();
         double p = Math.min(10_000, rateBp) / 10_000;
         fail[n][c] = 1 - p;
-        increment[n][c] =
-            RefiningPlan.artisanGainHundredths(Math.min(10_000, rateBp)) * (FULL / 10_000);
+        increment[n][c] = gain.applyAsInt(Math.min(10_000, rateBp));
       }
-    // 두 줄과 선택표는 풀에서 빌려 다시 쓴다(#287 P1·#292). 매번 모든 칸을 새로 채운다.
+    // 격자를 줄인다: 기운·증가량을 간격으로 나눈 칸 수로 푼다(간격 1이면 지금과 같은 모든 칸).
+    int step = fullGrid ? 1 : gridStep(startAt, increment);
+    int cells = FULL / step;
+    if (step > 1) {
+      for (var row : increment) for (int c = 0; c < size; c++) row[c] /= step;
+      startAt /= step;
+    }
+    // 두 줄과 선택표는 풀에서 빌려 다시 쓴다(#287 P1·#292). 매번 앞쪽 cells+1칸까지 새로 채우고 그 뒤 칸은 읽지 않는다.
     var buffers = borrow();
     var picks = buffers.picks();
     var rowA = buffers.rowA();
@@ -244,18 +324,18 @@ public final class RefiningOptimal {
     double[] current = rowA;
     for (int n = BONUS_FAILURES; n >= 0; n--) {
       current = next == rowA ? rowB : rowA;
-      current[FULL] = base;
+      current[cells] = base;
       var failN = fail[n];
       var incN = increment[n];
       var pickN = picks[n];
       if (n == BONUS_FAILURES) {
         // 실패 10회 이상은 같은 행을 다시 쓴다(실패 보너스가 멈춤). 높은 기운부터 채운다.
-        for (int energy = FULL - 1; energy >= 0; energy--) {
+        for (int energy = cells - 1; energy >= 0; energy--) {
           double best = Double.MAX_VALUE;
           int bestChoice = 0;
           for (int c = 0; c < size; c++) {
             double value = cost[c];
-            if (failN[c] > 0) value += failN[c] * current[Math.min(FULL, energy + incN[c])];
+            if (failN[c] > 0) value += failN[c] * current[Math.min(cells, energy + incN[c])];
             if (value < best) {
               best = value;
               bestChoice = c;
@@ -266,13 +346,13 @@ public final class RefiningOptimal {
         }
       } else {
         // 다음 행이 따로 있으니 선택지 바깥·기운 안쪽으로 돌아 메모리를 차례로 읽는다.
-        java.util.Arrays.fill(current, 0, FULL, Double.MAX_VALUE);
+        java.util.Arrays.fill(current, 0, cells, Double.MAX_VALUE);
         for (int c = 0; c < size; c++) {
           double costC = cost[c];
           double failC = failN[c];
           int incC = incN[c];
           byte pick = (byte) c;
-          int split = Math.max(0, Math.min(FULL, FULL - incC));
+          int split = Math.max(0, Math.min(cells, cells - incC));
           if (failC > 0) {
             for (int energy = 0; energy < split; energy++) {
               double value = costC + failC * next[energy + incC];
@@ -281,14 +361,14 @@ public final class RefiningOptimal {
                 pickN[energy] = pick;
               }
             }
-            double atFull = costC + failC * next[FULL];
-            for (int energy = split; energy < FULL; energy++)
+            double atFull = costC + failC * next[cells];
+            for (int energy = split; energy < cells; energy++)
               if (atFull < current[energy]) {
                 current[energy] = atFull;
                 pickN[energy] = pick;
               }
           } else {
-            for (int energy = 0; energy < FULL; energy++)
+            for (int energy = 0; energy < cells; energy++)
               if (costC < current[energy]) {
                 current[energy] = costC;
                 pickN[energy] = pick;
@@ -313,7 +393,7 @@ public final class RefiningOptimal {
     double books = 0;
     double seconds = 0;
     int firstRateBp = 0;
-    while (energy < FULL && path.size() < 10_000) {
+    while (energy < cells && path.size() < 10_000) {
       int n = Math.min(failures, BONUS_FAILURES);
       int c = picks[n][energy];
       var choice = choices.get(c);
@@ -336,7 +416,7 @@ public final class RefiningOptimal {
       failures++;
     }
     // 장인의 기운 100%: 숨결·책 없이 확정 성공하는 마지막 회차.
-    if (energy >= FULL) attempts += reach;
+    if (energy >= cells) attempts += reach;
     double expected = startValue;
     POOL.offer(buffers);
     return new Result(

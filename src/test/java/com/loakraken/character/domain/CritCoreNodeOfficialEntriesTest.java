@@ -271,13 +271,17 @@ class CritCoreNodeOfficialEntriesTest {
     assertThat(skill(off, "피니쉬 스텝").total())
         .isEqualByComparingTo(skill(offWithout, "피니쉬 스텝").total());
     assertThat(off.limitations()).noneMatch(line -> line.contains("분류 중"));
-    // 가정을 켜도 꺼도 기본에 넣지 않은 효과 줄에 스킬 한정 노드와 같은 말로 남는다(코드 리뷰 #1485).
-    for (var result : List.of(with, off))
-      assertThat(result.limitations())
-          .anyMatch(
-              line ->
-                  line.startsWith("기본 치명타 적중률에 넣지 않은 효과")
-                      && line.contains("질서의 별 코어 : 암살자의 그림자 10P -10%(피니쉬 스텝에만)"));
+    // 가정을 켜도 꺼도 기본에 넣지 않은 효과 줄에 스킬 한정 노드와 같은 말로 남는다(코드 리뷰 #1485). 끄면 스킬별 값에도 넣지 않았다고 붙인다.
+    assertThat(with.limitations())
+        .anyMatch(
+            line ->
+                line.startsWith("기본 치명타 적중률에 넣지 않은 효과")
+                    && line.contains("질서의 별 코어 : 암살자의 그림자 10P -10%(피니쉬 스텝에만)"));
+    assertThat(off.limitations())
+        .anyMatch(
+            line ->
+                line.startsWith("기본 치명타 적중률에 넣지 않은 효과")
+                    && line.contains("질서의 별 코어 : 암살자의 그림자 10P -10%(피니쉬 스텝에만, 직업 상태 가정을 꺼서 넣지 않음)"));
   }
 
   @Test

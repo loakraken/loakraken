@@ -36,7 +36,12 @@ import tools.jackson.databind.JsonNode;
 public class CharacterCardService {
   private static final Logger log = LoggerFactory.getLogger(CharacterCardService.class);
   private static final Pattern TIER4_GEM = Pattern.compile("(겁화|작열|광휘)의 보석");
+
+  /** 작업자 대기열 기본 크기(character.writes-queue-capacity가 없을 때). */
   static final int QUEUE_CAPACITY = 1000;
+
+  /** 대기열 크기 위쪽 한도. 대기열은 크기만큼 배열을 바로 잡고 작업마다 카드 한 벌을 들고 있어, 설정 실수로 메모리를 다 쓰지 않게 막는다. */
+  static final int MAX_QUEUE_CAPACITY = 100_000;
 
   /** 종료 때 남은 쓰기를 마칠 때까지 기다리는 시간. 넘으면 대기열에 남은 작업은 버리고 그 수를 센다. */
   Duration shutdownWait = Duration.ofSeconds(5);
@@ -49,15 +54,7 @@ public class CharacterCardService {
   private final ArkGridEfficiencyService arkGrids;
   private final BraceletRealService braceletReals;
   private final ArkGridRealService arkGridReals;
-  private final ThreadPoolExecutor writer =
-      new ThreadPoolExecutor(
-          1,
-          1,
-          0,
-          TimeUnit.MILLISECONDS,
-          new ArrayBlockingQueue<>(QUEUE_CAPACITY),
-          Thread.ofVirtual().name("character-cards-", 0).factory(),
-          new ThreadPoolExecutor.AbortPolicy());
+  private final ThreadPoolExecutor writer;
 
   public CharacterCardService(
       CharacterCardPort cards,
@@ -68,6 +65,48 @@ public class CharacterCardService {
       ArkGridEfficiencyService arkGrids,
       BraceletRealService braceletReals,
       ArkGridRealService arkGridReals) {
+    this(
+        cards,
+        summaries,
+        policy,
+        metrics,
+        simulator,
+        arkGrids,
+        braceletReals,
+        arkGridReals,
+        QUEUE_CAPACITY);
+  }
+
+  /**
+   * queueCapacity: 작업자 대기열 크기(character.writes-queue-capacity, 기본 1000). 1보다 작거나 100000보다 크면 기동하지
+   * 않는다. 대기열에 든 수는 loakraken.character.writes.queue로 본다.
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public CharacterCardService(
+      CharacterCardPort cards,
+      EquipmentSummaryPort summaries,
+      CharacterHistoryPolicy policy,
+      CharacterMetrics metrics,
+      CombatPowerSimulationService simulator,
+      ArkGridEfficiencyService arkGrids,
+      BraceletRealService braceletReals,
+      ArkGridRealService arkGridReals,
+      @org.springframework.beans.factory.annotation.Value(
+              "${character.writes-queue-capacity:" + QUEUE_CAPACITY + "}")
+          int queueCapacity) {
+    if (queueCapacity < 1 || queueCapacity > MAX_QUEUE_CAPACITY)
+      throw new IllegalArgumentException(
+          "character.writes-queue-capacity는 1 이상 " + MAX_QUEUE_CAPACITY + " 이하여야 합니다.");
+    this.writer =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            0,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(queueCapacity),
+            Thread.ofVirtual().name("character-cards-", 0).factory(),
+            new ThreadPoolExecutor.AbortPolicy());
+    metrics.writesQueue(writer.getQueue());
     this.cards = cards;
     this.summaries = summaries;
     this.policy = policy;
@@ -98,7 +137,7 @@ public class CharacterCardService {
       writer.execute(task);
     } catch (RejectedExecutionException exception) {
       metrics.cards(false);
-      metrics.writesDropped("queue_full", 1);
+      metrics.writesDropped(rejectReason(), 1);
     }
   }
 
@@ -136,8 +175,13 @@ public class CharacterCardService {
     } catch (RejectedExecutionException exception) {
       metrics.history(false);
       metrics.cards(false);
-      metrics.writesDropped("queue_full", 1);
+      metrics.writesDropped(rejectReason(), 1);
     }
+  }
+
+  /** 작업자가 넣기를 거절한 이유: 종료가 시작됐으면 shutdown, 아니면 대기열이 찬 것(queue_full). */
+  private String rejectReason() {
+    return writer.isShutdown() ? "shutdown" : "queue_full";
   }
 
   /** 카드 쓰기 한 벌. 해석은 이미 한 도메인에서 뽑으므로 넣는 스레드에서 해도 가볍다. 쓰기만 작업자에서 한다. */

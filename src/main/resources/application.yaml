@@ -99,6 +99,8 @@ character:
     enabled: ${CHARACTER_HISTORY_ENABLED:true}
   # 검색 쓰기(처리정지 확인·관측 이력)를 요청 스레드 밖 카드 작업자로 옮긴다. 정확히 on일 때만, 기본 off는 예전 그대로(되돌리기 스위치).
   search-writes-async: ${CHARACTER_SEARCH_WRITES_ASYNC:off}
+  # 카드 작업자(관측 이력·카드 쓰기) 대기열 크기. 차면 그 쓰기는 버리고 loakraken.character.writes.dropped{reason=queue_full}로 센다.
+  writes-queue-capacity: ${CHARACTER_WRITES_QUEUE_CAPACITY:1000}
   views:
     enabled: ${CHARACTER_VIEWS_ENABLED:true}
   # 캐릭터 캐시 글을 푼 값을 다시 쓰는 메모(S6). 기본 켬, false·off면 예전처럼 매번 푼다(되돌리기 스위치).

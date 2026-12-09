@@ -283,7 +283,8 @@ public class RefiningPlanService {
     OwnedPlanSearch.Outcome outcome;
     try {
       outcome =
-          OwnedPlanSearch.search(search, prices, owned, System::nanoTime, OWNED_BUDGET.toNanos());
+          OwnedPlanSearch.search(
+              search, prices, owned, cache, System::nanoTime, OWNED_BUDGET.toNanos());
     } finally {
       solves.release();
     }

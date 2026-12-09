@@ -48,9 +48,11 @@ public record RefiningPlanTotalResponse(
     @Schema(description = "계산 가정") List<String> assumptions,
     @Schema(
             description =
-                "가진 숨결·책을 반영한 계획(#799). breath=OPTIMAL이고 가진 재료에 이 부위들이 쓰는 숨결·책이 있으며 서버 스위치가 켜져 있을 때만, 아니면 null")
+                "가진 숨결·책을 반영한 계획(#799). breath=OPTIMAL이고 가진 재료에 이 부위들이 쓰는 숨결·책이 있으며 서버 스위치가 켜져 있을 때만 온다. 그 밖에는 칸이 빠진다(스위치가 꺼져 있으면 응답 바이트가 전과 같음)")
         @NullableResponse
         @com.loakraken.common.api.OptionalResponse
+        @com.fasterxml.jackson.annotation.JsonInclude(
+            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         OwnedPlan ownedPlan) {
 
   public static final String RULE_VERSION = "refining-plan-total-v1";

@@ -617,7 +617,7 @@ class RefiningPlanIntegrationTest {
 
   /**
    * 가진 숨결·책 반영(#799): 스위치가 정확히 "on"이고 breath=OPTIMAL이며 가진 재료에 부위가 쓰는 숨결·책이 있을 때만 무기·방어구 계획을 다시 고른다.
-   * 팔 보호구는 반영하지 않았다고 부위별로 알린다. 그 밖에는 ownedPlan이 null이고 응답은 지금과 같다.
+   * 팔 보호구는 반영하지 않았다고 부위별로 알린다. 그 밖에는 ownedPlan 칸이 빠지고 응답 바이트는 지금과 같다.
    */
   @Test
   void 가진_숨결_책_반영은_스위치가_on이고_OPTIMAL일_때만_무기_방어구_계획을_다시_고른다() throws Exception {
@@ -644,16 +644,17 @@ class RefiningPlanIntegrationTest {
         (parts, owned) ->
             "{\"breath\":\"OPTIMAL\",\"parts\":[" + parts + "],\"owned\":" + owned + "}";
     var twoArmor = body.apply(armor + "," + armor, glacier);
-    // 스위치가 없거나(운영 기본) "on"이 아니면 ownedPlan은 null이고 가정 첫 줄은 지금과 같다.
+    // 스위치가 없거나(운영 기본) "on"이 아니면 ownedPlan 칸이 빠지고 가정 첫 줄은 지금과 같다.
     var off = mapper.readTree(total(twoArmor).body()).path("data");
-    assertThat(off.has("ownedPlan")).isTrue();
-    assertThat(off.path("ownedPlan").isNull()).isTrue();
+    assertThat(off.has("ownedPlan")).as(off.toString()).isFalse();
+    assertThat(total(twoArmor).body()).doesNotContain("ownedPlan");
     assertThat(off.at("/assumptions/0").asText()).isEqualTo("보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.");
     for (var value : java.util.List.of("true", "ON", " on", "1"))
       withOwnedSwitch(
           value,
           () ->
-              assertThat(mapper.readTree(total(twoArmor).body()).at("/data/ownedPlan").isNull())
+              assertThat(
+                      mapper.readTree(total(twoArmor).body()).at("/data/ownedPlan").isMissingNode())
                   .as(value)
                   .isTrue());
     withOwnedSwitch(
@@ -689,11 +690,13 @@ class RefiningPlanIntegrationTest {
           assertThat(only.at("/data/assumptions/0").asText())
               .isEqualTo("보유 재료는 계획을 바꾸지 않고 구매량에서만 빼요.");
 
-          // 숨결·책이 아닌 가진 재료뿐이거나 OPTIMAL이 아니면 반영하지 않는다(ownedPlan null).
+          // 숨결·책이 아닌 가진 재료뿐이거나 OPTIMAL이 아니면 반영하지 않는다(ownedPlan 칸 없음).
           var stones = body.apply(armor, "[{\"name\":\"운명의 수호석\",\"amount\":100}]");
-          assertThat(mapper.readTree(total(stones).body()).at("/data/ownedPlan").isNull()).isTrue();
+          assertThat(mapper.readTree(total(stones).body()).at("/data/ownedPlan").isMissingNode())
+              .isTrue();
           var max = twoArmor.replace("\"OPTIMAL\"", "\"MAX\"");
-          assertThat(mapper.readTree(total(max).body()).at("/data/ownedPlan").isNull()).isTrue();
+          assertThat(mapper.readTree(total(max).body()).at("/data/ownedPlan").isMissingNode())
+              .isTrue();
         });
   }
 

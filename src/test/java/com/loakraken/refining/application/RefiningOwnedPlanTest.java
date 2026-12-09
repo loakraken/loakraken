@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -176,14 +177,133 @@ class RefiningOwnedPlanTest {
     // 읽을 때마다 1초씩 간다: 지금 계획만 세고 멈춘다.
     var outcome =
         OwnedPlanSearch.search(
-            search, prices, Map.of(GLACIER, 3000L), () -> clock[0] += 1_000_000_000L, 500_000_000L);
+            search,
+            prices,
+            Map.of(GLACIER, 3000L),
+            OptimalStageCache.NONE,
+            () -> clock[0] += 1_000_000_000L,
+            500_000_000L);
     assertThat(outcome.cutShort()).isTrue();
     assertThat(outcome.changed()).isFalse();
     assertThat(outcome.evaluations()).isEqualTo(1);
     var free =
-        OwnedPlanSearch.search(search, prices, Map.of(GLACIER, 3000L), () -> 0, 500_000_000L);
+        OwnedPlanSearch.search(
+            search, prices, Map.of(GLACIER, 3000L), OptimalStageCache.NONE, () -> 0, 500_000_000L);
     assertThat(free.cutShort()).isFalse();
     assertThat(free.evaluations()).isGreaterThan(1);
+  }
+
+  @Test
+  void 그림자_값_풀이도_시간_한도를_넘기면_더_풀지_않는다() {
+    var prices = prices(1);
+    int[] computes = {0};
+    var search = List.of(armorPart(15, 18, computes));
+    int stages = 3;
+    // 처음 두 번(시작, 첫 후보 앞 확인)은 0, 그 뒤로는 한도를 넘긴 시각: 첫 후보의 단계 풀이는 하나도 하지 않는다.
+    int[] reads = {0};
+    var outcome =
+        OwnedPlanSearch.search(
+            search,
+            prices,
+            Map.of(GLACIER, 3000L),
+            OptimalStageCache.NONE,
+            () -> reads[0]++ < 2 ? 0 : 1_000_000_000L,
+            500_000_000L);
+    assertThat(outcome.cutShort()).isTrue();
+    assertThat(outcome.changed()).isFalse();
+    assertThat(computes[0]).as("지금 계획 단계 풀이만").isEqualTo(stages);
+  }
+
+  @Test
+  void 시세_풀이는_공유_캐시를_쓰고_그림자_값_풀이는_공유_캐시에_넣지_않는다() {
+    // 값 형식이 섞인 시세(정수·소수): 공유 캐시 키는 /plans가 넘기는 값 그대로 만든다.
+    var prices = prices(1);
+    var shared = new LinkedHashMap<String, RefiningOptimal.Result>();
+    OptimalStageCache sharedCache =
+        (key, compute) -> Optional.ofNullable(shared.computeIfAbsent(key, k -> compute.get()));
+    var owned = Map.of(GLACIER, 3000L);
+    int[] guardSolves = {0};
+    var search =
+        List.of(
+            armorPart(15, 18, new int[1]),
+            new OwnedPlanSearch.Part(
+                (shadow, cache) -> {
+                  guardSolves[0]++;
+                  return RefiningPlan.optimal(VAMBRACE, options(15, 20), shadow, cache);
+                },
+                guardUses(15, 20, prices),
+                false));
+    var outcome = OwnedPlanSearch.search(search, prices, owned, sharedCache, () -> 0, 500_000_000L);
+    assertThat(outcome.evaluations()).as("그림자 값 풀이가 있었다").isGreaterThan(1);
+    // 공유 캐시에는 /plans OPTIMAL이 시세로 푸는 단계 키만 들어간다(지금 계획·팔 보호구).
+    var marketKeys = new java.util.HashSet<String>();
+    OptimalStageCache keys =
+        (key, compute) -> {
+          marketKeys.add(key);
+          return Optional.ofNullable(compute.get());
+        };
+    RefiningPlan.optimal(
+        RULES.track(RefiningRules.Grade.UPHWA, RefiningRules.EquipmentType.ARMOR),
+        RefiningRules.Grade.UPHWA,
+        options(15, 18),
+        null,
+        prices,
+        keys);
+    RefiningPlan.optimal(VAMBRACE, options(15, 20), prices, keys);
+    assertThat(shared.keySet()).containsExactlyInAnyOrderElementsOf(marketKeys);
+    // 팔 보호구는 λ와 상관없어 요청마다 한 번만 푼다.
+    assertThat(guardSolves[0]).isEqualTo(1);
+    // 공유 캐시가 차 있으면 지금 계획 단계는 다시 풀지 않는다.
+    int[] computes = {0};
+    var warm =
+        OwnedPlanSearch.search(
+            List.of(armorPart(15, 18, computes), search.get(1)),
+            prices,
+            owned,
+            sharedCache,
+            () -> 0,
+            500_000_000L);
+    assertThat(warm.costGold()).isEqualTo(outcome.costGold());
+    int lambdaOnly = computes[0];
+    computes[0] = 0;
+    OwnedPlanSearch.search(
+        List.of(armorPart(15, 18, computes), search.get(1)),
+        prices,
+        owned,
+        OptimalStageCache.NONE,
+        () -> 0,
+        500_000_000L);
+    assertThat(computes[0]).as("차가운 요청은 지금 계획 3단계를 더 푼다").isEqualTo(lambdaOnly + 3);
+  }
+
+  /** 업화 방어구 부위. computes에 단계 풀이 수를 센다. */
+  private static OwnedPlanSearch.Part armorPart(int from, int to, int[] computes) {
+    var track = RULES.track(RefiningRules.Grade.UPHWA, RefiningRules.EquipmentType.ARMOR);
+    return new OwnedPlanSearch.Part(
+        (shadow, cache) ->
+            RefiningPlan.optimal(
+                track,
+                RefiningRules.Grade.UPHWA,
+                options(from, to),
+                null,
+                shadow,
+                (key, compute) ->
+                    cache.get(
+                        key,
+                        () -> {
+                          computes[0]++;
+                          return compute.get();
+                        })),
+        uses(RefiningRules.Grade.UPHWA, RefiningRules.EquipmentType.ARMOR, from, to),
+        true);
+  }
+
+  private static List<OwnedPlanSearch.StageUse> guardUses(
+      int from, int to, Map<String, ? extends Number> prices) {
+    var out = new ArrayList<OwnedPlanSearch.StageUse>();
+    for (int t = from + 1; t <= to; t++)
+      out.add(OwnedPlanSearch.StageUse.of(VAMBRACE.stage(t), prices));
+    return out;
   }
 
   @Test

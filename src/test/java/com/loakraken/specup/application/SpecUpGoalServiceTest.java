@@ -255,7 +255,10 @@ class SpecUpGoalServiceTest {
       org.mockito.Mockito.verify(materials).cachedUnlessError(batch);
       org.mockito.Mockito.verify(books).snapshot(batch);
       org.mockito.Mockito.verify(specUp).marketReads(batch);
+      // 보석 칸도 같은 묶음으로 읽는다(묶음의 첫 읽기, 저장소 왕복 줄이기 (3a)).
+      org.mockito.Mockito.verify(auctions).cachedGems(batch);
     }
+    org.mockito.Mockito.verify(auctions, org.mockito.Mockito.never()).cachedGems();
     org.mockito.Mockito.verify(materials, org.mockito.Mockito.never()).cached();
     org.mockito.Mockito.verify(books, org.mockito.Mockito.never()).snapshot();
     org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never()).marketReads();
@@ -273,7 +276,9 @@ class SpecUpGoalServiceTest {
     for (var batch : batches) {
       org.mockito.Mockito.verify(materials).cachedUnlessError(batch);
       org.mockito.Mockito.verify(books).snapshot(batch);
+      org.mockito.Mockito.verify(auctions).cachedGems(batch);
     }
+    org.mockito.Mockito.verify(auctions, org.mockito.Mockito.never()).cachedGems();
     org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never())
         .marketReads(any(com.loakraken.market.application.MarketSnapshotSource.class));
     org.mockito.Mockito.verify(specUp, org.mockito.Mockito.never()).marketReads();

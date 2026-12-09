@@ -214,7 +214,8 @@ class SpecUpMarketReadsIntegrationTest {
 
     // 저장소 읽기 한 번 = 왕복 하나(아크 그리드 젬은 젬 순위 스냅숏이 없으면 보드 캐시까지 둘). 목록 새로 만듦은 만들기 전 지문(만들기가 같이 씀)과
     // 만든 뒤 지문(새로 읽음)으로 저장소마다 두 번, 각인서 아이콘은 만들기 안에서 한 번. 시세 스냅숏 세 키는 한 벌에 MGET 한 번이다(#1418, 첫 키가
-    // 재련 재료라 그 이름으로 센다). 젬 순위 스냅숏은 비어 있어 MGET이 빈 값을 주고, 없는 키로 읽어 보드 캐시를 GET한다.
+    // 재련 재료라 그 이름으로 센다). 보석 칸 20개는 그 한 벌의 첫 읽기라 같은 MGET에 실린다(요청 하나의 저장소 왕복 줄이기 (3a)): 보석 칸만의 MGET은
+    // 없다. 젬 순위 스냅숏은 비어 있어 MGET이 빈 값을 주고, 없는 키로 읽어 보드 캐시를 GET한다.
     org.assertj.core.api.SoftAssertions.assertSoftly(
         soft -> {
           soft.assertThat(fresh)
@@ -223,23 +224,20 @@ class SpecUpMarketReadsIntegrationTest {
                   Map.of(
                       "GET market:v1:board-scan", 2,
                       "MGET market:v1:refining-materials", 2,
-                      "HGETALL market:v1:relic-book-icons", 1,
-                      "MGET market:v1:auction-cell", 2));
+                      "HGETALL market:v1:relic-book-icons", 1));
           // 캐시에서 꺼낸 목록은 만들기 전 지문 한 번(각인서는 관측 시각만 봐 아이콘은 읽지 않음).
           soft.assertThat(hit)
               .as("목록 캐시")
               .isEqualTo(
                   Map.of(
                       "GET market:v1:board-scan", 1,
-                      "MGET market:v1:refining-materials", 1,
-                      "MGET market:v1:auction-cell", 1));
+                      "MGET market:v1:refining-materials", 1));
           // 줄 상세는 지문이 없고, 목록과 내역이 같은 읽기를 쓴다. 이 캐릭터의 코어는 젬 교체 비용까지 가지 않아 젬 시세를 읽지 않는다(코어마다
           // 한 번이 아니라 요청에 한 번인 것은 SpecUpMarketReadsTest가 본다).
           var row =
               Map.of(
                   "MGET market:v1:refining-materials", 1,
-                  "HGETALL market:v1:relic-book-icons", 1,
-                  "MGET market:v1:auction-cell", 1);
+                  "HGETALL market:v1:relic-book-icons", 1);
           soft.assertThat(gemDetail).as("줄 상세(보석)").isEqualTo(row);
           soft.assertThat(refineDetail).as("줄 상세(재련)").isEqualTo(row);
           // 각인서 내역도 목록과 같은 각인서 한 벌을 쓴다(코드 리뷰 #1403 P3-2).
@@ -268,13 +266,14 @@ class SpecUpMarketReadsIntegrationTest {
                 .filter(candidate -> candidate.kind().equals("POLISH")))
         .isNotEmpty();
 
-    // 연마 칸은 줄마다 GET이 아니라 만들 때 MGET 한 번, 캐시에서 꺼낼 때 읽은 칸 확인 MGET 한 번(보석 칸 MGET은 지문마다 하나).
+    // 연마 칸은 줄마다 GET이 아니라 만들 때 MGET 한 번, 캐시에서 꺼낼 때 읽은 칸 확인 MGET 한 번. 보석 칸은 시세 스냅숏 한 벌의 MGET에 실려 칸만의
+    // MGET이 없으므로(요청 하나의 저장소 왕복 줄이기 (3a)) 칸 MGET은 연마 칸 것뿐이다.
     org.assertj.core.api.SoftAssertions.assertSoftly(
         soft -> {
           soft.assertThat(fresh).as("새로 만듦").doesNotContainKey("GET market:v1:auction-cell");
-          soft.assertThat(fresh).as("새로 만듦").containsEntry("MGET market:v1:auction-cell", 3);
+          soft.assertThat(fresh).as("새로 만듦").containsEntry("MGET market:v1:auction-cell", 1);
           soft.assertThat(hit).as("캐시").doesNotContainKey("GET market:v1:auction-cell");
-          soft.assertThat(hit).as("캐시").containsEntry("MGET market:v1:auction-cell", 2);
+          soft.assertThat(hit).as("캐시").containsEntry("MGET market:v1:auction-cell", 1);
         });
   }
 

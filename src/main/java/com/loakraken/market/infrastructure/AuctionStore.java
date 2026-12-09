@@ -76,6 +76,32 @@ class AuctionStore implements AuctionPort {
       return Optional.empty();
     }
     if (values == null) return Optional.of(cells);
+    return Optional.of(parseCells(keys, values));
+  }
+
+  /**
+   * findCellsUnlessError와 같고, 요청의 시세 스냅숏 묶음을 아직 읽지 않았으면 칸들을 스냅숏 세 키와 같은 MGET으로 받는다((3a)). 묶음이 이미
+   * 읽혔거나 저장소 묶음이 아니면 지금처럼 칸만 MGET한다. 같은 MGET이 실패하면 칸 MGET이 실패한 것과 같은 빈 값이다(묶음의 스냅숏 찾기는 키마다 GET,
+   * #1418과 같음).
+   */
+  @Override
+  public Optional<Map<String, AuctionCell>> findCellsUnlessError(
+      List<String> keys, com.loakraken.market.application.MarketSnapshotSource batch) {
+    if (keys.isEmpty() || !(batch instanceof SnapshotBatchCells shared))
+      return findCellsUnlessError(keys);
+    List<String> values;
+    try {
+      values = shared.takeWith(keys.stream().map(key -> CELL_PREFIX + key).toList());
+    } catch (DataAccessException | IllegalArgumentException exception) {
+      return Optional.empty();
+    }
+    if (values == null) return findCellsUnlessError(keys);
+    return Optional.of(parseCells(keys, values));
+  }
+
+  /** MGET으로 받은 칸 글을 푼다. 없는 칸·읽지 못한 칸은 빠진다(findCell과 같음). */
+  private Map<String, AuctionCell> parseCells(List<String> keys, List<String> values) {
+    var cells = new java.util.LinkedHashMap<String, AuctionCell>();
     for (int i = 0; i < keys.size() && i < values.size(); i++) {
       var json = values.get(i);
       if (json == null) continue;
@@ -86,7 +112,7 @@ class AuctionStore implements AuctionPort {
         // 읽지 못한 칸만 빠진다(findCell과 같음).
       }
     }
-    return Optional.of(cells);
+    return cells;
   }
 
   @Override

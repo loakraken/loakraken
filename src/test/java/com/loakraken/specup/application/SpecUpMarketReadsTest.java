@@ -85,7 +85,11 @@ class SpecUpMarketReadsTest {
     verifyNoInteractions(auctions, materials, books, core);
 
     unused.gems();
-    verifyNoInteractions(materials, books, core);
+    // 보석 칸은 시세 스냅숏 묶음과 같은 왕복에 읽으므로 묶음을 받는다(받을 때는 읽지 않음, 저장소 왕복 줄이기 (3a)). 재련 재료·각인서·코어 시세는 읽지
+    // 않는다.
+    verify(materials).snapshotBatch();
+    org.mockito.Mockito.verifyNoMoreInteractions(materials);
+    verifyNoInteractions(books, core);
   }
 
   @Test
@@ -205,6 +209,22 @@ class SpecUpMarketReadsTest {
     when(materials.cachedUnlessError(next)).thenReturn(Optional.of(prices(1)));
     assertThat(reads.fresh().materials()).as("새 한 벌은 새 묶음으로 새로 읽는다").isEqualTo(prices(1));
     verify(materials, times(2)).snapshotBatch();
+  }
+
+  @Test
+  void 보석_칸은_한_벌의_묶음으로_읽고_스냅숏도_같은_묶음을_쓴다() {
+    // 요청 하나의 저장소 왕복 줄이기 (3a): 보석 칸을 먼저 읽으면 그 읽기가 시세 스냅숏 묶음의 MGET에 실린다.
+    var batch = mock(MarketSnapshotSource.class);
+    when(materials.snapshotBatch()).thenReturn(batch);
+    when(auctions.cachedGemsUnlessError(batch)).thenReturn(Optional.of(gems(3_000_000)));
+    when(materials.cachedUnlessError(batch)).thenReturn(Optional.of(prices(0)));
+
+    assertThat(reads.gems()).isEqualTo(gems(3_000_000));
+    assertThat(reads.gems()).isEqualTo(gems(3_000_000));
+    assertThat(reads.materials()).isEqualTo(prices(0));
+    verify(materials, times(1)).snapshotBatch();
+    verify(auctions, times(1)).cachedGemsUnlessError(batch);
+    verify(auctions, never()).cachedGemsUnlessError();
   }
 
   @Test
